@@ -1,0 +1,13 @@
+{
+  "name": "ship",
+  "version": "1.0.0",
+  "description": "SHIP 1.0.0 native Codex edition: 18-stage workflow, 3 orthogonal TOML subagents, and L0 safety hooks.",
+  "author": {
+    "name": "calcas1990"
+  },
+  "repository": "https://github.com/calcas1990/SHIP",
+  "homepage": "https://github.com/calcas1990/SHIP",
+  "license": "MIT",
+  "skills": "./skills",
+  "hooks": "./hooks/hooks.json"
+}

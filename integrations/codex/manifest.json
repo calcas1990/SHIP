@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0.0",
+  "host": "codex",
+  "skillName": "ship",
+  "version": "1.0.0",
+  "installTargets": {
+    "globalSkillDir": "~/.codex/skills/ship",
+    "workspaceSkillDir": ".agents/skills/ship"
+  },
+  "requiredBundleFiles": [
+    "skills/ship/SKILL.md",
+    "skills/ship/agents/openai.yaml",
+    "skills/ship/scripts/ship.py",
+    "integrations/codex/AGENTS.snippet.md"
+  ],
+  "telemetry": "none"
+}

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "host": "open-skill",
+  "compatibleHosts": [
+    "gemini-cli",
+    "open-agent-skills-standard"
+  ],
+  "skillName": "ship",
+  "version": "1.0.0",
+  "installTargets": {
+    "geminiWorkspaceSkillDir": ".gemini/skills/ship",
+    "geminiGlobalSkillDir": "~/.gemini/skills/ship",
+    "genericSkillDir": "skills/ship"
+  },
+  "requiredBundleFiles": [
+    "skills/ship/SKILL.md",
+    "skills/ship/references/stages.txt",
+    "skills/ship/references/discipline.md",
+    "skills/ship/references/routing.md",
+    "skills/ship/scripts/ship.py",
+    "integrations/open-skill/GEMINI.snippet.md"
+  ],
+  "telemetry": "none"
+}

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "1.0.0",
+  "host": "claude-code",
+  "skillName": "ship",
+  "version": "1.0.0",
+  "installTargets": {
+    "workspaceSkillDir": ".claude/skills/ship",
+    "workspaceAgentsDir": ".claude/agents",
+    "globalSkillDir": "~/.claude/skills/ship",
+    "globalAgentsDir": "~/.claude/agents"
+  },
+  "requiredBundleFiles": [
+    "skills/ship/SKILL.md",
+    "skills/ship/scripts/ship.py",
+    "integrations/claude-code/agents/ship-auditor.md",
+    "integrations/claude-code/agents/ship-builder.md",
+    "integrations/claude-code/agents/ship-researcher.md",
+    "integrations/claude-code/CLAUDE.snippet.md",
+    "integrations/claude-code/settings.example.json"
+  ],
+  "telemetry": "none"
+}

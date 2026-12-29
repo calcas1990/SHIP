@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0.0",
+  "frozenPaths": [],
+  "protectedExternalDirs": [
+    "~/Documents/Projects/Example-Protected-Project"
+  ],
+  "allowExternalRoots": [
+    "/tmp",
+    "/private/tmp",
+    "/var/folders",
+    "/private/var/folders"
+  ],
+  "lockfiles": [
+    "Cargo.lock",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "yarn.lock",
+    "bun.lock",
+    "bun.lockb",
+    "Package.resolved",
+    "Podfile.lock",
+    "poetry.lock",
+    "uv.lock",
+    "Gemfile.lock",
+    "go.sum"
+  ],
+  "forbiddenInRepoDirs": [
+    "DerivedData",
+    "build/DerivedData"
+  ],
+  "envPreferences": {
+    "tmpPrefix": "/tmp/ship-",
+    "requireGitleaksOnPublish": true,
+    "blockHomePathLeak": true,
+    "allowPublish": false
+  }
+}

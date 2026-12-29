@@ -1,0 +1,13 @@
+interface:
+  display_name: SHIP · 软件研发与交付总控
+  short_description: 从一句想法到封板，按需调度调研、设计、开发、盲审、交付与受控复盘
+  default_prompt: 用 $ship 从一句想法启动软件项目，按需调度各阶段，每次只向我提出一个最关键决策。
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

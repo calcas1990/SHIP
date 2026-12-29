@@ -1,0 +1,14 @@
+# OS & Python bytecode caches
+.DS_Store
+__pycache__/
+*.py[cod]
+
+# SHIP runtime ledger & machine-local private profile overrides (never commit personal paths)
+.ship/
+.ship-local-profile.json
+local-profile.json
+.agents/local-profile.json
+
+# Local project run logs & staged lesson candidates
+outputs/Runs/*
+outputs/Lessons/*

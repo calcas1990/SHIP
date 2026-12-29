@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0.0",
+  "name": "macos-swift",
+  "version": "1.0.0",
+  "kind": "domain-pack",
+  "summary": "SHIP V1.0 可选 macOS / Swift 原生应用领域扩展包（Liquid Glass 三档降级、高危 /tmp 探针清单、纯 arm64 与无损 DMG 交付）",
+  "appliesToStages": [
+    "06-ux",
+    "07-architecture",
+    "09-build",
+    "10-debug",
+    "11-polish",
+    "14-package",
+    "15-seal"
+  ],
+  "companionTools": [
+    "../../scripts/ship_dmg_verify.py"
+  ]
+}

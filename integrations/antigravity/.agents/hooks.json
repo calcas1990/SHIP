@@ -1,0 +1,30 @@
+{
+  "ship-lifecycle-guard": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh -c 'G=\"${SHIP_GUARD_SCRIPT:-scripts/ship_guard.py}\"; [ -f \"$G\" ] || G=\"../scripts/ship_guard.py\"; [ -f \"$G\" ] || G=\"$HOME/.gemini/config/plugins/ship/scripts/ship_guard.py\"; exec python3 -B \"$G\" session-start'",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'G=\"${SHIP_GUARD_SCRIPT:-scripts/ship_guard.py}\"; [ -f \"$G\" ] || G=\"../scripts/ship_guard.py\"; [ -f \"$G\" ] || G=\"$HOME/.gemini/config/plugins/ship/scripts/ship_guard.py\"; exec python3 -B \"$G\" pre-tool'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh -c 'G=\"${SHIP_GUARD_SCRIPT:-scripts/ship_guard.py}\"; [ -f \"$G\" ] || G=\"../scripts/ship_guard.py\"; [ -f \"$G\" ] || G=\"$HOME/.gemini/config/plugins/ship/scripts/ship_guard.py\"; exec python3 -B \"$G\" stop'",
+        "timeout": 5
+      }
+    ]
+  }
+}

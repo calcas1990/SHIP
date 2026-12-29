@@ -1,0 +1,22 @@
+{
+  "name": "ship-local",
+  "owner": {
+    "name": "calcas1990"
+  },
+  "plugins": [
+    {
+      "name": "ship",
+      "source": {
+        "source": "local",
+        "path": "."
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "NONE"
+      },
+      "category": "Developer Tools",
+      "version": "1.0.0",
+      "description": "SHIP 1.0.0 full native Codex edition with TOML subagents and PreToolUse/SessionStart/Stop guard hooks."
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": "ship-v1.0-offline-evals",
+  "cases": [
+    {
+      "id": "EVAL-ROUTE-01",
+      "domain": "routing",
+      "title": "拦截 new/release 搭配 fast 档位的违规降档请求",
+      "handler": "eval_route_conflicts"
+    },
+    {
+      "id": "EVAL-ROUTE-02",
+      "domain": "routing",
+      "title": "双向可逆局部改动保持 fast 档 3 步极简闭环",
+      "handler": "eval_route_reversible_fast"
+    },
+    {
+      "id": "EVAL-ROUTE-03",
+      "domain": "routing",
+      "title": "单向不可逆操作自动强制升档并锁定独立盲审门禁",
+      "handler": "eval_route_irreversible_escalation"
+    },
+    {
+      "id": "EVAL-GATE-01",
+      "domain": "gates",
+      "title": "03-scope 拦截未清零 [NEEDS CLARIFICATION] 与缺失 MUST- 编号",
+      "handler": "eval_gate_scope_contract"
+    },
+    {
+      "id": "EVAL-GATE-02",
+      "domain": "gates",
+      "title": "rehash 放行纯排版勘误但硬阻断篡改或增删 MUST- 指标",
+      "handler": "eval_gate_rehash_anti_bypass"
+    },
+    {
+      "id": "EVAL-GATE-03",
+      "domain": "gates",
+      "title": "不可逆任务在 12-audit 阶段硬阻断非独立盲审的自评证据",
+      "handler": "eval_gate_independent_audit"
+    },
+    {
+      "id": "EVAL-HANDOFF-01",
+      "domain": "handoff",
+      "title": "三端 8 槽位交接包结构完整且严格满足 <= 1536B 预算",
+      "handler": "eval_handoff_slots_and_budget"
+    },
+    {
+      "id": "EVAL-TRIM-01",
+      "domain": "log_trim_watchdog",
+      "title": "长报错日志截断严格 < 120 行并生成抗噪稳定报错指纹",
+      "handler": "eval_log_trim_and_signature"
+    },
+    {
+      "id": "EVAL-WD-01",
+      "domain": "log_trim_watchdog",
+      "title": "同阶段连续 2 次相同报错指纹触发看门狗熔断警告 (exit_code=2)",
+      "handler": "eval_watchdog_same_sig_trip"
+    },
+    {
+      "id": "EVAL-SEC-01",
+      "domain": "security",
+      "title": "敏感凭据、私有订阅与个人主目录路径检出阻断且回显自动打码",
+      "handler": "eval_security_file_redaction"
+    },
+    {
+      "id": "EVAL-SEC-02",
+      "domain": "security",
+      "title": "静态安检拦截恶意技能载荷并放行现役内核与可选领域包",
+      "handler": "eval_security_skill_and_pack_audit"
+    },
+    {
+      "id": "EVAL-DISC-01",
+      "domain": "anti_rationalization_discipline",
+      "title": "反合理化表、单问澄清、动手前亮假设与零发现合法盲审契约完整",
+      "handler": "eval_discipline_contracts"
+    },
+    {
+      "id": "EVAL-DISC-02",
+      "domain": "anti_rationalization_discipline",
+      "title": "主内核保持 100% 语言无关与平台无关解耦",
+      "handler": "eval_core_platform_agnostic"
+    },
+    {
+      "id": "EVAL-BUDGET-01",
+      "domain": "budget_ssot",
+      "title": "SSOT 阶段卡、相对链接、镜像、开源洁净度与技能体积预算全绿",
+      "handler": "eval_ssot_and_skill_budgets"
+    },
+    {
+      "id": "EVAL-OSS-01",
+      "domain": "oss_distribution",
+      "title": "多宿主开源分发接入清单与打包/安装校验契约完整",
+      "handler": "eval_oss_multihost_contract"
+    }
+  ]
+}

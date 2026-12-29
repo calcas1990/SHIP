@@ -1,0 +1,86 @@
+{
+  "schemaVersion": "1.0.0",
+  "name": "ship",
+  "version": "1.0.0",
+  "license": "MIT",
+  "telemetry": "none",
+  "coreSkillPath": "skills/ship/SKILL.md",
+  "installerPath": "install.py",
+  "commanderPaths": [
+    "commander/COMMANDER.md",
+    "commander/COMMANDER.zh-CN.md"
+  ],
+  "optionalDomainPacks": [
+    "domain-packs/macos-swift/pack.json"
+  ],
+  "hosts": {
+    "antigravity": {
+      "editionDir": "editions/antigravity",
+      "pluginManifest": "plugin.json",
+      "workspaceConfigDir": ".agents",
+      "requiredFiles": [
+        "plugin.json",
+        "hooks.json",
+        "assets/logo.svg",
+        ".agents/skills.json",
+        ".agents/hooks.json",
+        ".agents/agents/ship-auditor.md",
+        ".agents/agents/ship-builder.md",
+        ".agents/agents/ship-researcher.md",
+        "editions/antigravity/plugin.json",
+        "editions/antigravity/hooks.json",
+        "editions/antigravity/skills/ship/SKILL.md",
+        "editions/antigravity/scripts/ship_guard.py",
+        "integrations/antigravity/README.md",
+        "integrations/antigravity/manifest.json"
+      ]
+    },
+    "codex": {
+      "editionDir": "editions/codex",
+      "codexPluginManifest": "editions/codex/.codex-plugin/plugin.json",
+      "openaiConfig": "skills/ship/agents/openai.yaml",
+      "requiredFiles": [
+        "skills/ship/SKILL.md",
+        "skills/ship/agents/openai.yaml",
+        "editions/codex/.codex-plugin/plugin.json",
+        "editions/codex/.agents/plugins/marketplace.json",
+        "editions/codex/hooks/hooks.json",
+        "editions/codex/agents/ship-auditor.toml",
+        "editions/codex/agents/ship-researcher.toml",
+        "editions/codex/agents/ship-builder.toml",
+        "editions/codex/skills/ship/SKILL.md",
+        "editions/codex/scripts/ship_guard.py",
+        "integrations/codex/README.md",
+        "integrations/codex/AGENTS.snippet.md",
+        "integrations/codex/manifest.json"
+      ]
+    },
+    "claude-code": {
+      "agentsDir": "integrations/claude-code/agents",
+      "requiredFiles": [
+        "skills/ship/SKILL.md",
+        "integrations/claude-code/README.md",
+        "integrations/claude-code/CLAUDE.snippet.md",
+        "integrations/claude-code/settings.example.json",
+        "integrations/claude-code/manifest.json",
+        "integrations/claude-code/agents/ship-auditor.md",
+        "integrations/claude-code/agents/ship-builder.md",
+        "integrations/claude-code/agents/ship-researcher.md"
+      ]
+    },
+    "open-skill": {
+      "standard": "SKILL.md",
+      "compatibleWith": [
+        "gemini-cli",
+        "open-agent-skills"
+      ],
+      "requiredFiles": [
+        "skills/ship/SKILL.md",
+        "skills/ship/scripts/ship.py",
+        "integrations/open-skill/README.md",
+        "integrations/open-skill/GEMINI.snippet.md",
+        "integrations/open-skill/manifest.json"
+      ]
+    }
+  }
+}

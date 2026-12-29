@@ -1,0 +1,15 @@
+{
+  "name": "ship",
+  "displayName": "SHIP · Software Development & Delivery",
+  "version": "1.0.0",
+  "description": "Language- and platform-agnostic 18-stage software engineering control plane with Fast/Standard/Deep routing, <1.5KB 8-slot cross-AI handoffs, and L0 deterministic safety gates.",
+  "author": "calcas1990",
+  "homepage": "https://github.com/calcas1990/SHIP",
+  "repository": "https://github.com/calcas1990/SHIP",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Use SHIP in Standard tier to clarify scope one question at a time, freeze MUST- IDs, and implement a new feature",
+    "Run a Fast-tier reversible bugfix loop with regression test verification in /tmp",
+    "Audit the current worktree changes against frozen MUST- acceptance criteria using blind review"
+  ]
+}
