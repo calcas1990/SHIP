@@ -532,17 +532,39 @@ def check_packaging_spec(
     lwh = spec.get("productOverallLWHMm") or tp_dims.get("overallLWH")
     crown_h = spec.get("crownHeightMm") if spec.get("crownHeightMm") is not None else tp_dims.get("crownHeight")
 
-    # 1. Insert clearance (+2.0mm..+5.0mm relative to overallLWH)
-    if spec.get("insertClearanceMm") is not None:
+    # 1. Insert clearance (+2.0mm..+5.0mm relative to overallLWH); reject empty array & cross-check when both provided
+    has_cl = spec.get("insertClearanceMm") is not None
+    has_slot = spec.get("insertSlotLWMm") is not None
+    declared_cl_floats: list[float] = []
+    computed_slot_diffs: list[float] = []
+
+    if not has_cl and not has_slot:
+        errs.append("[PACKAGING_INSERT_CLEARANCE_VIOLATION] packagingSpec 缺少 insertSlotLWMm 或 insertClearanceMm 字段")
+
+    if has_cl:
         raw_cl = spec.get("insertClearanceMm")
-        cl_list = raw_cl if isinstance(raw_cl, list) else [raw_cl]
-        for idx, cv in enumerate(cl_list, 1):
-            cf = _as_finite_float(cv, f"insertClearanceMm[{idx}]", errs)
-            if cf is not None and not (min_ins <= cf <= max_ins):
-                errs.append(
-                    f"[PACKAGING_INSERT_CLEARANCE_VIOLATION] 内衬外廓余量 #{idx} 为 {cf:.2f}mm，须在 [{min_ins:.1f}, {max_ins:.1f}]mm 区间"
-                )
-    elif spec.get("insertSlotLWMm") is not None:
+        if isinstance(raw_cl, list):
+            if len(raw_cl) == 0:
+                errs.append("[PACKAGING_INSERT_CLEARANCE_VIOLATION] insertClearanceMm 不得为空数组 []")
+            else:
+                for idx, cv in enumerate(raw_cl, 1):
+                    cf = _as_finite_float(cv, f"insertClearanceMm[{idx}]", errs)
+                    if cf is not None:
+                        declared_cl_floats.append(cf)
+                        if not (min_ins <= cf <= max_ins):
+                            errs.append(
+                                f"[PACKAGING_INSERT_CLEARANCE_VIOLATION] 内衬外廓余量 #{idx} 为 {cf:.2f}mm，须在 [{min_ins:.1f}, {max_ins:.1f}]mm 区间"
+                            )
+        else:
+            cf = _as_finite_float(raw_cl, "insertClearanceMm", errs)
+            if cf is not None:
+                declared_cl_floats.append(cf)
+                if not (min_ins <= cf <= max_ins):
+                    errs.append(
+                        f"[PACKAGING_INSERT_CLEARANCE_VIOLATION] 内衬外廓余量 为 {cf:.2f}mm，须在 [{min_ins:.1f}, {max_ins:.1f}]mm 区间"
+                    )
+
+    if has_slot:
         slot_lw = spec.get("insertSlotLWMm")
         if not isinstance(slot_lw, list) or len(slot_lw) < 2 or not isinstance(lwh, list) or len(lwh) < 2:
             errs.append("[PACKAGING_INSERT_CLEARANCE_VIOLATION] 核验 insertSlotLWMm 需提供完整 2 维内衬槽尺寸与产品 overallLWH")
@@ -552,13 +574,30 @@ def check_packaging_spec(
                 pf = _as_finite_float(p_val, f"overallLWH.{axis_lbl}", errs)
                 if sf is not None and pf is not None:
                     diff = sf - pf
+                    computed_slot_diffs.append(diff)
                     if not (min_ins <= diff <= max_ins):
                         errs.append(
                             f"[PACKAGING_INSERT_CLEARANCE_VIOLATION] 内衬 {axis_lbl} 轴余量 {diff:.2f}mm（槽 {sf:.2f} - 品 {pf:.2f}），"
                             f"越出 [{min_ins:.1f}, {max_ins:.1f}]mm 门禁"
                         )
-    else:
-        errs.append("[PACKAGING_INSERT_CLEARANCE_VIOLATION] packagingSpec 缺少 insertSlotLWMm 或 insertClearanceMm 字段")
+
+    if declared_cl_floats and len(computed_slot_diffs) == 2:
+        if len(declared_cl_floats) == 1:
+            if any(abs(declared_cl_floats[0] - d) > 0.05 for d in computed_slot_diffs):
+                errs.append(
+                    f"[PACKAGING_INSERT_CLEARANCE_MISMATCH] 声明 insertClearanceMm={declared_cl_floats[0]:.2f}mm "
+                    f"与 insertSlotLWMm 实算余量 [{computed_slot_diffs[0]:.2f}, {computed_slot_diffs[1]:.2f}]mm 不一致"
+                )
+        elif len(declared_cl_floats) == 2:
+            if abs(declared_cl_floats[0] - computed_slot_diffs[0]) > 0.05 or abs(declared_cl_floats[1] - computed_slot_diffs[1]) > 0.05:
+                errs.append(
+                    f"[PACKAGING_INSERT_CLEARANCE_MISMATCH] 声明 insertClearanceMm={declared_cl_floats}mm "
+                    f"与 insertSlotLWMm 实算余量 [{computed_slot_diffs[0]:.2f}, {computed_slot_diffs[1]:.2f}]mm 不一致"
+                )
+        else:
+            errs.append(
+                f"[PACKAGING_INSERT_CLEARANCE_MISMATCH] insertClearanceMm 维度 ({len(declared_cl_floats)}) 与 2 维内衬槽余量无法交叉对账"
+            )
 
     # 2. Lid inner headroom (>= crownHeight + 4.0mm)
     lid_h = _as_finite_float(spec.get("lidInnerHeadroomMm"), "lidInnerHeadroomMm", errs)
@@ -634,7 +673,13 @@ def check_packaging_spec(
     return errs, warns, summary
 
 
-def check_conflict_decisions(conflict_path: Path) -> tuple[list[str], list[str], dict]:
+CONFLICT_DATE_LINE_RE = re.compile(
+    r"^\s*[-*]?\s*(?:签署|签字|确认|拍板)?(?:日期|Date)\s*[：:]\s*(.+)$",
+    re.IGNORECASE,
+)
+
+
+def check_conflict_decisions(conflict_path: Path, as_of_date: str | None = None) -> tuple[list[str], list[str], dict]:
     errs: list[str] = []
     warns: list[str] = []
     if not conflict_path.is_file():
@@ -644,6 +689,7 @@ def check_conflict_decisions(conflict_path: Path) -> tuple[list[str], list[str],
             {"status": "MISSING", "decisionEntries": 0},
         )
 
+    ref_day = date.fromisoformat(as_of_date) if as_of_date else date.today()
     text = conflict_path.read_text(encoding="utf-8")
     decision_rows = 0
     in_conflict_table = False
@@ -785,38 +831,79 @@ def check_conflict_decisions(conflict_path: Path) -> tuple[list[str], list[str],
 
     flush_block()
 
-    # Signoff person & real valid ISO date check
+    # Signoff person & real valid non-future ISO date MUST be co-located in the same signoff record
+    lines_all = text.splitlines()
     signoff_person_ok = False
-    for m_sig in CONFLICT_SIGNOFF_RE.finditer(text):
+    signoff_record_complete = False
+    signoff_placeholder_date = False
+    signoff_invalid_dates: list[str] = []
+    signoff_future_dates: list[str] = []
+
+    for idx_l, raw_ln in enumerate(lines_all):
+        m_sig = CONFLICT_SIGNOFF_RE.search(raw_ln)
+        if not m_sig:
+            continue
         raw_val = m_sig.group(1)
-        # Strip trailing date portion on same line (e.g. "王总 2026-12-30" or "王总 日期：2026-12-30")
         person_part = re.split(r"(?:日期|Date)\s*[：:]|\b\d{4}-\d{2}-\d{2}\b", raw_val, maxsplit=1, flags=re.IGNORECASE)[0]
         val = person_part.strip().strip("`*_·|;；,，")
-        if val and not CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(val):
+        person_valid = bool(val and not CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(val))
+        if person_valid:
             signoff_person_ok = True
+
+        # Only accept date on the same signoff line or the immediate next non-empty explicit date line
+        record_date_chunks = [raw_ln]
+        for next_ln in lines_all[idx_l + 1 :]:
+            stripped_next = next_ln.strip()
+            if not stripped_next:
+                continue
+            if CONFLICT_DATE_LINE_RE.match(stripped_next):
+                record_date_chunks.append(stripped_next)
             break
 
-    has_placeholder_date = bool(re.search(r"\bYYYY-MM-DD\b", text))
-    iso_dates_raw = ISO_DATE_RE.findall(text)
-    valid_dates: list[str] = []
-    invalid_dates: list[str] = []
-    for ds in iso_dates_raw:
+        rec_blob = "\n".join(record_date_chunks)
+        if re.search(r"\bYYYY-MM-DD\b", rec_blob):
+            signoff_placeholder_date = True
+        rec_dates_raw = ISO_DATE_RE.findall(rec_blob)
+        rec_valid_nonfuture = False
+        rec_has_bad = False
+        for ds in rec_dates_raw:
+            try:
+                parsed_d = date.fromisoformat(ds)
+            except ValueError:
+                signoff_invalid_dates.append(ds)
+                rec_has_bad = True
+                continue
+            if parsed_d > ref_day:
+                signoff_future_dates.append(ds)
+                rec_has_bad = True
+            else:
+                rec_valid_nonfuture = True
+
+        if person_valid and rec_valid_nonfuture and not rec_has_bad and not re.search(r"\bYYYY-MM-DD\b", rec_blob):
+            signoff_record_complete = True
+
+    # Also reject malformed calendar dates or YYYY-MM-DD placeholders anywhere in document
+    has_placeholder_date = signoff_placeholder_date or bool(re.search(r"\bYYYY-MM-DD\b", text))
+    doc_invalid_dates = list(signoff_invalid_dates)
+    for ds in ISO_DATE_RE.findall(text):
         try:
             date.fromisoformat(ds)
-            valid_dates.append(ds)
         except ValueError:
-            invalid_dates.append(ds)
+            if ds not in doc_invalid_dates:
+                doc_invalid_dates.append(ds)
 
-    if not signoff_person_ok or has_placeholder_date or len(valid_dates) == 0 or len(invalid_dates) > 0:
+    if not signoff_record_complete or has_placeholder_date or len(doc_invalid_dates) > 0 or len(signoff_future_dates) > 0:
         detail = []
         if not signoff_person_ok:
             detail.append("缺有效签字人")
+        elif not signoff_record_complete and not signoff_future_dates and not doc_invalid_dates and not has_placeholder_date:
+            detail.append("签字记录缺少同记录关联的签署日期（禁止借用正文其他日期）")
         if has_placeholder_date:
             detail.append("残留占位日期 YYYY-MM-DD")
-        if invalid_dates:
-            detail.append(f"含非法日期 {','.join(invalid_dates)}")
-        if len(valid_dates) == 0 and not invalid_dates:
-            detail.append("缺少真实签署日期（YYYY-MM-DD）")
+        if doc_invalid_dates:
+            detail.append(f"含非法日期 {','.join(doc_invalid_dates)}")
+        if signoff_future_dates:
+            detail.append(f"含未来签署日期 {','.join(signoff_future_dates)}（晚于评估日 {ref_day.isoformat()}）")
         errs.append(f"[CONFLICT_SIGNOFF_MISSING] {conflict_path.name} 签字确认无效（{'；'.join(detail)}）")
 
     status = "RESOLVED"
@@ -1101,20 +1188,65 @@ def _positive_finite(val: object, field: str, errs: list[str], code: str = "TECH
     return f
 
 
+def _collect_known_part_names(
+    tp: dict,
+    audit_report_path: Path | None,
+    errs: list[str],
+) -> set[str]:
+    known: set[str] = set()
+    if audit_report_path is not None:
+        if not audit_report_path.is_file():
+            errs.append(f"[AUDIT_REPORT_MISSING] 关联 Blender 审计报告不存在：{audit_report_path}")
+        else:
+            try:
+                adata = load_json(audit_report_path)
+            except (OSError, ValueError) as exc:
+                errs.append(f"[AUDIT_REPORT_INVALID] 关联 Blender 审计报告解析失败：{exc}")
+                adata = {}
+            for p_it in (adata.get("parts") or []):
+                if isinstance(p_it, dict):
+                    nm = str(p_it.get("name") or "").strip()
+                    if nm:
+                        known.add(nm)
+    for key in ("cadParts", "metalParts", "parts"):
+        raw_list = tp.get(key)
+        if isinstance(raw_list, list):
+            for it in raw_list:
+                if isinstance(it, str) and it.strip():
+                    known.add(it.strip())
+                elif isinstance(it, dict):
+                    nm = str(it.get("name") or it.get("partName") or it.get("part") or "").strip()
+                    if nm:
+                        known.add(nm)
+    for f_it in (tp.get("findingsAndAssembly") or []):
+        if isinstance(f_it, dict):
+            p_nm = str(f_it.get("part") or "").strip()
+            if p_nm and not re.match(r"^(?:无|N/A|NA|NONE|TBD|TODO)(?:$|[（(])", p_nm, re.IGNORECASE):
+                known.add(p_nm)
+    return known
+
+
 def _validate_bench_tests(
     tp: dict,
     valid_ids: set[str],
     errs: list[str],
     as_of_date: str | None = None,
-) -> tuple[bool, bool, str, set[str]]:
-    """Validate structured benchTests[] bindings (SKU + part + process + revision + real signoff)."""
+    known_parts: set[str] | None = None,
+    production_approval: bool = False,
+) -> tuple[bool, bool, str, set[tuple[str, str, str, str]], set[tuple[str, str, str, str]], set[str]]:
+    """Validate structured benchTests[] bindings by 4-tuple (skuCode, revision, partName, processId),
+    verify partName existence against known parts, and forbid any BENCH_PENDING/REVIEW_ONLY pass-through.
+    """
     sku_code = str(tp.get("skuCode", "")).strip()
     revision = str(tp.get("version", "")).strip()
     ref_day = date.fromisoformat(as_of_date) if as_of_date else date.today()
     raw_bt = tp.get("benchTests")
+    parts_set = known_parts or set()
 
     has_pending_or_review = False
     has_approved = False
+    approved_tuples: set[tuple[str, str, str, str]] = set()
+    pending_tuples: set[tuple[str, str, str, str]] = set()
     approved_processes: set[str] = set()
     seen_states: set[str] = set()
 
@@ -1122,6 +1254,11 @@ def _validate_bench_tests(
         if not isinstance(raw_bt, list):
             errs.append("[BENCH_RECORD_INVALID] FACTORY_TECH_PACK.json 的 benchTests 必须为数组")
         else:
+            if production_approval and len(raw_bt) > 0 and not parts_set:
+                errs.append(
+                    "[BENCH_PART_LIST_MISSING] 生产终签核验 benchTests 时须在起版单声明 cadParts/parts/findingsAndAssembly "
+                    "或传入 --audit-report 以验证 partName 真实存在"
+                )
             for idx, rec in enumerate(raw_bt, 1):
                 if not isinstance(rec, dict):
                     errs.append(f"[BENCH_RECORD_INVALID] benchTests[{idx}] 必须为对象")
@@ -1148,9 +1285,16 @@ def _validate_bench_tests(
                     )
                 if rec_proc and not is_valid_evidence_ref(rec_proc, valid_ids):
                     errs.append(f"[BENCH_RECORD_INVALID] benchTests[{idx}] 引用未知工艺 processId={rec_proc}")
+                if parts_set and rec_part and rec_part not in parts_set:
+                    errs.append(
+                        f"[BENCH_PART_NOT_FOUND] benchTests[{idx}] 部件 partName={rec_part!r} 不在真实部件清单中"
+                        f"（已知部件：{', '.join(sorted(parts_set)[:8])}）"
+                    )
 
+                quad = (rec_sku, rec_rev, rec_part, rec_proc)
                 if status in ("REVIEW_ONLY", "BENCH_PENDING"):
                     has_pending_or_review = True
+                    pending_tuples.add(quad)
                 elif status == "BENCH_APPROVED":
                     bench_id = str(rec.get("benchId", "")).strip()
                     signed_by = str(rec.get("signedBy", "")).strip()
@@ -1164,6 +1308,8 @@ def _validate_bench_tests(
                         bad_parts.append("缺少匹配 revision")
                     if not rec_part or CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(rec_part):
                         bad_parts.append("缺少有效 partName")
+                    elif parts_set and rec_part not in parts_set:
+                        bad_parts.append(f"部件 {rec_part} 未在真实部件清单中")
                     if not rec_proc:
                         bad_parts.append("缺少 processId")
                     if not signed_by or CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(signed_by):
@@ -1183,15 +1329,16 @@ def _validate_bench_tests(
                         )
                     else:
                         has_approved = True
+                        approved_tuples.add(quad)
                         approved_processes.add(rec_proc)
 
-    # Reject placeholder legacy benchTestSignoff strings
+    # Reject placeholder legacy benchTestSignoff strings; production mode requires structured 4-tuple approval
     legacy_signoff = tp.get("benchTestSignoff")
     if legacy_signoff is not None and str(legacy_signoff).strip() != "":
         ls = str(legacy_signoff).strip()
         if CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(ls):
             errs.append(f"[BENCH_RECORD_INVALID] benchTestSignoff 含占位/未定内容：{ls!r}")
-        elif not raw_bt:
+        elif not raw_bt and not production_approval:
             has_approved = True
 
     raw_bt_status = str(tp.get("benchTestStatus", "")).strip().upper()
@@ -1207,7 +1354,7 @@ def _validate_bench_tests(
         state_lbl = "REVIEW_ONLY"
     else:
         state_lbl = "NONE"
-    return has_pending_or_review, has_approved, state_lbl, approved_processes
+    return has_pending_or_review, has_approved, state_lbl, approved_tuples, pending_tuples, approved_processes
 
 
 def check_tech_pack_engineering(
@@ -1218,6 +1365,7 @@ def check_tech_pack_engineering(
     override_ids: set[str],
     production_approval: bool = False,
     as_of_date: str | None = None,
+    audit_report_path: Path | None = None,
 ) -> tuple[list[str], list[str], dict, dict | None]:
     errs: list[str] = []
     warns: list[str] = []
@@ -1249,8 +1397,14 @@ def check_tech_pack_engineering(
     for u in unknown:
         errs.append(f"[EVIDENCE_REF_UNKNOWN] 起版单引用未知或伪造工艺证据 ID：{u}")
 
-    bt_pending_or_review, bt_approved, bt_state, approved_procs = _validate_bench_tests(
-        tp, valid_ids, errs, as_of_date=as_of_date
+    known_parts = _collect_known_part_names(tp, audit_report_path, errs)
+    bt_pending_or_review, bt_approved, bt_state, approved_tuples, pending_tuples, approved_procs = _validate_bench_tests(
+        tp,
+        valid_ids,
+        errs,
+        as_of_date=as_of_date,
+        known_parts=known_parts,
+        production_approval=production_approval,
     )
     has_bench_tag = (
         BENCH_TEST_TAG in raw_text
@@ -1258,7 +1412,9 @@ def check_tech_pack_engineering(
         or str(tp.get("benchTestStatus", "")).strip() == "UNVERIFIED_NEEDS_BENCH_TEST"
     )
     has_legacy_ref_sign = any(r.startswith("BENCH:") for r in valid_found)
-    has_bench_sign = bt_approved or (has_legacy_ref_sign and not tp.get("benchTests"))
+    has_bench_sign = (bt_approved and not bt_pending_or_review) or (
+        has_legacy_ref_sign and not tp.get("benchTests") and not production_approval
+    )
     has_electroform_override = "GOLD-ELECTROFORM-3D5D" in valid_found and "GOLD-ELECTROFORM-3D5D" in override_ids
 
     dims = tp.get("dimensionsMm") or {}
@@ -1304,6 +1460,50 @@ def check_tech_pack_engineering(
     category = _infer_product_category(tp, errs)
     wear_class = _infer_wear_class(tp, category, errs)
     is_high_impact = category in ("ring", "bracelet") or wear_class == "high_impact"
+
+    # Production stage mandatory structural fields by productCategory (P0-R07)
+    if production_approval:
+        if category == "unknown":
+            errs.append(
+                "[PRODUCTION_CATEGORY_REQUIRED] 生产终签阶段必须声明合法 productCategory"
+                f"（可选 {'/'.join(VALID_PRODUCT_CATEGORIES)}）"
+            )
+        overall_lwh = dims.get("overallLWH")
+        if not isinstance(overall_lwh, list) or len(overall_lwh) != 3:
+            errs.append("[PRODUCTION_REQUIRED_FIELD_MISSING] 生产终签阶段缺少 dimensionsMm.overallLWH 三维毫米值")
+        else:
+            for d_idx, dv in enumerate(overall_lwh):
+                _positive_finite(dv, f"dimensionsMm.overallLWH[{d_idx}]", errs, "PRODUCTION_REQUIRED_FIELD_MISSING")
+        if dims.get("filletRadiusMm") is None:
+            errs.append("[PRODUCTION_REQUIRED_FIELD_MISSING] 生产终签阶段缺少必填倒角半径 dimensionsMm.filletRadiusMm")
+        if category == "ring":
+            for req_f, lbl_f in (
+                ("shankWidthBottom", "戒臂底宽"),
+                ("shankThicknessBottom", "戒臂底厚"),
+                ("crownHeight", "冠高"),
+            ):
+                if dims.get(req_f) is None:
+                    errs.append(
+                        f"[PRODUCTION_REQUIRED_FIELD_MISSING] 戒指生产终签缺少必填结构字段 dimensionsMm.{req_f}（{lbl_f}）"
+                    )
+        elif category == "earring":
+            raw_ew_req = dims.get("singlePieceWeightG")
+            if raw_ew_req is None:
+                raw_ew_req = (tp.get("weightAndVolume") or {}).get("estimatedNetWeightG")
+            if raw_ew_req is None:
+                errs.append("[PRODUCTION_REQUIRED_FIELD_MISSING] 耳饰生产终签缺少必填单只重 singlePieceWeightG / estimatedNetWeightG")
+            backing_req = str(dims.get("earringBacking", tp.get("earringBacking", ""))).strip()
+            if not backing_req and not bool(dims.get("hasLargeClutchOrClip", False)):
+                errs.append("[PRODUCTION_REQUIRED_FIELD_MISSING] 耳饰生产终签缺少必填耳堵/耳夹结构说明 earringBacking")
+        elif category == "pendant":
+            for req_f, lbl_f in (
+                ("bailInnerDiameterMm", "过链孔内径"),
+                ("chainClaspMaxMm", "链尾扣最大外径"),
+            ):
+                if dims.get(req_f) is None:
+                    errs.append(
+                        f"[PRODUCTION_REQUIRED_FIELD_MISSING] 吊坠生产终签缺少必填结构字段 dimensionsMm.{req_f}（{lbl_f}）"
+                    )
 
     # Universal fillet radius check (>= 0.20mm)
     min_fillet = float(limits.get("minFilletRadiusMm", 0.20))
@@ -1433,6 +1633,10 @@ def check_tech_pack_engineering(
 
         # Prong diameter numeric check
         raw_pd = gem.get("prongDiameterMm")
+        if raw_pd is None and production_approval and (sm == "prong" or is_exposed_prong):
+            errs.append(
+                f"[PRODUCTION_REQUIRED_FIELD_MISSING] 生产终签阶段爪镶宝石#{idx} 缺少必填爪径 prongDiameterMm"
+            )
         if raw_pd is not None:
             pd_f = _positive_finite(raw_pd, f"gemstoneTable[{idx}].prongDiameterMm", errs, "MAIN_PRONG_TOO_THIN")
             if pd_f is not None:
@@ -1478,26 +1682,44 @@ def check_tech_pack_engineering(
                 f"[BENCH_TEST_TAG_MISSING] 起版单涉及极限或待试版工艺，缺少 {BENCH_TEST_TAG} 标注或 BENCH:<单号> 签字"
             )
         elif production_approval:
-            # Production / factory signoff strictly requires BENCH_APPROVED covering triggered processes
+            # Production / factory signoff strictly requires 4-tuple BENCH_APPROVED covering all processes & zero pending parts
             procs_covered = (not required_extreme_procs) or required_extreme_procs.issubset(approved_procs)
-            if not bt_approved or (tp.get("benchTests") is not None and not procs_covered):
+            if not bt_approved or bt_pending_or_review or len(pending_tuples) > 0 or not approved_tuples or not procs_covered:
                 missing_p = sorted(required_extreme_procs - approved_procs)
+                pending_parts = sorted({q[2] or q[3] or "UNKNOWN" for q in pending_tuples})
+                extra_msg = []
+                if pending_parts:
+                    extra_msg.append(f"仍有未批部件处于 BENCH_PENDING/REVIEW_ONLY：{', '.join(pending_parts)}")
+                if missing_p:
+                    extra_msg.append(f"缺少已签字四元组 BENCH_APPROVED 覆盖工艺：{', '.join(missing_p)}")
+                elif not approved_tuples:
+                    extra_msg.append("缺少结构化四元组 (skuCode, revision, partName, processId) BENCH_APPROVED 签字")
                 errs.append(
                     "[BENCH_APPROVAL_REQUIRED_FOR_PRODUCTION] 量产批准/工厂发单模式禁止未批试版工艺放行"
-                    f"（当前状态：{bt_state}；缺少已签字 BENCH_APPROVED 覆盖工艺：{', '.join(missing_p) or 'ALL'}）"
+                    f"（当前状态：{bt_state}；{'；'.join(extra_msg) or '存在待试版项'}）"
                 )
         elif not bt_approved and has_bench_tag:
             warns.append(
                 f"[BENCH_STATUS_NOT_PRODUCTION_READY_WARN] 起版单极限工艺当前仅处设计评审/待试版态（{bt_state}），"
                 "阶段 03 评审放行，量产发单（--production-approval / 阶段 04 终签）前须补齐 BENCH_APPROVED 签字"
             )
+    elif production_approval and (bt_pending_or_review or len(pending_tuples) > 0):
+        pending_parts = sorted({q[2] or q[3] or "UNKNOWN" for q in pending_tuples})
+        errs.append(
+            "[BENCH_APPROVAL_REQUIRED_FOR_PRODUCTION] 量产批准/工厂发单模式存在未结项试版部件"
+            f"（{', '.join(pending_parts) or bt_state}），严禁放行"
+        )
 
     if require_refs and not valid_found:
         errs.append("[EVIDENCE_REF_MISSING] 开启 --require-evidence-refs 时，起版单必须提供有效 evidenceRefs")
 
     final_bench_state = "NOT_REQUIRED"
-    if bench_required:
-        final_bench_state = "BENCH_APPROVED" if bt_approved else (bt_state if bt_state != "NONE" else ("REVIEW_ONLY" if has_bench_tag else "MISSING"))
+    if bench_required or bt_pending_or_review or bt_approved:
+        final_bench_state = (
+            "BENCH_APPROVED"
+            if (bt_approved and not bt_pending_or_review and len(pending_tuples) == 0)
+            else (bt_state if bt_state != "NONE" else ("REVIEW_ONLY" if has_bench_tag else "MISSING"))
+        )
 
     summary = {
         "foundRefs": valid_found,
@@ -1554,8 +1776,9 @@ def _scan_ad_compliance_line(
                 f"[INTERNAL_COPY_UNRESOLVED_CLAIM_WARN] {loc_label} 内部/调研文案含待解锁声明标签：{m_nu.group(0)}"
             )
 
-    # Scan each clause on both normalized & CJK-compact views, deduplicating per hit key
-    seen_hits: set[tuple[str, str]] = set()
+    # Evaluate context independently per clause & match position BEFORE merging alerts/errors (P0-R13)
+    emitted_err_keys: set[tuple[str, str]] = set()
+    emitted_meta_warn_keys: set[tuple[str, str]] = set()
     terms_sorted = sorted(gates.get("advertisingForbiddenTerms", []), key=len, reverse=True)
     patterns = gates.get("advertisingForbiddenPatterns", [])
 
@@ -1572,17 +1795,17 @@ def _scan_ad_compliance_line(
                         continue
                     matched_term_spans.append((s_i, e_i))
                     key = ("term", t_norm)
-                    if key in seen_hits:
-                        continue
-                    seen_hits.add(key)
                     if _is_meta_compliance_context(clause, s_i, e_i, exempt_cfg):
-                        if copy_context == "public_copy":
+                        if copy_context == "public_copy" and key not in emitted_meta_warn_keys:
+                            emitted_meta_warn_keys.add(key)
                             warns.append(
                                 f"[AD_LAW_META_TERM_PUBLIC_WARN] {loc_label} 含元合规拒绝表述（命中字面「{t_norm}」），"
                                 "未误杀但建议对外文案删除字面违禁词以防平台机审误判"
                             )
                         continue
-                    errs.append(f"[AD_LAW_FORBIDDEN_TERM] {loc_label} 命中中国广告法/珠宝合规违禁词：{t_norm}")
+                    if key not in emitted_err_keys:
+                        emitted_err_keys.add(key)
+                        errs.append(f"[AD_LAW_FORBIDDEN_TERM] {loc_label} 命中中国广告法/珠宝合规违禁词：{t_norm}")
 
             for rule in patterns:
                 if isinstance(rule, dict):
@@ -1598,22 +1821,22 @@ def _scan_ad_compliance_line(
                 for m in re.finditer(pat_str, clause):
                     matched_txt = m.group(0)
                     key = (f"pat:{cat}", matched_txt)
-                    if key in seen_hits:
-                        continue
                     # Legitimate promo exemption for non-disparaging flash sale phrasing
                     if promo_pat and "秒杀" in matched_txt and re.search(promo_pat, clause) and not re.search(
                         r"秒杀[^，。；\n]{0,6}(?:竞品|大牌|同行|友商|专柜|一线|老牌|其他品牌|传统品牌)", clause
                     ):
                         continue
-                    seen_hits.add(key)
                     if _is_meta_compliance_context(clause, m.start(), m.end(), exempt_cfg):
-                        if copy_context == "public_copy":
+                        if copy_context == "public_copy" and key not in emitted_meta_warn_keys:
+                            emitted_meta_warn_keys.add(key)
                             warns.append(
                                 f"[AD_LAW_META_TERM_PUBLIC_WARN] {loc_label} 含元合规拒绝表述（命中「{matched_txt}」），"
                                 "未误杀但建议对外文案规避字面触发平台机审"
                             )
                         continue
-                    errs.append(f"[AD_LAW_FORBIDDEN_TERM:{cat}] {loc_label} 命中{label}：{matched_txt}")
+                    if key not in emitted_err_keys:
+                        emitted_err_keys.add(key)
+                        errs.append(f"[AD_LAW_FORBIDDEN_TERM:{cat}] {loc_label} 命中{label}：{matched_txt}")
 
     for pat_str in gates.get("aiTellPatterns", []):
         if re.search(pat_str, norm_line):
@@ -1714,6 +1937,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--conflict-doc", type=Path, default=None, help="显式校验 CONFLICT_DECISIONS.md（拦截未勾选、多勾、未定态与缺签字/日期）")
     parser.add_argument("--no-auto-conflict", action="store_true", help="关闭 --brief 同目录及 00-reference-readonly/CONFLICT_DECISIONS.md 自动发现")
     parser.add_argument("--tech-pack", type=Path, default=None, help="FACTORY_TECH_PACK.json 路径（校验壁厚、宝石耐热/硬度、evidenceRefs 及内嵌 packagingSpec）")
+    parser.add_argument("--audit-report", type=Path, default=None, help="可选：关联 Blender 审计报告 JSON（供生产终签联合核验 benchTests[].partName 真实存在性）")
     parser.add_argument("--packaging-spec", type=Path, default=None, help="可选：阶段 5 结构化包装公差/烫金/出血/防氧化 JSON 路径")
     parser.add_argument("--evidence-doc", type=Path, default=None, help="独立阶段报告 Markdown 路径（校验工艺 evidence_refs 与极限试版标注）")
     parser.add_argument("--require-evidence-refs", action="store_true", help="严格模式：强制要求存在至少 1 条合法工艺 evidence_refs（推荐阶段 03/04 开启）")
@@ -1801,7 +2025,10 @@ def main() -> int:
         merge_evidence_summary(ev_summary, b_sum)
 
     if args.conflict_doc:
-        cf_errs, cf_warns, conflict_summary = check_conflict_decisions(args.conflict_doc.expanduser().resolve())
+        cf_errs, cf_warns, conflict_summary = check_conflict_decisions(
+            args.conflict_doc.expanduser().resolve(),
+            as_of_date=args.as_of_date,
+        )
         errors.extend(cf_errs)
         warnings.extend(cf_warns)
     elif resolved_brief is not None and not args.no_auto_conflict:
@@ -1814,7 +2041,7 @@ def main() -> int:
                 found_cf = cand
                 break
         if found_cf is not None:
-            cf_errs, cf_warns, conflict_summary = check_conflict_decisions(found_cf)
+            cf_errs, cf_warns, conflict_summary = check_conflict_decisions(found_cf, as_of_date=args.as_of_date)
             errors.extend(cf_errs)
             warnings.extend(cf_warns)
         elif project_mode == "takeover" and not brief_is_template_mode:
@@ -1833,6 +2060,7 @@ def main() -> int:
             override_ids,
             production_approval=is_production_mode,
             as_of_date=args.as_of_date,
+            audit_report_path=args.audit_report.expanduser().resolve() if args.audit_report else None,
         )
         errors.extend(t_errs)
         warnings.extend(t_warns)

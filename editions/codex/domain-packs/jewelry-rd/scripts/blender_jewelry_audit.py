@@ -515,6 +515,8 @@ else:
 gem_interferences = []
 gem_metal_clearances = []
 gem_cache = []
+gem_names = [gobj.name for gobj in gem_objs]
+zone_global_min = {{"pavilion_or_seat": None, "girdle_seat": None, "crown": None}}
 
 for gobj in gem_objs:
     gbm = eval_bmesh(gobj)
@@ -524,9 +526,12 @@ for gobj in gem_objs:
     local_zs = [v.co.z for v in gobj.data.vertices] or [0.0]
     lz_min, lz_max = min(local_zs), max(local_zs)
     gem_cache.append((gobj.name, gbvh, gpts, gaabb))
+    gem_zone_best = {{"pavilion_or_seat": None, "girdle_seat": None, "crown": None}}
+    gem_had_overlap = False
     for mname, mbvh, mpts, maabb in metal_bvhs:
         pairs = mbvh.overlap(gbvh)
         if pairs:
+            gem_had_overlap = True
             gem_interferences.append({{
                 "gem": gobj.name,
                 "metal": mname,
@@ -540,16 +545,20 @@ for gobj in gem_objs:
                 "overlapFacePairs": len(pairs),
                 "nearestZone": "pavilion_or_seat",
             }})
+            gem_zone_best["pavilion_or_seat"] = (0.0, mname)
             continue
         if aabb_distance(gaabb, maabb) * scale_to_mm > 5.0:
             continue
+        pair_zone_best = {{"pavilion_or_seat": None, "girdle_seat": None, "crown": None}}
         best_dist = None
-        best_pt = gpts[0] if gpts else gaabb[0]
         for pt in gpts:
             loc, _, _, dist = mbvh.find_nearest(pt)
-            if loc is not None and (best_dist is None or dist < best_dist):
-                best_dist = dist
-                best_pt = pt
+            if loc is not None:
+                if best_dist is None or dist < best_dist:
+                    best_dist = dist
+                z = classify_gem_zone(gobj, pt, lz_min, lz_max)
+                if pair_zone_best[z] is None or dist < pair_zone_best[z]:
+                    pair_zone_best[z] = dist
         pad = (best_dist if best_dist is not None else (5.0 / max(scale_to_mm, 1e-6))) + eps_scene
         for mpt in mpts:
             if (
@@ -558,18 +567,41 @@ for gobj in gem_objs:
                 and gaabb[0].z - pad <= mpt.z <= gaabb[1].z + pad
             ):
                 loc, _, _, dist = gbvh.find_nearest(mpt)
-                if loc is not None and (best_dist is None or dist < best_dist):
-                    best_dist = dist
-                    best_pt = loc
-        if best_dist is not None:
-            zone = classify_gem_zone(gobj, best_pt, lz_min, lz_max)
+                if loc is not None:
+                    z = classify_gem_zone(gobj, loc, lz_min, lz_max)
+                    if pair_zone_best[z] is None or dist < pair_zone_best[z]:
+                        pair_zone_best[z] = dist
+        for z_name, z_dist in pair_zone_best.items():
+            if z_dist is None:
+                continue
+            cur = gem_zone_best[z_name]
+            if cur is None or z_dist < cur[0]:
+                gem_zone_best[z_name] = (z_dist, mname)
+    # Fallback full-metal scan if gem sits > 5mm from all metal AABBs so every gem has verified coverage
+    if not gem_had_overlap and all(v is None for v in gem_zone_best.values()):
+        for mname, mbvh, _, _ in metal_bvhs:
+            for pt in gpts:
+                loc, _, _, dist = mbvh.find_nearest(pt)
+                if loc is not None:
+                    z = classify_gem_zone(gobj, pt, lz_min, lz_max)
+                    cur = gem_zone_best[z]
+                    if cur is None or dist < cur[0]:
+                        gem_zone_best[z] = (dist, mname)
+    for z_name in ("pavilion_or_seat", "girdle_seat", "crown"):
+        entry = gem_zone_best[z_name]
+        if entry is None:
+            continue
+        d_mm = round(entry[0] * scale_to_mm, 4)
+        if not (gem_had_overlap and z_name == "pavilion_or_seat" and d_mm == 0.0):
             gem_metal_clearances.append({{
                 "gem": gobj.name,
-                "metal": mname,
-                "minClearanceMm": round(best_dist * scale_to_mm, 4),
+                "metal": entry[1],
+                "minClearanceMm": d_mm,
                 "overlapFacePairs": 0,
-                "nearestZone": zone,
+                "nearestZone": z_name,
             }})
+        if zone_global_min[z_name] is None or d_mm < zone_global_min[z_name]:
+            zone_global_min[z_name] = d_mm
     gbm.free()
 
 gem_to_gem_clearances = []
@@ -610,7 +642,7 @@ gem_to_gem_clearances.sort(key=lambda x: x["minClearanceMm"])
 min_gem_clearance_mm = gem_metal_clearances[0]["minClearanceMm"] if gem_metal_clearances else None
 min_gem_to_gem_mm = gem_to_gem_clearances[0]["minClearanceMm"] if gem_to_gem_clearances else None
 
-kept_gm = [x for x in gem_metal_clearances if x["minClearanceMm"] < MIN_GEM_CLEARANCE_MM] or gem_metal_clearances[:10]
+kept_gm = gem_metal_clearances
 kept_gg = [x for x in gem_to_gem_clearances if x["minClearanceMm"] < MIN_GEM_TO_GEM_MM] or gem_to_gem_clearances[:10]
 
 structural_cnt = sum(1 for p in parts if p["wallTier"] == "structural")
@@ -628,12 +660,14 @@ report = {{
     "hollowSkeletonPartCount": hollow_cnt,
     "filigreeDecorPartCount": filigree_cnt,
     "gemPartCount": len(gem_objs),
+    "gemNames": gem_names,
     "totalNetVolumeMm3": round(total_volume_mm3, 4),
     "volumeAccountingStatus": vol_accounting_status,
     "volumeOverlapPairs": overlap_risk_pairs,
     "parts": parts,
     "gemPavilionPenetrations": [g for g in gem_interferences if g["overlapFacePairs"] > 0],
     "minGemClearanceMm": min_gem_clearance_mm,
+    "minGemClearanceByZoneMm": zone_global_min,
     "minGemToGemMm": min_gem_to_gem_mm,
     "gemMetalClearances": kept_gm,
     "gemToGemClearances": kept_gg,
@@ -653,6 +687,67 @@ report = {{
 Path(OUT_JSON).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 print(json.dumps(report, ensure_ascii=False, indent=2))
 '''
+
+
+VALID_WALL_STATUSES = ("VERIFIED", "INCONCLUSIVE", "LEGACY_ASSUMED")
+VALID_VOLUME_STATUSES = (
+    "EXACT_SINGLE",
+    "EXACT_DISJOINT",
+    "BOOLEAN_UNION_EXACT",
+    "UNVERIFIED_OVERLAP_RISK",
+    "LEGACY_SUM",
+)
+VALID_CAVITY_STATUSES = ("VERIFIED", "INCONCLUSIVE")
+
+
+def _parse_finite_float(
+    val: object,
+    label: str,
+    errors: list[str],
+    code: str,
+    *,
+    allow_zero: bool = True,
+) -> float | None:
+    if val is None or isinstance(val, (bool, dict, list)):
+        errors.append(f"[{code}] {label} 缺失或类型非法：{val!r}")
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        errors.append(f"[{code}] {label} 无法解析为有限浮点数：{val!r}")
+        return None
+    if not math.isfinite(f):
+        errors.append(f"[{code}] {label} 非有限浮点（NaN/Inf）：{val!r}")
+        return None
+    if allow_zero:
+        if f < 0.0:
+            errors.append(f"[{code}] {label} 不得为负数：{val!r}")
+            return None
+    else:
+        if f <= 0.0:
+            errors.append(f"[{code}] {label} 必须严格大于 0：{val!r}")
+            return None
+    return f
+
+
+def _parse_nonneg_int(val: object, label: str, errors: list[str], code: str, default: int | None = None) -> int | None:
+    if val is None:
+        return default
+    if isinstance(val, (bool, dict, list)):
+        errors.append(f"[{code}] {label} 类型非法：{val!r}")
+        return None
+    try:
+        iv = int(val)
+    except (TypeError, ValueError):
+        errors.append(f"[{code}] {label} 无法解析为非负整数：{val!r}")
+        return None
+    if isinstance(val, float) and (not math.isfinite(val) or val != iv):
+        errors.append(f"[{code}] {label} 必须为整数：{val!r}")
+        return None
+    if iv < 0:
+        errors.append(f"[{code}] {label} 不得为负数：{val!r}")
+        return None
+    return iv
 
 
 def verify_audit_report(
@@ -680,21 +775,33 @@ def verify_audit_report(
     errors: list[str] = []
     warnings: list[str] = []
 
-    if data.get("unitSystem") != "METRIC" or abs(float(data.get("unitScaleLength", 0.0)) - 0.001) > 1e-6:
-        errors.append(
-            f"[UNIT_SCALE_INVALID] 场景单位须为 METRIC + scale_length=0.001(mm)，当前："
-            f"{data.get('unitSystem')} / {data.get('unitScaleLength')}"
-        )
+    if not isinstance(data, dict):
+        return {"passed": False, "errors": ["[AUDIT_REPORT_SELF_INCONSISTENT] 审计报告顶层必须为 JSON 对象"], "warnings": []}
 
-    parts = data.get("parts") or []
+    scale_len = _parse_finite_float(data.get("unitScaleLength"), "unitScaleLength", errors, "UNIT_SCALE_INVALID", allow_zero=False)
+    if data.get("unitSystem") != "METRIC" or scale_len is None or abs(scale_len - 0.001) > 1e-6:
+        if not any("[UNIT_SCALE_INVALID]" in e for e in errors):
+            errors.append(
+                f"[UNIT_SCALE_INVALID] 场景单位须为 METRIC + scale_length=0.001(mm)，当前："
+                f"{data.get('unitSystem')} / {data.get('unitScaleLength')}"
+            )
+
+    raw_parts = data.get("parts")
+    parts = raw_parts if isinstance(raw_parts, list) else []
     if not parts:
         errors.append("[NO_METAL_PARTS] 审计报告中 COL_METAL_CAST / COL_HOLLOW_SKELETON / COL_FILIGREE_DECOR 铸造金属件为空")
 
     structural_count = 0
     hollow_count = 0
     filigree_count = 0
-    for part in parts:
-        name = part.get("name", "UNKNOWN")
+    parts_vol_sum = 0.0
+    all_parts_vol_valid = True
+    for p_idx, part in enumerate(parts, 1):
+        if not isinstance(part, dict):
+            errors.append(f"[AUDIT_REPORT_SELF_INCONSISTENT] parts[{p_idx}] 必须为对象")
+            all_parts_vol_valid = False
+            continue
+        name = str(part.get("name") or f"UNKNOWN_{p_idx}")
         raw_tier = part.get("wallTier")
         tier = "structural" if raw_tier is None or str(raw_tier).strip() == "" else str(raw_tier).strip()
         if tier not in ("structural", "hollow_skeleton", "filigree_decor"):
@@ -717,27 +824,78 @@ def verify_audit_report(
                 "但未归入 COL_FILIGREE_DECOR 或设置 jewelry_wall_tier 属性，已按承力层（structural）审计"
             )
 
-        if int(part.get("nonManifoldEdges", 0)) != 0:
-            errors.append(f"[NON_MANIFOLD] 部件 {name} 存在 {part['nonManifoldEdges']} 条非流形边")
-        if int(part.get("boundaryEdges", 0)) != 0:
-            errors.append(f"[OPEN_BOUNDARY] 部件 {name} 存在 {part['boundaryEdges']} 条开放边界边（非水密实体）")
-        if not part.get("normalsOutward", False) or float(part.get("signedVolumeMm3", 0.0)) <= 0.0:
-            errors.append(f"[NORMALS_OR_VOLUME] 部件 {name} 法线翻转或体积 <= 0")
-        if not part.get("transformsClean", False):
+        nm_edges = _parse_nonneg_int(part.get("nonManifoldEdges", 0), f"部件 {name} nonManifoldEdges", errors, "NON_MANIFOLD", default=0)
+        if nm_edges is not None and nm_edges != 0:
+            errors.append(f"[NON_MANIFOLD] 部件 {name} 存在 {nm_edges} 条非流形边")
+        bd_edges = _parse_nonneg_int(part.get("boundaryEdges", 0), f"部件 {name} boundaryEdges", errors, "OPEN_BOUNDARY", default=0)
+        if bd_edges is not None and bd_edges != 0:
+            errors.append(f"[OPEN_BOUNDARY] 部件 {name} 存在 {bd_edges} 条开放边界边（非水密实体）")
+
+        sv_errs_before = len(errors)
+        sv = _parse_finite_float(part.get("signedVolumeMm3"), f"部件 {name} signedVolumeMm3", errors, "NORMALS_OR_VOLUME", allow_zero=False)
+        if sv is not None:
+            parts_vol_sum += sv
+        else:
+            all_parts_vol_valid = False
+        if part.get("normalsOutward") is not True:
+            if len(errors) == sv_errs_before:
+                errors.append(f"[NORMALS_OR_VOLUME] 部件 {name} 法线翻转或体积 <= 0")
+            else:
+                errors.append(f"[NORMALS_OR_VOLUME] 部件 {name} normalsOutward 须严格为 true")
+        if part.get("transformsClean") is not True:
             errors.append(f"[TRANSFORMS_DIRTY] 部件 {name} 未完成 rotation=(0,0,0) 与 scale=(1,1,1) 归零")
 
-        wall_status = str(part.get("wallMeasurementStatus") or "LEGACY_ASSUMED").strip().upper()
+        raw_ws = part.get("wallMeasurementStatus")
+        wall_status = "LEGACY_ASSUMED" if raw_ws is None or str(raw_ws).strip() == "" else str(raw_ws).strip().upper()
+        if wall_status not in VALID_WALL_STATUSES:
+            errors.append(
+                f"[AUDIT_REPORT_SELF_INCONSISTENT] 部件 {name} wallMeasurementStatus 非法：{raw_ws!r}"
+            )
+        has_ray_ratio = "validRayRatio" in part and part.get("validRayRatio") is not None
+        ray_ratio_f: float | None = None
+        if has_ray_ratio:
+            ray_ratio_f = _parse_finite_float(
+                part.get("validRayRatio"),
+                f"部件 {name} validRayRatio",
+                errors,
+                "WALL_MEASUREMENT_INCONCLUSIVE",
+                allow_zero=True,
+            )
+            if ray_ratio_f is not None and ray_ratio_f > 1.0:
+                errors.append(f"[WALL_MEASUREMENT_INCONCLUSIVE] 部件 {name} validRayRatio={ray_ratio_f} 超出 [0, 1] 合法范围")
+                ray_ratio_f = None
         if wall_status == "INCONCLUSIVE":
             errors.append(
                 f"[WALL_MEASUREMENT_INCONCLUSIVE] 部件 {name} 壁厚射线有效采样不足"
                 f"（validRayRatio={part.get('validRayRatio')}），无法确认最小壁厚"
             )
+        elif ray_ratio_f is not None and ray_ratio_f < 0.70:
+            errors.append(
+                f"[WALL_MEASUREMENT_INCONCLUSIVE] 部件 {name} 有效射线采样比例 validRayRatio={ray_ratio_f} < 0.70，"
+                f"拒绝自报 wallMeasurementStatus={wall_status}"
+            )
+        elif wall_status == "VERIFIED" and not has_ray_ratio:
+            errors.append(
+                f"[AUDIT_REPORT_SELF_INCONSISTENT] 部件 {name} 声明 wallMeasurementStatus=VERIFIED 但缺失 validRayRatio"
+            )
 
         wall = part.get("minWallThicknessMm")
-        wall_f = None if wall is None else float(wall)
-        if wall_f is not None and not math.isfinite(wall_f):
-            errors.append(f"[WALL_MEASUREMENT_INCONCLUSIVE] 部件 {name} 壁厚值非有限浮点：{wall}")
-            wall_f = None
+        wall_f: float | None = None
+        if wall is not None:
+            if isinstance(wall, (bool, dict, list)):
+                errors.append(f"[WALL_MEASUREMENT_INCONCLUSIVE] 部件 {name} 壁厚类型非法：{wall!r}")
+            else:
+                try:
+                    wf_try = float(wall)
+                    if not math.isfinite(wf_try) or wf_try < 0.0:
+                        errors.append(f"[WALL_MEASUREMENT_INCONCLUSIVE] 部件 {name} 壁厚值非有限或为负：{wall}")
+                    else:
+                        wall_f = wf_try
+                except (TypeError, ValueError):
+                    errors.append(f"[WALL_MEASUREMENT_INCONCLUSIVE] 部件 {name} 壁厚无法解析：{wall}")
+
+        if wall_status == "VERIFIED" and (wall_f is None or wall_f <= 0.0):
+            errors.append(f"[AUDIT_REPORT_SELF_INCONSISTENT] 部件 {name} 声明 VERIFIED 但 minWallThicknessMm <= 0")
 
         if tier == "filigree_decor":
             if wall_f is None or wall_f + WALL_TOL_MM < min_filigree_limit:
@@ -768,90 +926,218 @@ def verify_audit_report(
             "[NO_STRUCTURAL_PARTS_WARN] 审计报告中承力主体件（structural）数量为 0，请人工核验是否误将主体结构归入装饰/镂空层绕过 0.80mm 门禁"
         )
 
+    for cnt_key, actual_cnt in (
+        ("metalPartCount", len(parts)),
+        ("structuralPartCount", structural_count),
+        ("hollowSkeletonPartCount", hollow_count),
+        ("filigreeDecorPartCount", filigree_count),
+    ):
+        if cnt_key in data and data.get(cnt_key) is not None:
+            decl_cnt = _parse_nonneg_int(data.get(cnt_key), cnt_key, errors, "AUDIT_REPORT_SELF_INCONSISTENT")
+            if decl_cnt is not None and decl_cnt != actual_cnt:
+                errors.append(
+                    f"[AUDIT_REPORT_SELF_INCONSISTENT] {cnt_key}={decl_cnt} 与实际 parts 统计值 {actual_cnt} 不一致"
+                )
+
     penetrations = data.get("gemPavilionPenetrations") or []
+    if not isinstance(penetrations, list):
+        errors.append("[AUDIT_REPORT_SELF_INCONSISTENT] gemPavilionPenetrations 必须为数组")
+        penetrations = []
     if penetrations:
         errors.append(f"[GEM_INTERFERENCE] 检出 {len(penetrations)} 处宝石亭部与金属穿透干涉，须先修正镶口间隙")
 
-    # P0-12 (Decision 1B): pavilion_or_seat < 0.25mm ALWAYS ERROR; girdle_seat/girdle_or_crown default WARN;
-    # gem-to-gem < 0.15mm ERROR, 0.15-0.24mm default WARN / --strict-gem-clearance ERROR.
-    raw_gm_list = data.get("gemMetalClearances")
+    # P0-R08: strict clearance validation (no 999.0 fallback, reject {}/NaN/Inf/negative, per-gem coverage, no WALL_TOL_MM on pavilion)
     raw_min_gm = data.get("minGemClearanceMm")
-    if isinstance(raw_gm_list, list) and raw_gm_list:
+    parsed_top_gm: float | None = None
+    if raw_min_gm is not None:
+        parsed_top_gm = _parse_finite_float(raw_min_gm, "minGemClearanceMm", errors, "GEM_CLEARANCE_INVALID", allow_zero=True)
+
+    has_raw_gm_list = "gemMetalClearances" in data and data.get("gemMetalClearances") is not None
+    raw_gm_list = data.get("gemMetalClearances")
+    if has_raw_gm_list and not isinstance(raw_gm_list, list):
+        errors.append(f"[GEM_CLEARANCE_INVALID] gemMetalClearances 必须为数组：{raw_gm_list!r}")
+        gm_items: list[object] = []
+        used_legacy_scalar_gm = False
+    elif isinstance(raw_gm_list, list) and raw_gm_list:
         gm_items = raw_gm_list
-    elif raw_min_gm is not None:
-        gm_items = [{"gem": "ALL", "metal": "METAL", "minClearanceMm": float(raw_min_gm), "nearestZone": "pavilion_or_seat", "overlapFacePairs": 0}]
+        used_legacy_scalar_gm = False
+    elif parsed_top_gm is not None:
+        gm_items = [{"gem": "ALL", "metal": "METAL", "minClearanceMm": parsed_top_gm, "nearestZone": "pavilion_or_seat", "overlapFacePairs": 0}]
+        used_legacy_scalar_gm = True
     else:
         gm_items = []
+        used_legacy_scalar_gm = False
 
-    gem_count = int(data.get("gemPartCount") if data.get("gemPartCount") is not None else (data.get("gemCount") or 0))
-    gem_clearance_status = "VERIFIED"
-    if gem_count > 0 and not gm_items and not penetrations:
-        gem_clearance_status = "NOT_VERIFIED"
-        if strict_gem_clearance:
-            errors.append(
-                f"[GEM_CLEARANCE_NOT_VERIFIED] 场景含 {gem_count} 颗宝石但缺失宝石-金属间隙测量数据（NOT_VERIFIED）"
-            )
+    raw_gem_count = data.get("gemPartCount") if data.get("gemPartCount") is not None else data.get("gemCount")
+    gem_count = _parse_nonneg_int(raw_gem_count, "gemPartCount", errors, "AUDIT_REPORT_SELF_INCONSISTENT", default=0) or 0
+
+    raw_gem_names = data.get("gemNames")
+    declared_gem_names: list[str] = []
+    if raw_gem_names is not None:
+        if not isinstance(raw_gem_names, list) or not all(isinstance(x, str) and x.strip() for x in raw_gem_names):
+            errors.append("[AUDIT_REPORT_SELF_INCONSISTENT] gemNames 必须为非空字符串数组")
         else:
-            warnings.append(
-                f"[GEM_CLEARANCE_NOT_VERIFIED_WARN] 场景含 {gem_count} 颗宝石但缺失宝石-金属间隙测量数据（NOT_VERIFIED），"
-                "建议补跑间隙检测或开启 --strict-gem-clearance 阻断"
-            )
+            declared_gem_names = [x.strip() for x in raw_gem_names]
+            if raw_gem_count is not None and len(declared_gem_names) != gem_count:
+                errors.append(
+                    f"[AUDIT_REPORT_SELF_INCONSISTENT] gemNames 数量 ({len(declared_gem_names)}) 与 gemPartCount ({gem_count}) 不一致"
+                )
+            elif raw_gem_count is None:
+                gem_count = len(declared_gem_names)
 
-    for item in gm_items:
-        d_mm = float(item.get("minClearanceMm", 999.0))
-        zone = str(item.get("nearestZone") or "pavilion_or_seat").strip()
-        ov = int(item.get("overlapFacePairs", 0))
-        g_name = item.get("gem", "GEM")
-        m_name = item.get("metal", "METAL")
-        if ov > 0:
-            if not penetrations:
-                errors.append(f"[GEM_INTERFERENCE] 宝石 {g_name} 与金属 {m_name} 穿透（overlap={ov}）")
+    covered_gems: set[str] = set()
+    for p_item in penetrations:
+        if isinstance(p_item, dict):
+            gn = str(p_item.get("gem") or "").strip()
+            if gn and gn.upper() != "ALL":
+                covered_gems.add(gn)
+
+    min_gm_from_list: float | None = None
+    for idx_gm, item in enumerate(gm_items, 1):
+        if not isinstance(item, dict) or not item:
+            errors.append(f"[GEM_CLEARANCE_INVALID] gemMetalClearances[{idx_gm}] 为空对象或非合法字典：{item!r}")
             continue
-        if d_mm + WALL_TOL_MM < min_gem_limit:
-            is_contact_zone = zone in ("girdle_seat", "girdle_or_crown", "crown")
+        if "minClearanceMm" not in item:
+            errors.append(f"[GEM_CLEARANCE_INVALID] gemMetalClearances[{idx_gm}] 缺少必填字段 minClearanceMm（严禁默认回退）")
+            continue
+        d_mm = _parse_finite_float(
+            item.get("minClearanceMm"),
+            f"gemMetalClearances[{idx_gm}].minClearanceMm",
+            errors,
+            "GEM_CLEARANCE_INVALID",
+            allow_zero=True,
+        )
+        if d_mm is None:
+            continue
+        if min_gm_from_list is None or d_mm < min_gm_from_list:
+            min_gm_from_list = d_mm
+        zone = str(item.get("nearestZone") or "pavilion_or_seat").strip()
+        ov = _parse_nonneg_int(item.get("overlapFacePairs", 0), f"gemMetalClearances[{idx_gm}].overlapFacePairs", errors, "GEM_CLEARANCE_INVALID", default=0)
+        g_name = str(item.get("gem") or "").strip()
+        m_name = str(item.get("metal") or "METAL").strip()
+        if g_name and g_name.upper() != "ALL":
+            covered_gems.add(g_name)
+        if ov is not None and ov > 0:
+            if not penetrations:
+                errors.append(f"[GEM_INTERFERENCE] 宝石 {g_name or 'GEM'} 与金属 {m_name} 穿透（overlap={ov}）")
+            continue
+        is_contact_zone = zone in ("girdle_seat", "girdle_or_crown", "crown")
+        # Pavilion hard gate MUST NOT borrow WALL_TOL_MM (0.24995mm < 0.25mm MUST block)
+        if d_mm < min_gem_limit:
             if strict_gem_clearance or not is_contact_zone:
                 errors.append(
-                    f"[GEM_CLEARANCE_TOO_TIGHT] 宝石 {g_name} 与金属 {m_name}（{zone}）最小间隙 {d_mm}mm "
+                    f"[GEM_CLEARANCE_TOO_TIGHT] 宝石 {g_name or 'GEM'} 与金属 {m_name}（{zone}）最小间隙 {d_mm}mm "
                     f"< 硬门禁 {min_gem_limit}mm"
                 )
             else:
                 warnings.append(
-                    f"[GEM_CLEARANCE_WARN] 宝石 {g_name} 与金属 {m_name}（{zone}）最小间隙 {d_mm}mm"
+                    f"[GEM_CLEARANCE_WARN] 宝石 {g_name or 'GEM'} 与金属 {m_name}（{zone}）最小间隙 {d_mm}mm"
                     f"（处于腰棱/冠部 0.00-{min_gem_limit}mm 咬合近距带，请复核爪尖咬合或开启 --strict-gem-clearance）"
                 )
 
-    raw_gg_list = data.get("gemToGemClearances")
+    if parsed_top_gm is not None and min_gm_from_list is not None and not used_legacy_scalar_gm:
+        if abs(parsed_top_gm - min_gm_from_list) > 1e-3:
+            errors.append(
+                f"[AUDIT_REPORT_SELF_INCONSISTENT] 顶层 minGemClearanceMm={parsed_top_gm} 与明细最小值 {min_gm_from_list} 不一致"
+            )
+
+    gem_clearance_status = "VERIFIED"
+    if gem_count > 0:
+        if not gm_items and not penetrations:
+            gem_clearance_status = "NOT_VERIFIED"
+            if strict_gem_clearance:
+                errors.append(
+                    f"[GEM_CLEARANCE_NOT_VERIFIED] 场景含 {gem_count} 颗宝石但缺失宝石-金属间隙测量数据（NOT_VERIFIED）"
+                )
+            else:
+                warnings.append(
+                    f"[GEM_CLEARANCE_NOT_VERIFIED_WARN] 场景含 {gem_count} 颗宝石但缺失宝石-金属间隙测量数据（NOT_VERIFIED），"
+                    "建议补跑间隙检测或开启 --strict-gem-clearance 阻断"
+                )
+        elif declared_gem_names:
+            missing_gems = [gn for gn in declared_gem_names if gn not in covered_gems]
+            if missing_gems:
+                gem_clearance_status = "NOT_VERIFIED"
+                errors.append(
+                    f"[GEM_CLEARANCE_COVERAGE_INCOMPLETE] 以下宝石缺失有效间隙测量覆盖（共缺 {len(missing_gems)}/{gem_count} 颗）：{', '.join(missing_gems)}"
+                )
+        elif not used_legacy_scalar_gm and len(covered_gems) < gem_count:
+            gem_clearance_status = "NOT_VERIFIED"
+            errors.append(
+                f"[GEM_CLEARANCE_COVERAGE_INCOMPLETE] 场景共 {gem_count} 颗宝石，但 gemMetalClearances 仅有效覆盖 {len(covered_gems)} 颗，须逐颗核验"
+            )
+
     raw_min_gg = data.get("minGemToGemMm")
-    if isinstance(raw_gg_list, list) and raw_gg_list:
+    parsed_top_gg: float | None = None
+    if raw_min_gg is not None:
+        parsed_top_gg = _parse_finite_float(raw_min_gg, "minGemToGemMm", errors, "GEM_TO_GEM_CLEARANCE_INVALID", allow_zero=True)
+
+    has_raw_gg_list = "gemToGemClearances" in data and data.get("gemToGemClearances") is not None
+    raw_gg_list = data.get("gemToGemClearances")
+    if has_raw_gg_list and not isinstance(raw_gg_list, list):
+        errors.append(f"[GEM_TO_GEM_CLEARANCE_INVALID] gemToGemClearances 必须为数组：{raw_gg_list!r}")
+        gg_items: list[object] = []
+    elif isinstance(raw_gg_list, list) and raw_gg_list:
         gg_items = raw_gg_list
-    elif raw_min_gg is not None:
-        gg_items = [{"gemA": "GEM_A", "gemB": "GEM_B", "minClearanceMm": float(raw_min_gg), "overlapFacePairs": 0}]
+    elif parsed_top_gg is not None:
+        gg_items = [{"gemA": "GEM_A", "gemB": "GEM_B", "minClearanceMm": parsed_top_gg, "overlapFacePairs": 0}]
     else:
         gg_items = []
 
-    for item in gg_items:
-        d_mm = float(item.get("minClearanceMm", 999.0))
-        ov = int(item.get("overlapFacePairs", 0))
+    min_gg_from_list: float | None = None
+    for idx_gg, item in enumerate(gg_items, 1):
+        if not isinstance(item, dict) or not item:
+            errors.append(f"[GEM_TO_GEM_CLEARANCE_INVALID] gemToGemClearances[{idx_gg}] 为空对象或非合法字典：{item!r}")
+            continue
+        if "minClearanceMm" not in item:
+            errors.append(f"[GEM_TO_GEM_CLEARANCE_INVALID] gemToGemClearances[{idx_gg}] 缺少必填字段 minClearanceMm（严禁默认回退）")
+            continue
+        d_mm = _parse_finite_float(
+            item.get("minClearanceMm"),
+            f"gemToGemClearances[{idx_gg}].minClearanceMm",
+            errors,
+            "GEM_TO_GEM_CLEARANCE_INVALID",
+            allow_zero=True,
+        )
+        if d_mm is None:
+            continue
+        if min_gg_from_list is None or d_mm < min_gg_from_list:
+            min_gg_from_list = d_mm
+        ov = _parse_nonneg_int(item.get("overlapFacePairs", 0), f"gemToGemClearances[{idx_gg}].overlapFacePairs", errors, "GEM_TO_GEM_CLEARANCE_INVALID", default=0)
         ga = item.get("gemA", "GEM_A")
         gb = item.get("gemB", "GEM_B")
-        if ov > 0 or d_mm + WALL_TOL_MM < 0.15 or (strict_gem_clearance and d_mm + WALL_TOL_MM < min_gem_to_gem_limit):
+        if (ov is not None and ov > 0) or d_mm < 0.15 or (strict_gem_clearance and d_mm < min_gem_to_gem_limit):
             errors.append(
                 f"[GEM_TO_GEM_TOO_CLOSE] 相邻宝石 {ga} 与 {gb} 最小间距 {d_mm}mm "
                 f"< 安全红线（默认 0.15mm / 严格 {min_gem_to_gem_limit}mm，易崩边）"
             )
-        elif d_mm + WALL_TOL_MM < min_gem_to_gem_limit:
+        elif d_mm < min_gem_to_gem_limit:
             warnings.append(
                 f"[GEM_TO_GEM_CLEARANCE_WARN] 相邻宝石 {ga} 与 {gb} 最小间距 {d_mm}mm"
                 f"（处于 0.15-{min_gem_to_gem_limit}mm 近距带，请复核群镶崩边风险）"
             )
 
+    if parsed_top_gg is not None and min_gg_from_list is not None and isinstance(raw_gg_list, list) and raw_gg_list:
+        if abs(parsed_top_gg - min_gg_from_list) > 1e-3:
+            errors.append(
+                f"[AUDIT_REPORT_SELF_INCONSISTENT] 顶层 minGemToGemMm={parsed_top_gg} 与明细最小值 {min_gg_from_list} 不一致"
+            )
+
     # P0-11: 3-class cavity anomalies + INCONCLUSIVE guard + legacy compatibility
-    if str(data.get("cavityCheckStatus", "")).strip().upper() == "INCONCLUSIVE":
-        errors.append("[CAVITY_CHECK_INCONCLUSIVE] 密闭空腔射线奇偶判定存在退化/超限（INCONCLUSIVE），须清理几何后复检")
+    raw_cav_status = data.get("cavityCheckStatus")
+    if raw_cav_status is not None and str(raw_cav_status).strip() != "":
+        cav_status_u = str(raw_cav_status).strip().upper()
+        if cav_status_u not in VALID_CAVITY_STATUSES:
+            errors.append(f"[AUDIT_REPORT_SELF_INCONSISTENT] cavityCheckStatus 非法：{raw_cav_status!r}")
+        elif cav_status_u == "INCONCLUSIVE":
+            errors.append("[CAVITY_CHECK_INCONCLUSIVE] 密闭空腔射线奇偶判定存在退化/超限（INCONCLUSIVE），须清理几何后复检")
 
     cavity_anomalies = data.get("cavityAnomalies") or []
     sealed_from_anom = 0
     for anom in cavity_anomalies:
+        if not isinstance(anom, dict):
+            errors.append("[AUDIT_REPORT_SELF_INCONSISTENT] cavityAnomalies 元素必须为对象")
+            continue
         atype = str(anom.get("anomalyType", "")).strip().upper()
         if atype == "SEALED_CAVITY":
             sealed_from_anom += 1
@@ -870,13 +1156,16 @@ def verify_audit_report(
                 f"（{anom.get('partA')} <-> {anom.get('partB')}，overlap={anom.get('overlapFacePairs')}）"
             )
 
-    cavities_cnt = int(data.get("sealedHollowCavities", 0))
+    cavities_cnt = _parse_nonneg_int(data.get("sealedHollowCavities", 0), "sealedHollowCavities", errors, "AUDIT_REPORT_SELF_INCONSISTENT", default=0) or 0
     cavity_details = data.get("sealedCavityDetails") or []
     if (cavities_cnt > 0 or len(cavity_details) > 0) and sealed_from_anom == 0:
         eff_cnt = max(cavities_cnt, len(cavity_details))
         errors.append(f"[SEALED_CAVITY] 检出 {eff_cnt} 处无排蜡孔的密闭空腔")
 
-    vol_status = str(data.get("volumeAccountingStatus", "LEGACY_SUM")).strip()
+    raw_vs = data.get("volumeAccountingStatus")
+    vol_status = "LEGACY_SUM" if raw_vs is None or str(raw_vs).strip() == "" else str(raw_vs).strip()
+    if vol_status not in VALID_VOLUME_STATUSES:
+        errors.append(f"[AUDIT_REPORT_SELF_INCONSISTENT] volumeAccountingStatus 非法：{raw_vs!r}")
     if vol_status == "UNVERIFIED_OVERLAP_RISK":
         msg = (
             "[VOLUME_OVERLAP_UNVERIFIED] 同铸造组金属件存在重叠且面数超阈值或布尔并集失败，"
@@ -887,8 +1176,22 @@ def verify_audit_report(
         else:
             warnings.append(msg.replace("[VOLUME_OVERLAP_UNVERIFIED]", "[VOLUME_OVERLAP_UNVERIFIED_WARN]"))
 
-    if float(data.get("totalNetVolumeMm3", 0.0)) <= 0.0:
-        errors.append("[TOTAL_VOLUME_INVALID] 总净体积 totalNetVolumeMm3 必须大于 0")
+    total_vol = _parse_finite_float(data.get("totalNetVolumeMm3"), "totalNetVolumeMm3", errors, "TOTAL_VOLUME_INVALID", allow_zero=False)
+    overlap_pairs = data.get("volumeOverlapPairs") or []
+    if vol_status in ("EXACT_SINGLE", "EXACT_DISJOINT") and overlap_pairs:
+        errors.append(
+            f"[AUDIT_REPORT_SELF_INCONSISTENT] volumeAccountingStatus={vol_status} 但 volumeOverlapPairs 非空（{len(overlap_pairs)} 对）"
+        )
+    if total_vol is not None and parts and all_parts_vol_valid:
+        vol_tol = max(0.1, 0.005 * parts_vol_sum)
+        if vol_status in ("EXACT_SINGLE", "EXACT_DISJOINT") and abs(total_vol - parts_vol_sum) > vol_tol:
+            errors.append(
+                f"[AUDIT_REPORT_SELF_INCONSISTENT] totalNetVolumeMm3={total_vol} 与 {vol_status} 部件体积之和 {parts_vol_sum:.4f} 不一致"
+            )
+        elif vol_status == "BOOLEAN_UNION_EXACT" and total_vol > parts_vol_sum + vol_tol:
+            errors.append(
+                f"[AUDIT_REPORT_SELF_INCONSISTENT] BOOLEAN_UNION_EXACT 总净体积 {total_vol} 大于各部件体积之和 {parts_vol_sum:.4f}"
+            )
 
     return {
         "passed": len(errors) == 0,
@@ -896,8 +1199,9 @@ def verify_audit_report(
         "structural_part_count": structural_count,
         "hollow_skeleton_part_count": hollow_count,
         "filigree_decor_part_count": filigree_count,
-        "total_net_volume_mm3": data.get("totalNetVolumeMm3"),
+        "total_net_volume_mm3": total_vol if total_vol is not None else data.get("totalNetVolumeMm3"),
         "volume_accounting_status": vol_status,
+        "gem_part_count": gem_count,
         "gem_clearance_status": gem_clearance_status,
         "min_gem_clearance_mm": raw_min_gm,
         "min_gem_to_gem_mm": raw_min_gg,
@@ -1006,14 +1310,41 @@ def verify_tech_pack(
             if not fp.is_file() or fp.stat().st_size <= 0:
                 errors.append(f"[TECH_PACK_ATTACHMENT_MISSING] 渲染图附件不存在或为空：{rel_r}")
 
-    # Cross-reconciliation with --audit-report
+    # Cross-reconciliation with --audit-report (production signoff inherits strict gem clearance & strict volume)
     tp_alloy = str((tp.get("metalSpec") or {}).get("alloy") or "").strip()
+    tp_sku = str(tp.get("skuCode") or "").strip()
+    tp_version = str(tp.get("version") or "").strip()
     tp_wv = tp.get("weightAndVolume") or {}
+    tp_gem_qty = 0
+    for g_it in (tp.get("gemstoneTable") or []):
+        if isinstance(g_it, dict):
+            raw_q = g_it.get("qty", 1)
+            try:
+                q_int = int(raw_q)
+            except (TypeError, ValueError):
+                q_int = 1
+            if q_int > 0:
+                tp_gem_qty += q_int
+
     if audit_report_path is not None:
-        ares = verify_audit_report(audit_report_path)
-        if not ares["passed"]:
+        strict_audit = not is_template_mode
+        ares = verify_audit_report(
+            audit_report_path,
+            strict_gem_clearance=strict_audit,
+            strict_volume=strict_audit,
+        )
+        audit_failed = not ares["passed"]
+        if strict_audit and tp_gem_qty > 0:
+            a_gem_cnt = int(ares.get("gem_part_count") or 0)
+            if a_gem_cnt <= 0 or ares.get("gem_clearance_status") != "VERIFIED":
+                audit_failed = True
+                errors.append(
+                    f"[TECH_PACK_AUDIT_GEM_MISSING] 起版单含 {tp_gem_qty} 颗配石，但关联审计报告缺失已验证宝石间隙"
+                    f"（gemPartCount={a_gem_cnt}, status={ares.get('gem_clearance_status')}）"
+                )
+        if audit_failed:
             if not unverified_flags:
-                errors.append("[TECH_PACK_AUDIT_FLAG_FRAUD] 关联 Blender 审计报告未通过，起版单严禁声明 auditChecksPassed 全为 true")
+                errors.append("[TECH_PACK_AUDIT_FLAG_FRAUD] 关联 Blender 审计报告未通过严格核验，起版单严禁声明 auditChecksPassed 全为 true")
             else:
                 errors.append("[TECH_PACK_AUDIT_FAILED] 关联 Blender 审计报告未通过")
         if audit_report_path.is_file():
@@ -1024,43 +1355,125 @@ def verify_tech_pack(
             a_vol = adata.get("totalNetVolumeMm3")
             t_vol = tp_wv.get("blenderNetVolumeMm3")
             if a_vol is not None and t_vol is not None:
-                av, tv = float(a_vol), float(t_vol)
-                tol = max(0.1, 0.005 * abs(av))
-                if abs(tv - av) > tol:
-                    errors.append(
-                        f"[TECH_PACK_AUDIT_VOLUME_MISMATCH] 起版单净体积 {tv}mm3 与审计报告 {av}mm3 偏差超容差（±{tol:.2f}mm3）"
-                    )
+                av = _parse_finite_float(a_vol, "auditReport.totalNetVolumeMm3", errors, "TECH_PACK_AUDIT_VOLUME_MISMATCH", allow_zero=False)
+                tv = _parse_finite_float(t_vol, "weightAndVolume.blenderNetVolumeMm3", errors, "TECH_PACK_AUDIT_VOLUME_MISMATCH", allow_zero=False)
+                if av is not None and tv is not None:
+                    tol = max(0.1, 0.005 * abs(av))
+                    if abs(tv - av) > tol:
+                        errors.append(
+                            f"[TECH_PACK_AUDIT_VOLUME_MISMATCH] 起版单净体积 {tv}mm3 与审计报告 {av}mm3 偏差超容差（±{tol:.2f}mm3）"
+                        )
 
-    # Cross-reconciliation with --bom-report
+    # Cross-reconciliation with --bom-report (require SKU/alloy/weight/version & real physics/economics verification)
     if bom_report_path is not None:
         if not bom_report_path.is_file():
             errors.append(f"[TECH_PACK_BOM_MISSING] 关联 BOM 报告不存在：{bom_report_path}")
         else:
             bdata = load_json(bom_report_path)
             target_bom = bdata
-            tp_sku = str(tp.get("skuCode") or "").strip()
-            if isinstance(bdata.get("results"), list):
-                matched = [it for it in bdata["results"] if str(it.get("skuCode") or "").strip() == tp_sku]
+            if isinstance(bdata, dict) and isinstance(bdata.get("results"), list):
+                matched = [it for it in bdata["results"] if isinstance(it, dict) and str(it.get("skuCode") or "").strip() == tp_sku]
                 if not matched:
                     errors.append(f"[TECH_PACK_BOM_SKU_MISMATCH] 批量 BOM 报告中未找到款号 {tp_sku}")
                     target_bom = None
                 else:
                     target_bom = matched[0]
-            if isinstance(target_bom, dict):
-                if target_bom.get("passed") is not True:
-                    errors.append("[TECH_PACK_BOM_FAILED] 关联 BOM 核算报告未通过（passed != true）")
+            if not isinstance(target_bom, dict):
+                if target_bom is not None:
+                    errors.append("[TECH_PACK_BOM_INCOMPLETE] 关联 BOM 报告格式非法")
+            else:
+                b_violations = target_bom.get("violations")
+                if target_bom.get("passed") is not True or (isinstance(b_violations, list) and len(b_violations) > 0):
+                    errors.append("[TECH_PACK_BOM_FAILED] 关联 BOM 核算报告未通过（passed != true 或存在违例）")
                 b_sku = str(target_bom.get("skuCode") or "").strip()
+                b_alloy = str(target_bom.get("alloy") or "").strip()
+                b_wt_raw = target_bom.get("estimatedNetWeightG")
+                if not b_sku or not b_alloy or b_wt_raw is None:
+                    errors.append("[TECH_PACK_BOM_INCOMPLETE] 关联 BOM 报告缺少必填对账字段（skuCode / alloy / estimatedNetWeightG）")
                 if tp_sku and b_sku and tp_sku != b_sku:
                     errors.append(f"[TECH_PACK_BOM_SKU_MISMATCH] 起版单款号 {tp_sku} 与 BOM 报告 {b_sku} 不一致")
-                b_alloy = str(target_bom.get("alloy") or "").strip()
                 if tp_alloy and b_alloy and tp_alloy != b_alloy:
                     errors.append(f"[TECH_PACK_BOM_ALLOY_MISMATCH] 起版单成色 {tp_alloy} 与 BOM 报告 {b_alloy} 不一致")
-                b_wt = target_bom.get("estimatedNetWeightG")
-                t_wt = tp_wv.get("estimatedNetWeightG")
-                if b_wt is not None and t_wt is not None and abs(float(t_wt) - float(b_wt)) > 0.02:
+                b_ver = str(target_bom.get("version") or target_bom.get("revision") or "").strip()
+                if tp_version and b_ver and tp_version != b_ver:
+                    errors.append(f"[TECH_PACK_BOM_VERSION_MISMATCH] 起版单版本 {tp_version} 与 BOM 报告版本 {b_ver} 不一致")
+
+                b_wt = (
+                    _parse_finite_float(b_wt_raw, "bomReport.estimatedNetWeightG", errors, "TECH_PACK_BOM_WEIGHT_MISMATCH", allow_zero=False)
+                    if b_wt_raw is not None
+                    else None
+                )
+                t_wt_raw = tp_wv.get("estimatedNetWeightG")
+                t_wt = (
+                    _parse_finite_float(t_wt_raw, "weightAndVolume.estimatedNetWeightG", errors, "TECH_PACK_BOM_WEIGHT_MISMATCH", allow_zero=False)
+                    if t_wt_raw is not None
+                    else None
+                )
+                if b_wt is not None and t_wt is not None and abs(t_wt - b_wt) > 0.02:
                     errors.append(
                         f"[TECH_PACK_BOM_WEIGHT_MISMATCH] 起版单净重 {t_wt}g 与 BOM 报告 {b_wt}g 不一致（>0.02g）"
                     )
+
+                # Independent physical weight & budget recalculation
+                metals_db = load_json(MATERIALS_PATH).get("metals", {}) if MATERIALS_PATH.is_file() else {}
+                ref_metal = metals_db.get(tp_alloy) if tp_alloy in metals_db else None
+                t_vol_f = (
+                    _parse_finite_float(tp_wv.get("blenderNetVolumeMm3"), "weightAndVolume.blenderNetVolumeMm3", errors, "TECH_PACK_BOM_RECALC_MISMATCH", allow_zero=False)
+                    if tp_wv.get("blenderNetVolumeMm3") is not None
+                    else None
+                )
+                if target_bom.get("volumeMm3") is not None and t_vol_f is not None:
+                    b_vol_f = _parse_finite_float(target_bom.get("volumeMm3"), "bomReport.volumeMm3", errors, "TECH_PACK_BOM_RECALC_MISMATCH", allow_zero=False)
+                    if b_vol_f is not None and abs(b_vol_f - t_vol_f) > max(0.1, 0.005 * t_vol_f):
+                        errors.append(
+                            f"[TECH_PACK_BOM_RECALC_MISMATCH] BOM 报告体积 {b_vol_f}mm3 与起版单体积 {t_vol_f}mm3 不一致"
+                        )
+                if ref_metal and t_vol_f is not None:
+                    ref_density = float(ref_metal.get("densityGPerCm3") or ref_metal.get("density") or 0.0)
+                    polish_loss = float(tp_wv.get("polishLossRatio", ref_metal.get("defaultPolishLossRatio", 0.07)))
+                    if ref_density > 0.0 and 0.0 <= polish_loss < 0.5:
+                        recalc_wt = t_vol_f * ref_density * (1.0 - polish_loss) / 1000.0
+                        if b_wt is not None and abs(b_wt - recalc_wt) > 0.05:
+                            errors.append(
+                                f"[TECH_PACK_BOM_RECALC_MISMATCH] BOM 报告净重 {b_wt}g 与物理独立复算值 {recalc_wt:.3f}g 不一致"
+                            )
+                        if t_wt is not None and abs(t_wt - recalc_wt) > 0.05:
+                            errors.append(
+                                f"[TECH_PACK_BOM_RECALC_MISMATCH] 起版单净重 {t_wt}g 与物理独立复算值 {recalc_wt:.3f}g 不一致"
+                            )
+                max_budget_raw = tp_wv.get("targetWeightBudgetMaxG")
+                if max_budget_raw is not None and b_wt is not None:
+                    max_budget = _parse_finite_float(max_budget_raw, "targetWeightBudgetMaxG", errors, "TECH_PACK_BOM_RECALC_MISMATCH", allow_zero=False)
+                    if max_budget is not None and b_wt > max_budget + 1e-6:
+                        errors.append(
+                            f"[TECH_PACK_BOM_RECALC_MISMATCH] BOM 净重 {b_wt}g 超过起版单预算上限 {max_budget}g"
+                        )
+
+                # Verify economics result inside BOM report if present
+                bom_econ = target_bom.get("bom")
+                tp_econ = tp.get("bomEconomics") or {}
+                if isinstance(bom_econ, dict):
+                    pmode = str(bom_econ.get("pricingMode") or tp_econ.get("pricingMode") or "fixed_price").strip().lower()
+                    if pmode == "gold_by_gram":
+                        np_val = bom_econ.get("unitNetProfit")
+                        if np_val is not None:
+                            np_f = _parse_finite_float(np_val, "bom.unitNetProfit", errors, "TECH_PACK_BOM_FAILED", allow_zero=True)
+                            if np_f is not None and np_f < 0.01:
+                                errors.append(f"[TECH_PACK_BOM_FAILED] BOM 按克净利 {np_f} 低于红线 0.01，拒绝自报 passed=true")
+                    else:
+                        gm_val = bom_econ.get("grossMargin")
+                        min_gm = float(bom_econ.get("minGrossMargin", tp_econ.get("minGrossMargin", 0.60)))
+                        if gm_val is not None:
+                            gm_f = _parse_finite_float(gm_val, "bom.grossMargin", errors, "TECH_PACK_BOM_FAILED", allow_zero=True)
+                            if gm_f is not None and gm_f < min_gm:
+                                errors.append(f"[TECH_PACK_BOM_FAILED] BOM 毛利率 {gm_f:.4f} 低于红线 {min_gm:.4f}，拒绝自报 passed=true")
+                        b_rp = bom_econ.get("retailPrice")
+                        t_rp = tp_econ.get("retailPrice")
+                        if b_rp is not None and t_rp is not None:
+                            b_rpf = _parse_finite_float(b_rp, "bom.retailPrice", errors, "TECH_PACK_BOM_RECALC_MISMATCH", allow_zero=False)
+                            t_rpf = _parse_finite_float(t_rp, "bomEconomics.retailPrice", errors, "TECH_PACK_BOM_RECALC_MISMATCH", allow_zero=False)
+                            if b_rpf is not None and t_rpf is not None and abs(b_rpf - t_rpf) > 0.01:
+                                errors.append(f"[TECH_PACK_BOM_RECALC_MISMATCH] BOM 零售价 {b_rpf} 与起版单零售价 {t_rpf} 不一致")
 
     return {
         "passed": len(errors) == 0,

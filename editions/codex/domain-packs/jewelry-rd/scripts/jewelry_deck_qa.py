@@ -31,9 +31,17 @@ NS = {
 
 EMU_PER_PT = 12700.0
 PLACEHOLDER_RE = re.compile(
-    r"(?:\bTBD\b|\bTODO\b|\bXXXX+\b|Lorem\s+ipsum|\[待填\]|\[系列代号\]|\[系列名称\]|¥___)",
+    r"(?:\bTBD\b|\bTODO\b|\bXXXX+\b|Lorem\s+ipsum|\[待填\]|\[系列代号\]|\[系列名称\]|¥___|"
+    r"\[UNKNOWN(?::[^\]]*)?\]|\[待解锁见备注\]|\[UNVERIFIED_NEEDS_BENCH_TEST\]|"
+    r"\[ESTIMATE_NEEDS_FACTORY_QUOTE\]|\[未填(?:写)?\]|\[待确认\]|YYYY-MM-DD|___+)",
     re.IGNORECASE,
 )
+DRAFT_TOLERATED_MARKER_RE = re.compile(
+    r"^(?:\[UNKNOWN(?::[^\]]*)?\]|\[待解锁见备注\]|\[UNVERIFIED_NEEDS_BENCH_TEST\]|\[ESTIMATE_NEEDS_FACTORY_QUOTE\])$",
+    re.IGNORECASE,
+)
+UNFILLED_STATE_FULL_RE = re.compile(r"^(?:未填|未填写|待填|待确认|待补充|待定|暂无|缺失)$")
+UNFILLED_STATE_KV_RE = re.compile(r"[:：]\s*(?:未填|未填写|待填|待确认|待补充|待定|暂无|缺失)(?:$|[，。；;\s|])")
 NEED_UNLOCK_RE = re.compile(r"\[NEED_UNLOCK(?::[^\]]*)?\]", re.IGNORECASE)
 ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]")
 CJK_GAP_RE = re.compile(r"(?<=[\u4e00-\u9fff])[\s\t·•・]+(?=[\u4e00-\u9fff])")
@@ -148,6 +156,47 @@ def _is_meta_compliance_context(clause: str, start: int, end: int, exempt_cfg: d
     return False
 
 
+def _scan_placeholder_markers(
+    raw_text: str,
+    slide_no: int,
+    is_draft_plan: bool,
+    location_label: str = "",
+) -> tuple[list[str], list[str]]:
+    """P1-R04: NFKC-normalized placeholder, [UNKNOWN], unfilled state & formal forbidden marker scanner."""
+    errs: list[str] = []
+    warns: list[str] = []
+    loc = f"（{location_label}）" if location_label else ""
+    norm, _ = _normalize_compliance_views(raw_text)
+    seen_hits: set[str] = set()
+
+    for m in PLACEHOLDER_RE.finditer(norm):
+        hit = m.group(0)
+        hkey = hit.upper()
+        if hkey in seen_hits:
+            continue
+        seen_hits.add(hkey)
+        if is_draft_plan and DRAFT_TOLERATED_MARKER_RE.match(hit):
+            warns.append(f"[DRAFT_UNKNOWN_MARKER_WARN] 第 {slide_no} 页{loc}草稿含未定标志：{hit}")
+        else:
+            errs.append(f"[PLACEHOLDER_REMAINING] 第 {slide_no} 页{loc}残留未替换占位符/正式禁用标志：{hit}")
+
+    stripped = norm.strip()
+    if UNFILLED_STATE_FULL_RE.match(stripped):
+        if is_draft_plan:
+            warns.append(f"[DRAFT_UNFILLED_STATE_WARN] 第 {slide_no} 页{loc}草稿含未填状态：{stripped}")
+        else:
+            errs.append(f"[PLACEHOLDER_REMAINING] 第 {slide_no} 页{loc}残留未填状态：{stripped}")
+    else:
+        m_kv = UNFILLED_STATE_KV_RE.search(norm)
+        if m_kv:
+            hit_kv = m_kv.group(0).strip()
+            if is_draft_plan:
+                warns.append(f"[DRAFT_UNFILLED_STATE_WARN] 第 {slide_no} 页{loc}草稿含未填键值：{hit_kv}")
+            else:
+                errs.append(f"[PLACEHOLDER_REMAINING] 第 {slide_no} 页{loc}残留未填状态：{hit_kv}")
+    return errs, warns
+
+
 def _scan_slide_compliance(
     full_text: str,
     slide_no: int,
@@ -168,7 +217,9 @@ def _scan_slide_compliance(
         else:
             warns.append(f"[INTERNAL_COPY_UNRESOLVED_CLAIM_WARN] 第 {slide_no} 页{loc}内部/调研页含待解锁标签：{m_nu.group(0)}")
 
-    seen_hits: set[tuple[str, str]] = set()
+    # P0-R13: Separate meta-warning and violation dedup sets; judge context per-clause/per-span FIRST!
+    emitted_err_keys: set[tuple[str, str]] = set()
+    emitted_meta_warn_keys: set[tuple[str, str]] = set()
     terms_sorted = sorted(gates.get("advertisingForbiddenTerms", []), key=len, reverse=True)
     patterns = gates.get("advertisingForbiddenPatterns", [])
 
@@ -185,17 +236,17 @@ def _scan_slide_compliance(
                         continue
                     matched_term_spans.append((s_i, e_i))
                     key = ("term", t_norm)
-                    if key in seen_hits:
-                        continue
-                    seen_hits.add(key)
                     if _is_meta_compliance_context(clause, s_i, e_i, exempt_cfg):
-                        if slide_ctx == "public_copy":
+                        if slide_ctx == "public_copy" and key not in emitted_meta_warn_keys:
+                            emitted_meta_warn_keys.add(key)
                             warns.append(
                                 f"[AD_LAW_META_TERM_PUBLIC_WARN] 第 {slide_no} 页{loc}含元合规拒绝表述（字面「{t_norm}」），"
                                 "未误杀但建议对外宣发页删去字面违禁词"
                             )
                         continue
-                    errs.append(f"[AD_LAW_FORBIDDEN_TERM] 第 {slide_no} 页{loc}命中广告法/珠宝合规违禁词：{t_norm}")
+                    if key not in emitted_err_keys:
+                        emitted_err_keys.add(key)
+                        errs.append(f"[AD_LAW_FORBIDDEN_TERM] 第 {slide_no} 页{loc}命中广告法/珠宝合规违禁词：{t_norm}")
 
             for rule in patterns:
                 if isinstance(rule, dict):
@@ -211,21 +262,21 @@ def _scan_slide_compliance(
                 for m in re.finditer(pat_str, clause):
                     matched_txt = m.group(0)
                     key = (f"pat:{cat}", matched_txt)
-                    if key in seen_hits:
-                        continue
                     if promo_pat and "秒杀" in matched_txt and re.search(promo_pat, clause) and not re.search(
                         r"秒杀[^，。；\n]{0,6}(?:竞品|大牌|同行|友商|专柜|一线|老牌|其他品牌|传统品牌)", clause
                     ):
                         continue
-                    seen_hits.add(key)
                     if _is_meta_compliance_context(clause, m.start(), m.end(), exempt_cfg):
-                        if slide_ctx == "public_copy":
+                        if slide_ctx == "public_copy" and key not in emitted_meta_warn_keys:
+                            emitted_meta_warn_keys.add(key)
                             warns.append(
                                 f"[AD_LAW_META_TERM_PUBLIC_WARN] 第 {slide_no} 页{loc}含元合规拒绝表述（字面「{matched_txt}」），"
                                 "未误杀但建议对外宣发页规避字面风险"
                             )
                         continue
-                    errs.append(f"[AD_LAW_FORBIDDEN_TERM:{cat}] 第 {slide_no} 页{loc}命中{label}：{matched_txt}")
+                    if key not in emitted_err_keys:
+                        emitted_err_keys.add(key)
+                        errs.append(f"[AD_LAW_FORBIDDEN_TERM:{cat}] 第 {slide_no} 页{loc}命中{label}：{matched_txt}")
 
     for pat_str in gates.get("aiTellPatterns", []):
         if re.search(pat_str, norm_text):
@@ -379,6 +430,7 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
 
         plan_slides = (plan.get("slides") or []) if isinstance(plan, dict) else []
         plan_is_final = bool(isinstance(plan, dict) and plan.get("mode") == "final")
+        plan_is_draft = bool(isinstance(plan, dict) and plan.get("mode") == "draft")
 
         for s_idx, s_name in enumerate(slide_entries, 1):
             try:
@@ -429,9 +481,9 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                 if not full_text:
                     continue
 
-                if PLACEHOLDER_RE.search(full_text):
-                    hit = PLACEHOLDER_RE.search(full_text).group(0)
-                    errors.append(f"[PLACEHOLDER_REMAINING] 第 {s_idx} 页残留未替换占位符：{hit}")
+                p_errs, p_warns = _scan_placeholder_markers(full_text, s_idx, is_draft_plan=plan_is_draft)
+                errors.extend(p_errs)
+                warnings.extend(p_warns)
 
                 c_errs, c_warns = _scan_slide_compliance(full_text, s_idx, gates, slide_ctx)
                 errors.extend(c_errs)
@@ -510,9 +562,11 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                         if not cell_txt:
                             continue
                         loc_lbl = f"表格R{r_idx}C{c_idx}"
-                        if PLACEHOLDER_RE.search(cell_txt):
-                            hit = PLACEHOLDER_RE.search(cell_txt).group(0)
-                            errors.append(f"[PLACEHOLDER_REMAINING] 第 {s_idx} 页（{loc_lbl}）残留未替换占位符：{hit}")
+                        p_errs, p_warns = _scan_placeholder_markers(
+                            cell_txt, s_idx, is_draft_plan=plan_is_draft, location_label=loc_lbl
+                        )
+                        errors.extend(p_errs)
+                        warnings.extend(p_warns)
 
                         c_errs, c_warns = _scan_slide_compliance(cell_txt, s_idx, gates, slide_ctx, location_label=loc_lbl)
                         errors.extend(c_errs)
@@ -622,6 +676,27 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
     )
 
 
+def _verify_rendered_png(png_path: Path) -> tuple[bool, str]:
+    """Verify rendered PNG is non-empty, has valid PNG signature, positive IHDR dimensions, and IEND chunk."""
+    try:
+        data = png_path.read_bytes()
+    except OSError as exc:
+        return False, f"{png_path.name}: 读取失败 ({exc})"
+    if len(data) <= 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return False, f"{png_path.name}: 非合法 PNG 文件或为空 ({len(data)}B)"
+    wh = probe_image_bytes_wh(data)
+    if not wh or wh[0] <= 0 or wh[1] <= 0:
+        return False, f"{png_path.name}: IHDR 尺寸非法"
+    if b"IEND" not in data[-24:]:
+        return False, f"{png_path.name}: 缺少 IEND 结束块（文件疑似截断）"
+    return True, ""
+
+
+def _slide_png_sort_key(p: Path) -> tuple[int, str]:
+    m = re.search(r"slide-(\d+)\.png$", p.name)
+    return (int(m.group(1)) if m else 10**9, p.name)
+
+
 def run_l2_visual_render(pptx_path: Path, out_dir: Path, tools: dict, expected_slides: int = 0) -> dict:
     if not (tools["soffice"] and tools["pdftoppm"]):
         missing = [k for k in ("soffice", "pdftoppm") if not tools[k]]
@@ -636,20 +711,33 @@ def run_l2_visual_render(pptx_path: Path, out_dir: Path, tools: dict, expected_s
         }
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    # Clean stale slide-*.png & previous PDF before rendering to prevent cross-run PNG pollution
+    # P1-R09: Strictly clean stale slide-*.png & previous PDF; NEVER ignore cleanup failure!
     cleaned_stale = 0
+    cleanup_errors: list[str] = []
     for stale in list(out_dir.glob("slide-*.png")):
         try:
             stale.unlink()
             cleaned_stale += 1
-        except OSError:
-            pass
+        except OSError as exc:
+            cleanup_errors.append(f"{stale.name}: {exc}")
     pdf_file = out_dir / f"{pptx_path.stem}.pdf"
     if pdf_file.is_file():
         try:
             pdf_file.unlink()
-        except OSError:
-            pass
+        except OSError as exc:
+            cleanup_errors.append(f"{pdf_file.name}: {exc}")
+
+    remaining_stale = [p.name for p in out_dir.glob("slide-*.png")]
+    if pdf_file.exists():
+        remaining_stale.append(pdf_file.name)
+    if cleanup_errors or remaining_stale:
+        return {
+            "visualQaStatus": "STALE_CLEANUP_FAILED",
+            "renderedPages": [],
+            "cleanedStalePngCount": cleaned_stale,
+            "cleanupErrors": cleanup_errors or [f"残留旧产物未清除：{', '.join(remaining_stale[:6])}"],
+            "detail": f"旧截图或旧 PDF 清理失败，禁止继续认定视觉转图结果有效：{'; '.join((cleanup_errors or remaining_stale)[:4])}",
+        }
 
     p_pdf = subprocess.run(
         [tools["soffice"], "--headless", "--convert-to", "pdf", "--outdir", str(out_dir), str(pptx_path)],
@@ -671,7 +759,8 @@ def run_l2_visual_render(pptx_path: Path, out_dir: Path, tools: dict, expected_s
         text=True,
         check=False,
     )
-    pngs = sorted(str(p) for p in out_dir.glob("slide-*.png"))
+    png_paths = sorted(out_dir.glob("slide-*.png"), key=_slide_png_sort_key)
+    pngs = [str(p) for p in png_paths]
     if p_png.returncode != 0 or not pngs:
         return {
             "visualQaStatus": "RENDER_FAILED",
@@ -679,6 +768,21 @@ def run_l2_visual_render(pptx_path: Path, out_dir: Path, tools: dict, expected_s
             "cleanedStalePngCount": cleaned_stale,
             "detail": (p_png.stderr or p_png.stdout).strip()[:240],
         }
+
+    corrupt_details: list[str] = []
+    for pp in png_paths:
+        ok_png, reason = _verify_rendered_png(pp)
+        if not ok_png:
+            corrupt_details.append(reason)
+    if corrupt_details:
+        return {
+            "visualQaStatus": "RENDER_ARTIFACT_CORRUPT",
+            "renderedPages": pngs,
+            "cleanedStalePngCount": cleaned_stale,
+            "corruptPages": corrupt_details,
+            "detail": f"转出 PNG 完整性校验失败：{'; '.join(corrupt_details[:4])}",
+        }
+
     if expected_slides > 0 and len(pngs) != expected_slides:
         return {
             "visualQaStatus": "RENDER_PAGE_COUNT_MISMATCH",
@@ -755,7 +859,8 @@ def main() -> int:
         skipped.append("l2_visual_render")
         degraded = True
 
-    overall_passed = bool(l1["passed"] and (vstat not in ("RENDER_FAILED", "RENDER_PAGE_COUNT_MISMATCH")))
+    l2_ok = vstat in ("RENDERED", "DEGRADED_STATIC_ONLY", "READY_OPTIONAL")
+    overall_passed = bool(l1["passed"] and l2_ok)
     if args.require_visual_render and vstat != "RENDERED":
         overall_passed = False
     delivery_ready = bool(overall_passed and not degraded)
@@ -785,9 +890,13 @@ def main() -> int:
             print(f"  [WARN] {w}")
         for e in l1["errors"]:
             print(f"  [FAIL] {e}", file=sys.stderr)
+        if not l2_ok and l2.get("detail"):
+            print(f"  [FAIL] [{vstat}] {l2['detail']}", file=sys.stderr)
 
-    if args.require_visual_render and vstat != "RENDERED":
+    if args.require_visual_render and vstat == "DEGRADED_STATIC_ONLY":
         return 3
+    if args.require_visual_render and vstat != "RENDERED":
+        return 1
     return 0 if overall_passed else 1
 
 

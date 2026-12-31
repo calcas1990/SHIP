@@ -32,6 +32,8 @@ PACK_DIR = Path(__file__).resolve().parents[1]
 PRESETS_PATH = PACK_DIR / "references/ppt-style-presets.json"
 
 KPI_TOKEN_RE = re.compile(r"(?:[><=±]{0,2}\s*¥?\d[\d,.]*(?:\s*(?:%|g|mm3|mm|颗|款|倍|元|万))?)")
+SKU_CODE_RE = re.compile(r"\b(SKU-[A-Za-z0-9_-]+)\b")
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 FRIENDLY_VIEW_LABELS = {
     "01_hero_3q": "主视 3/4 构图留白区",
@@ -136,8 +138,67 @@ def friendly_whitespace_label(raw_path: str) -> str:
     return "系列主视觉留白构图区"
 
 
+def compute_plan_content_sha256(plan: dict, asset_hashes: dict[str, str] | None = None) -> str:
+    """Canonical SHA-256 digest over deck plan visible content, layout, status, style & referenced media digests."""
+    ah = {
+        str(k): str(v).lower()
+        for k, v in (asset_hashes if asset_hashes is not None else (plan.get("assetHashes") or {})).items()
+    }
+    norm_slides = []
+    for sl in plan.get("slides") or []:
+        if not isinstance(sl, dict):
+            continue
+        norm_imgs = []
+        for ref in sl.get("imageRefs") or []:
+            if not isinstance(ref, dict):
+                continue
+            rpath = str(ref.get("path") or "")
+            norm_imgs.append({
+                "role": str(ref.get("role") or ""),
+                "path": rpath,
+                "exists": bool(ref.get("exists")),
+                "assetTier": str(ref.get("assetTier") or ""),
+                "sha256": ah.get(rpath, ""),
+            })
+        norm_slides.append({
+            "slideNo": sl.get("slideNo"),
+            "layoutType": sl.get("layoutType"),
+            "chapterCode": sl.get("chapterCode"),
+            "kicker": sl.get("kicker"),
+            "title": sl.get("title"),
+            "subtitle": sl.get("subtitle"),
+            "bullets": sl.get("bullets"),
+            "columnTitles": sl.get("columnTitles"),
+            "kpis": sl.get("kpis"),
+            "table": sl.get("table"),
+            "checkStatus": sl.get("checkStatus"),
+            "notesSummary": sl.get("notesSummary"),
+            "imageRefs": norm_imgs,
+        })
+    style = plan.get("style") or {}
+    payload = {
+        "deckType": plan.get("deckType"),
+        "mode": plan.get("mode"),
+        "buildState": plan.get("buildState"),
+        "prototypeVariant": plan.get("prototypeVariant"),
+        "sourceSkuOrder": plan.get("sourceSkuOrder") or [],
+        "style": {
+            "routingLevel": style.get("routingLevel"),
+            "basePresetId": style.get("basePresetId"),
+            "palette": style.get("palette"),
+            "typography": style.get("typography"),
+        },
+        "slides": norm_slides,
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def verify_preview_lock(plan: dict, plan_path: Path, lock_path_arg: Path | None = None) -> dict:
-    """Verify independent style-preview.lock.json receipt and upstream input SHA-256 freshness."""
+    """Five-layer live recomputation preview lock verifier (P0-R05 / Decision 3A):
+    Recomputes live style-preview.html SHA-256, live referenced media asset SHA-256s, live upstream inputHashes,
+    and canonical live planContentSha256 (NEVER trusts historical self-reported digest fields inside deck-plan.json).
+    """
     errors: list[str] = []
     warnings: list[str] = []
     gate = plan.get("previewLockGate") or {}
@@ -178,42 +239,121 @@ def verify_preview_lock(plan: dict, plan_path: Path, lock_path_arg: Path | None 
         errors.append(f"[PREVIEW_HTML_MISSING] 缺少 style-preview.html：{preview_html_path}")
     else:
         live_html_sha = sha256_file(preview_html_path).lower()
-        if not lock_html_sha or lock_html_sha != live_html_sha:
+        if not SHA256_HEX_RE.match(lock_html_sha) or lock_html_sha != live_html_sha:
             errors.append(
                 f"[PREVIEW_LOCK_HASH_MISMATCH] style-preview.html 实时 SHA-256 ({live_html_sha[:12]}) 与锁版回执 ({lock_html_sha[:12]}) 不一致"
             )
-        if expected_html_sha and expected_html_sha != live_html_sha:
+        if not SHA256_HEX_RE.match(expected_html_sha) or expected_html_sha != live_html_sha:
             errors.append(
-                f"[PREVIEW_LOCK_HASH_MISMATCH] style-preview.html 已被篡改，与 deck-plan.json 登记哈希 ({expected_html_sha[:12]}) 不一致"
+                f"[PREVIEW_LOCK_HASH_MISMATCH] style-preview.html 与 deck-plan.json 登记哈希 ({expected_html_sha[:12]}) 缺失或不一致"
             )
 
-    # 2. Verify live upstream input files against planInputsSha256 (upstream change invalidates lock!)
-    expected_inputs_sha = str(gate.get("planInputsSha256") or plan.get("planInputsSha256") or "").strip().lower()
+    # 2. Require non-empty inputHashes manifest & valid lock digests (blocks empty-manifest bypass)
+    recorded_hashes = plan.get("inputHashes")
+    recorded_asset_hashes = plan.get("assetHashes") if isinstance(plan.get("assetHashes"), dict) else {}
+    if not isinstance(recorded_hashes, dict) or not recorded_hashes:
+        errors.append("[PREVIEW_LOCK_MANIFEST_MISSING] deck-plan.json 缺少非空 inputHashes 摘要清单，无法核验真锁版")
+        recorded_hashes = {}
+
     lock_inputs_sha = str(lock.get("planInputsSha256") or "").strip().lower()
-    if not lock_inputs_sha or (expected_inputs_sha and lock_inputs_sha != expected_inputs_sha):
+    if not SHA256_HEX_RE.match(lock_inputs_sha):
+        errors.append("[PREVIEW_LOCK_UPSTREAM_DRIFT] style-preview.lock.json 缺少合法 64 位 planInputsSha256 摘要")
+
+    lock_content_sha = str(lock.get("planContentSha256") or "").strip().lower()
+    if not SHA256_HEX_RE.match(lock_content_sha):
+        errors.append("[PREVIEW_LOCK_CONTENT_DIGEST_MISSING] style-preview.lock.json 缺少合法 64 位 planContentSha256 计划正文摘要")
+
+    # 3. Live recompute ALL referenced media assets + detect untracked or swapped images (e.g., transparent PNG swap)
+    live_asset_hashes: dict[str, str] = {}
+    untracked_assets: list[str] = []
+    drifted_assets: list[str] = []
+    referenced_paths: set[str] = set()
+    for sl in plan.get("slides") or []:
+        if not isinstance(sl, dict):
+            continue
+        for ref in sl.get("imageRefs") or []:
+            if not isinstance(ref, dict):
+                continue
+            rpath = str(ref.get("path") or "").strip()
+            if not rpath:
+                continue
+            fp = Path(rpath)
+            if ref.get("exists") or fp.is_file():
+                referenced_paths.add(rpath)
+                if not fp.is_file():
+                    drifted_assets.append(f"{fp.name}(缺失)")
+                    continue
+                cur_sha = sha256_file(fp).lower()
+                live_asset_hashes[rpath] = cur_sha
+                reg_sha = str(recorded_asset_hashes.get(rpath) or recorded_hashes.get(rpath) or "").strip().lower()
+                if not reg_sha:
+                    untracked_assets.append(fp.name)
+                elif reg_sha != cur_sha:
+                    drifted_assets.append(f"{fp.name}(已替换/篡改)")
+
+    for rpath, reg_sha in recorded_asset_hashes.items():
+        if rpath in referenced_paths:
+            continue
+        fp = Path(str(rpath))
+        if not fp.is_file():
+            drifted_assets.append(f"{fp.name}(登记资产缺失)")
+        else:
+            cur_sha = sha256_file(fp).lower()
+            live_asset_hashes[str(rpath)] = cur_sha
+            if cur_sha != str(reg_sha).strip().lower():
+                drifted_assets.append(f"{fp.name}(登记资产已篡改)")
+
+    if untracked_assets:
         errors.append(
-            f"[PREVIEW_LOCK_UPSTREAM_DRIFT] 锁版回执 planInputsSha256 ({lock_inputs_sha[:12]}) 与当前大纲 ({expected_inputs_sha[:12]}) 不一致，请重新锁版"
+            f"[PREVIEW_LOCK_UNTRACKED_ASSET] 计划中存在未纳入锁版摘要清单的媒体资产（疑似换图）：{', '.join(sorted(set(untracked_assets))[:6])}"
+        )
+    if drifted_assets:
+        errors.append(
+            f"[PREVIEW_LOCK_ASSET_DRIFT] 引用媒体资产自锁版后已被替换或缺失，旧锁版自动失效：{', '.join(drifted_assets[:6])}"
         )
 
-    recorded_hashes = plan.get("inputHashes")
-    if isinstance(recorded_hashes, dict) and recorded_hashes:
-        drifted: list[str] = []
+    # 4. Live recompute ALL upstream inputHashes & verify live planInputsSha256 against lock receipt
+    if recorded_hashes:
+        live_input_hashes: dict[str, str] = {}
+        drifted_inputs: list[str] = []
         for fstr, old_sha in recorded_hashes.items():
-            fp = Path(fstr)
+            fp = Path(str(fstr))
             if not fp.is_file():
-                drifted.append(f"{fp.name}(缺失)")
-            elif sha256_file(fp).lower() != str(old_sha).lower():
-                drifted.append(f"{fp.name}(已变更)")
-        if drifted:
+                drifted_inputs.append(f"{fp.name}(缺失)")
+                live_input_hashes[str(fstr)] = ""
+            else:
+                cur_sha = sha256_file(fp).lower()
+                live_input_hashes[str(fstr)] = cur_sha
+                if cur_sha != str(old_sha).strip().lower():
+                    drifted_inputs.append(f"{fp.name}(已变更)")
+        if drifted_inputs:
             errors.append(
-                f"[PREVIEW_LOCK_UPSTREAM_DRIFT] 上游输入文件自大纲生成后已变更，旧锁版自动失效：{', '.join(drifted[:6])}"
+                f"[PREVIEW_LOCK_UPSTREAM_DRIFT] 上游输入文件自大纲生成后已变更，旧锁版自动失效：{', '.join(drifted_inputs[:6])}"
             )
+        live_inputs_sha = sha256_bytes(json.dumps(live_input_hashes, sort_keys=True, ensure_ascii=False).encode("utf-8")).lower()
+        if SHA256_HEX_RE.match(lock_inputs_sha) and live_inputs_sha != lock_inputs_sha:
+            errors.append(
+                f"[PREVIEW_LOCK_UPSTREAM_DRIFT] 实时重算 planInputsSha256 ({live_inputs_sha[:12]}) 与锁版回执 ({lock_inputs_sha[:12]}) 不一致，请重新锁版"
+            )
+
+    # 5. Live recompute canonical planContentSha256 (blocks title/body/table/layout/style tampering inside deck-plan.json)
+    live_content_sha = compute_plan_content_sha256(plan, live_asset_hashes).lower()
+    if SHA256_HEX_RE.match(lock_content_sha) and live_content_sha != lock_content_sha:
+        errors.append(
+            f"[PREVIEW_LOCK_CONTENT_DRIFT] 规范化计划正文实时摘要 ({live_content_sha[:12]}) 与锁版回执 ({lock_content_sha[:12]}) 不一致（疑似篡改标题/正文/表格/版式/素材）"
+        )
+    gate_content_sha = str(gate.get("planContentSha256") or "").strip().lower()
+    if gate_content_sha and live_content_sha != gate_content_sha:
+        errors.append(
+            f"[PREVIEW_LOCK_CONTENT_DRIFT] deck-plan.json 实时正文摘要 ({live_content_sha[:12]}) 与内嵌 previewLockGate ({gate_content_sha[:12]}) 不一致"
+        )
 
     return {
         "passed": len(errors) == 0,
         "lockPath": str(lock_file),
         "approvedBy": approver,
         "approvedDate": adate,
+        "liveContentSha256": live_content_sha,
         "errors": errors,
         "warnings": warnings,
     }
@@ -505,7 +645,11 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
         if sl.get("slideNo", 1) > 1:
             prims.append(_textbox("page_num", 11.73, page_num_top, 0.85, page_num_h, f"{sl['slideNo']:02d}", 10, "textSecondary", align="right", line_spacing=1.0))
 
-        if lt == "comparison_table" and sl.get("table"):
+        has_table_data = isinstance(sl.get("table"), dict) and bool(
+            (sl["table"].get("headers") or []) or (sl["table"].get("rows") or [])
+        )
+        if has_table_data:
+            # P0-R03: NEVER drop table rendering regardless of adjacent layoutType rewriting
             branch = "comparison_table"
             tbl_data = sl["table"]
             rows = tbl_data.get("rows") or []
@@ -762,6 +906,75 @@ def collect_plan_image_gaps(plan: dict, presets_cfg: dict) -> list[str]:
             if p["kind"] == "image_slot" and p["placement"]["action"] == "whitespace_frame":
                 missing.append(f"S{sl['slideNo']}:{p['role']}")
     return missing
+
+
+def verify_table_sku_integrity(plan: dict, slide_specs: list[dict]) -> list[str]:
+    """P0-R03 hard guard: verify every slide carrying table data renders a table primitive with exact row/SKU parity
+    (set, count, and order) against both source slide tables and top-level sourceSkuOrder.
+    """
+    violations: list[str] = []
+    slides = list(plan.get("slides") or [])
+    if len(slides) != len(slide_specs):
+        violations.append(
+            f"[TABLE_SKU_INTEGRITY_MISMATCH] 源幻灯片数 ({len(slides)}) 与布局渲染指令数 ({len(slide_specs)}) 不一致"
+        )
+        return violations
+
+    src_table_skus: list[str] = []
+    rendered_table_skus: list[str] = []
+
+    for sl, spec in zip(slides, slide_specs):
+        sno = sl.get("slideNo", spec.get("slideNo", 0))
+        src_tbl = sl.get("table")
+        has_src_tbl = isinstance(src_tbl, dict) and bool((src_tbl.get("headers") or []) or (src_tbl.get("rows") or []))
+        tbl_prims = [p for p in (spec.get("primitives") or []) if p.get("kind") == "table"]
+
+        if has_src_tbl:
+            src_rows = list(src_tbl.get("rows") or [])
+            for row in src_rows:
+                if row:
+                    m_s = SKU_CODE_RE.search(str(row[0]))
+                    if m_s:
+                        src_table_skus.append(m_s.group(1))
+            if len(tbl_prims) != 1:
+                violations.append(
+                    f"[TABLE_SKU_INTEGRITY_MISMATCH] S{sno} 携带表格数据但实际绘制表格原语数为 {len(tbl_prims)}（发生续表丢表）"
+                )
+                continue
+            ren_rows = list(((tbl_prims[0].get("table") or {}).get("rows")) or [])
+            if len(ren_rows) != len(src_rows):
+                violations.append(
+                    f"[TABLE_SKU_INTEGRITY_MISMATCH] S{sno} 源表格行数 ({len(src_rows)}) 与绘制表格行数 ({len(ren_rows)}) 不一致"
+                )
+            for row in ren_rows:
+                if row:
+                    m_r = SKU_CODE_RE.search(str(row[0]))
+                    if m_r:
+                        rendered_table_skus.append(m_r.group(1))
+        elif tbl_prims:
+            for tp in tbl_prims:
+                for row in list(((tp.get("table") or {}).get("rows")) or []):
+                    if row:
+                        m_r = SKU_CODE_RE.search(str(row[0]))
+                        if m_r:
+                            rendered_table_skus.append(m_r.group(1))
+
+    if src_table_skus != rendered_table_skus:
+        violations.append(
+            f"[TABLE_SKU_INTEGRITY_MISMATCH] 源表格 SKU 序列 ({len(src_table_skus)} 条) 与实际绘制表格 SKU 序列 ({len(rendered_table_skus)} 条) 集合/数量/顺序失配"
+        )
+
+    expected_sku_order = plan.get("sourceSkuOrder")
+    if isinstance(expected_sku_order, list) and expected_sku_order:
+        exp_list = [str(x) for x in expected_sku_order]
+        if rendered_table_skus != exp_list:
+            missing_skus = [s for s in exp_list if s not in rendered_table_skus]
+            extra_skus = [s for s in rendered_table_skus if s not in exp_list]
+            violations.append(
+                f"[TABLE_SKU_INTEGRITY_MISMATCH] 实际绘制表格 SKU ({len(rendered_table_skus)} 条) 与 sourceSkuOrder ({len(exp_list)} 条) 失配"
+                f"（缺失={missing_skus[:6]}，多余={extra_skus[:6]}，顺序一致={rendered_table_skus == exp_list}）"
+            )
+    return violations
 
 
 def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
@@ -1066,19 +1279,29 @@ def main() -> int:
                 "violations": vios,
                 "primitives": spec["primitives"],
             })
+        sku_vios = verify_table_sku_integrity(plan, slide_specs)
+        all_violations.extend(sku_vios)
         unique_branches = sorted({s["rendererBranch"] for s in slide_specs})
         passed = (len(all_violations) == 0) and (fallback_cnt == 0)
         rep = {
             "passed": passed,
             "degraded": False,
             "deliveryReady": False,
-            "verifiedChecks": ["layout_geometry_bounds", "safe_margin_guard", "text_overflow_estimate", "textbox_overlap_guard", "pure_geometry_topology_hash"],
+            "verifiedChecks": [
+                "layout_geometry_bounds",
+                "safe_margin_guard",
+                "text_overflow_estimate",
+                "textbox_overlap_guard",
+                "pure_geometry_topology_hash",
+                "table_sku_integrity",
+            ],
             "skippedChecks": ["native_pptx_render"],
             "slideCount": len(slide_specs),
             "uniqueLayoutBranches": unique_branches,
             "fallbackGenericCount": fallback_cnt,
             "geometryViolationCount": len(all_violations),
             "geometryViolations": all_violations,
+            "tableSkuIntegrityViolations": sku_vios,
             "slides": slide_specs,
         }
         if args.json:
@@ -1131,6 +1354,16 @@ def main() -> int:
         )
     else:
         verified_checks.append("image_availability_gate")
+
+    # Gate 3 (P0-R03): Hard table/SKU continuation integrity check before rendering
+    pal = plan["style"]["palette"]
+    layout_style = plan["style"].get("layoutStyle", {})
+    pre_specs = [compute_slide_layout_spec(sl, pal, layout_style, presets_cfg=presets_cfg) for sl in plan.get("slides", [])]
+    sku_integrity_errs = verify_table_sku_integrity(plan, pre_specs)
+    if sku_integrity_errs:
+        errors.extend(sku_integrity_errs)
+    else:
+        verified_checks.append("table_sku_integrity")
 
     if errors:
         fail_rep = {

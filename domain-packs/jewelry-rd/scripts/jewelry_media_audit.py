@@ -24,9 +24,11 @@ import argparse
 from datetime import date
 import hashlib
 import html
+import io
 import json
 import math
 import os
+import posixpath
 import re
 import shutil
 import struct
@@ -44,6 +46,9 @@ BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
 OOXML_NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+    "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "rel": "http://schemas.openxmlformats.org/package/2006/relationships",
+    "ct": "http://schemas.openxmlformats.org/package/2006/content-types",
 }
 
 FORBIDDEN_SUFFIXES = (".blend1", ".blend2", ".blend@", ".tmp")
@@ -54,14 +59,16 @@ VALID_COPY_EXTS = {".md", ".txt", ".docx", ".pdf", ".html"}
 
 BOSS_REVIEW_STAGING_DIR = "00-待老板确认"
 BOSS_REVIEW_HTML_NAME = "00-先看这里.html"
+BOSS_REVIEW_MANIFEST_NAME = ".review-board-manifest.json"
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
 
 BOSS_JARGON_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("状态锁码", re.compile(r"\bLOCKED-S\d+\b", re.IGNORECASE)),
-    ("哈希摘要", re.compile(r"\bSHA-?256\b", re.IGNORECASE)),
-    ("脚本参数", re.compile(r"(?:^|\s)--[a-z][a-z0-9-]{2,}\b")),
-    ("交接卡字节计数", re.compile(r"HANDOFF(?:\.md)?[^\n。；;]{0,16}(?:字节|行|\d+\s*B\b)", re.IGNORECASE)),
+    ("状态锁码", re.compile(r"(?<![A-Za-z0-9_])LOCKED-S\d+(?![A-Za-z0-9_])", re.IGNORECASE)),
+    ("哈希摘要", re.compile(r"(?<![A-Za-z0-9_])SHA-?256(?![A-Za-z0-9_])", re.IGNORECASE)),
+    ("脚本参数", re.compile(r"(?<![A-Za-z0-9_-])--[a-z][a-z0-9-]{2,}(?![A-Za-z0-9_-])")),
+    ("交接卡字节计数", re.compile(r"HANDOFF(?:\.md)?[^\n。；;]{0,16}(?:字节|行|\d+\s*B(?![A-Za-z0-9_]))", re.IGNORECASE)),
     ("内部门禁术语", re.compile(r"(?:L0\s*门禁|0\s*错\s*0\s*警|exit[_\s]?code\s*=?\s*\d+)", re.IGNORECASE)),
-    ("内部错误码", re.compile(r"\b(?:HYGIENE|DELIVERABLE|HARD_MASK|REVIEW_STAGING|PREVIEW_LOCK|GEM_)[A-Z0-9_]+\b")),
+    ("内部错误码", re.compile(r"(?<![A-Za-z0-9_])(?:HYGIENE|DELIVERABLE|HARD_MASK|REVIEW_STAGING|PREVIEW_LOCK|GEM_)[A-Z0-9_]+(?![A-Za-z0-9_])")),
 )
 
 DELIVERABLE_EXITS = (
@@ -149,13 +156,95 @@ def extract_skus_from_brief(brief_path: Path | None, project_root: Path) -> list
     return skus
 
 
-def _is_valid_ooxml_pptx(path: Path) -> bool:
-    """Validate real OOXML .pptx package: valid ZIP, [Content_Types].xml, _rels/.rels,
-    presentation.xml, presentation.xml.rels, and >=1 valid slide XML with actual content (text/pic/table).
-    Rejects empty 3-tag shells and fake ZIP magic files.
+def _resolve_zip_rel_target(base_part: str, target: str) -> str | None:
+    if not target or "://" in target or target.startswith("#"):
+        return None
+    base_dir = posixpath.dirname(base_part)
+    joined = target.lstrip("/") if target.startswith("/") else posixpath.join(base_dir, target)
+    norm = posixpath.normpath(joined)
+    if norm.startswith("..") or norm in (".", ""):
+        return None
+    return norm
+
+
+def _is_valid_jpeg_bytes(raw: bytes) -> bool:
+    if len(raw) < 20 or raw[:2] != b"\xff\xd8":
+        return False
+    idx = 2
+    n = len(raw)
+    saw_sof = False
+    saw_sos = False
+    sof_markers = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+    while idx < n:
+        if raw[idx] != 0xFF:
+            return False
+        while idx < n and raw[idx] == 0xFF:
+            idx += 1
+        if idx >= n:
+            break
+        marker = raw[idx]
+        idx += 1
+        if marker == 0xD9:  # EOI
+            break
+        if marker == 0x00 or (0xD0 <= marker <= 0xD7) or marker == 0x01:
+            continue
+        if idx + 2 > n:
+            return False
+        seg_len = struct.unpack(">H", raw[idx : idx + 2])[0]
+        if seg_len < 2 or idx + seg_len > n:
+            return False
+        if marker in sof_markers:
+            if seg_len < 8:
+                return False
+            h, w = struct.unpack(">HH", raw[idx + 3 : idx + 7])
+            if w <= 0 or h <= 0:
+                return False
+            saw_sof = True
+        elif marker == 0xDA:  # SOS
+            saw_sos = True
+            break
+        idx += seg_len
+    return saw_sof and saw_sos
+
+
+def _is_valid_webp_bytes(raw: bytes) -> bool:
+    if len(raw) < 20 or raw[:4] != b"RIFF" or raw[8:12] != b"WEBP":
+        return False
+    riff_size = struct.unpack("<I", raw[4:8])[0]
+    if riff_size < 12 or riff_size + 8 > len(raw):
+        return False
+    chunk_tag = raw[12:16]
+    chunk_size = struct.unpack("<I", raw[16:20])[0]
+    if chunk_tag not in (b"VP8 ", b"VP8L", b"VP8X"):
+        return False
+    if chunk_size <= 0 or 20 + chunk_size > riff_size + 8:
+        return False
+    return True
+
+
+def _is_valid_image_bytes(raw: bytes, ext_hint: str = "") -> bool:
+    if not raw or len(raw) < 12:
+        return False
+    ext = ext_hint.lower()
+    if raw[:8] == b"\x89PNG\r\n\x1a\n" or ext == ".png":
+        try:
+            PngRgbaStream(raw, label=f"<bytes:{ext or 'png'}>").verify_full()
+            return True
+        except ValueError:
+            return False
+    if raw[:3] == b"\xff\xd8\xff" or ext in (".jpg", ".jpeg"):
+        return _is_valid_jpeg_bytes(raw)
+    if (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP") or ext == ".webp":
+        return _is_valid_webp_bytes(raw)
+    return False
+
+
+def _inspect_ooxml_pptx(path: Path) -> tuple[bool, int, str]:
+    """Validate real OOXML .pptx package: root tags, sldIdLst -> slide rel mapping,
+    and substantive slide content (non-empty text/table cell, or p:pic bound to real verifiable media).
     """
     if not path.is_file() or path.stat().st_size < 64:
-        return False
+        return False, 0, "文件不存在或体积过小"
     try:
         with zipfile.ZipFile(path, "r") as zf:
             names = set(zf.namelist())
@@ -166,33 +255,120 @@ def _is_valid_ooxml_pptx(path: Path) -> bool:
                 "ppt/_rels/presentation.xml.rels",
             )
             if not all(part in names for part in required_parts):
-                return False
-            for part in required_parts:
-                ET.fromstring(zf.read(part))
-            slide_names = [n for n in names if re.match(r"^ppt/slides/slide\d+\.xml$", n)]
-            if not slide_names:
-                return False
+                return False, 0, "缺少 OOXML 核心部件"
+
+            ct_root = ET.fromstring(zf.read("[Content_Types].xml"))
+            if ct_root.tag != f"{{{OOXML_NS['ct']}}}Types":
+                return False, 0, "[Content_Types].xml 根节点非法"
+
+            pkg_rels = ET.fromstring(zf.read("_rels/.rels"))
+            if pkg_rels.tag != f"{{{OOXML_NS['rel']}}}Relationships":
+                return False, 0, "_rels/.rels 根节点非法"
+            has_pres_rel = False
+            for rel in pkg_rels.findall("rel:Relationship", OOXML_NS):
+                rtype = str(rel.attrib.get("Type") or "")
+                target = _resolve_zip_rel_target("", str(rel.attrib.get("Target") or ""))
+                if rtype.endswith("/officeDocument") and target == "ppt/presentation.xml":
+                    has_pres_rel = True
+                    break
+            if not has_pres_rel:
+                return False, 0, "_rels/.rels 未映射至 ppt/presentation.xml"
+
+            pres_root = ET.fromstring(zf.read("ppt/presentation.xml"))
+            if pres_root.tag != f"{{{OOXML_NS['p']}}}presentation":
+                return False, 0, "ppt/presentation.xml 根节点非法"
+
+            sld_id_lst = pres_root.find("p:sldIdLst", OOXML_NS)
+            if sld_id_lst is None:
+                return False, 0, "ppt/presentation.xml 缺少 p:sldIdLst"
+            sld_ids = sld_id_lst.findall("p:sldId", OOXML_NS)
+            if not sld_ids:
+                return False, 0, "p:sldIdLst 为空"
+
+            pres_rels = ET.fromstring(zf.read("ppt/_rels/presentation.xml.rels"))
+            if pres_rels.tag != f"{{{OOXML_NS['rel']}}}Relationships":
+                return False, 0, "presentation.xml.rels 根节点非法"
+            rid_to_slide: dict[str, str] = {}
+            for rel in pres_rels.findall("rel:Relationship", OOXML_NS):
+                rid = str(rel.attrib.get("Id") or "").strip()
+                rtype = str(rel.attrib.get("Type") or "")
+                target = _resolve_zip_rel_target("ppt/presentation.xml", str(rel.attrib.get("Target") or ""))
+                if rid and target and rtype.endswith("/slide"):
+                    rid_to_slide[rid] = target
+
+            resolved_slides: list[str] = []
+            r_id_attr = f"{{{OOXML_NS['r']}}}id"
+            for sid in sld_ids:
+                rid = str(sid.attrib.get(r_id_attr) or "").strip()
+                slide_part = rid_to_slide.get(rid)
+                if not slide_part or slide_part not in names:
+                    return False, 0, f"sldId r:id={rid!r} 未映射到有效幻灯片 XML"
+                resolved_slides.append(slide_part)
+
+            r_embed_attr = f"{{{OOXML_NS['r']}}}embed"
             has_real_content = False
-            for sn in slide_names:
+            for sn in resolved_slides:
                 sroot = ET.fromstring(zf.read(sn))
+                if sroot.tag != f"{{{OOXML_NS['p']}}}sld":
+                    return False, 0, f"{sn} 根节点非 p:sld"
+
+                # Non-empty text anywhere (including non-empty table cells; empty a:tbl has no non-empty a:t)
                 has_txt = any((t.text or "").strip() for t in sroot.findall(".//a:t", OOXML_NS))
-                has_pic = sroot.find(".//p:pic", OOXML_NS) is not None
-                has_tbl = sroot.find(".//a:tbl", OOXML_NS) is not None
-                if has_txt or has_pic or has_tbl:
+
+                # Substantive picture: p:pic MUST have a:blip r:embed pointing to a real verifiable image in zip
+                has_valid_pic = False
+                pics = sroot.findall(".//p:pic", OOXML_NS)
+                if pics:
+                    s_rels_part = posixpath.join(posixpath.dirname(sn), "_rels", f"{posixpath.basename(sn)}.rels")
+                    if s_rels_part in names:
+                        s_rels_root = ET.fromstring(zf.read(s_rels_part))
+                        if s_rels_root.tag == f"{{{OOXML_NS['rel']}}}Relationships":
+                            img_rels: dict[str, str] = {}
+                            for rel in s_rels_root.findall("rel:Relationship", OOXML_NS):
+                                rid = str(rel.attrib.get("Id") or "").strip()
+                                rtype = str(rel.attrib.get("Type") or "")
+                                tgt = _resolve_zip_rel_target(sn, str(rel.attrib.get("Target") or ""))
+                                if rid and tgt and rtype.endswith("/image"):
+                                    img_rels[rid] = tgt
+                            for pic in pics:
+                                blip = pic.find(".//a:blip", OOXML_NS)
+                                if blip is None:
+                                    continue
+                                embed_id = str(blip.attrib.get(r_embed_attr) or "").strip()
+                                media_part = img_rels.get(embed_id)
+                                if not media_part or media_part not in names:
+                                    continue
+                                media_bytes = zf.read(media_part)
+                                if _is_valid_image_bytes(media_bytes, posixpath.splitext(media_part)[1]):
+                                    has_valid_pic = True
+                                    break
+
+                if has_txt or has_valid_pic:
                     has_real_content = True
-            return has_real_content
-    except (zipfile.BadZipFile, ET.ParseError, OSError):
-        return False
+
+            if not has_real_content:
+                return False, len(resolved_slides), "全部幻灯片均无有效文字/非空表格或可验证图片媒体"
+            return True, len(resolved_slides), ""
+    except (zipfile.BadZipFile, ET.ParseError, OSError, KeyError) as exc:
+        return False, 0, str(exc)
 
 
-def _load_ppt_deck_sets() -> tuple[list[str], list[str], dict[str, list[str]]]:
+def _is_valid_ooxml_pptx(path: Path) -> bool:
+    ok, _, _ = _inspect_ooxml_pptx(path)
+    return ok
+
+
+def _load_ppt_deck_sets() -> tuple[list[str], list[str], dict[str, list[str]], dict[str, str], dict[str, str]]:
     if BLUEPRINTS_PATH.is_file():
         bp = json.loads(BLUEPRINTS_PATH.read_text(encoding="utf-8"))
-        six = [str(d["filename"]) for d in (bp.get("decks") or []) if d.get("filename")]
+        decks = bp.get("decks") or []
+        six = [str(d["filename"]) for d in decks if d.get("filename")]
+        fn_to_id = {str(d["filename"]): str(d["deckId"]) for d in decks if d.get("filename") and d.get("deckId")}
         legacy_map = dict(bp.get("legacyDeliverableSetMap") or {})
         legacy = list(legacy_map.keys())
+        aliases = dict(bp.get("legacyDeckAliases") or {})
         if six and legacy:
-            return six, legacy, legacy_map
+            return six, legacy, legacy_map, fn_to_id, aliases
     six_fallback = [
         "01-市场洞察与研发立项方案.pptx",
         "02-系列商品规划与商业可行性方案.pptx",
@@ -201,16 +377,43 @@ def _load_ppt_deck_sets() -> tuple[list[str], list[str], dict[str, list[str]]]:
         "05-品牌体验与上市推广方案.pptx",
         "06-系列研发与商业上市总方案.pptx",
     ]
+    fn_to_id_fb = {
+        "01-市场洞察与研发立项方案.pptx": "market-research",
+        "02-系列商品规划与商业可行性方案.pptx": "product-planning",
+        "03-系列创意与产品设计方案.pptx": "product-design",
+        "04-产品工程与起版评审方案.pptx": "3d-prototyping",
+        "05-品牌体验与上市推广方案.pptx": "vi-packaging-marketing",
+        "06-系列研发与商业上市总方案.pptx": "master-proposal",
+    }
     legacy_map_fb = {
         "01-市场调研报告.pptx": ["market-research"],
         "02-设计与起版提案.pptx": ["product-planning", "product-design", "3d-prototyping"],
         "03-包装与推广方案.pptx": ["vi-packaging-marketing"],
         "04-系列研发总方案.pptx": ["master-proposal"],
     }
-    return six_fallback, list(legacy_map_fb.keys()), legacy_map_fb
+    aliases_fb = {
+        "design-3d-proposal": "3d-prototyping",
+        "packaging-marketing": "vi-packaging-marketing",
+        "collection-vi": "vi-packaging-marketing",
+    }
+    return six_fallback, list(legacy_map_fb.keys()), legacy_map_fb, fn_to_id_fb, aliases_fb
+
+
+def _triangle_area(
+    ax: float, ay: float, az: float,
+    bx: float, by: float, bz: float,
+    cx: float, cy: float, cz: float,
+) -> float:
+    ux, uy, uz = bx - ax, by - ay, bz - az
+    vx, vy, vz = cx - ax, cy - ay, cz - az
+    nx = uy * vz - uz * vy
+    ny = uz * vx - ux * vz
+    nz = ux * vy - uy * vx
+    return 0.5 * math.sqrt(nx * nx + ny * ny + nz * nz)
 
 
 def _is_valid_stl(path: Path) -> bool:
+    """Validate binary or ASCII STL with finite coordinates, bounded geometric range & non-zero area."""
     if not path.is_file():
         return False
     size = path.stat().st_size
@@ -220,32 +423,132 @@ def _is_valid_stl(path: Path) -> bool:
         raw = path.read_bytes()
     except OSError:
         return False
-    # Check binary STL exact length: 80-byte header + 4-byte tri count + 50 * tri_count
+    max_coord = 1e6
+
+    # Check binary STL exact length + finite coordinates + non-zero area + non-degenerate bbox
     if size >= 84:
         tri_count = struct.unpack("<I", raw[80:84])[0]
         if tri_count > 0 and size == 84 + 50 * tri_count:
-            return True
-    # Check ASCII STL structure
+            total_area = 0.0
+            min_x = min_y = min_z = math.inf
+            max_x = max_y = max_z = -math.inf
+            off = 84
+            for _ in range(tri_count):
+                vals = struct.unpack_from("<12f", raw, off)
+                off += 50
+                if not all(math.isfinite(v) and abs(v) <= max_coord for v in vals):
+                    return False
+                ax, ay, az, bx, by, bz, cx, cy, cz = vals[3:]
+                total_area += _triangle_area(ax, ay, az, bx, by, bz, cx, cy, cz)
+                for px, py, pz in ((ax, ay, az), (bx, by, bz), (cx, cy, cz)):
+                    if px < min_x:
+                        min_x = px
+                    if px > max_x:
+                        max_x = px
+                    if py < min_y:
+                        min_y = py
+                    if py > max_y:
+                        max_y = py
+                    if pz < min_z:
+                        min_z = pz
+                    if pz > max_z:
+                        max_z = pz
+            span_ok = (max_x - min_x > 1e-6) or (max_y - min_y > 1e-6) or (max_z - min_z > 1e-6)
+            return total_area > 1e-9 and span_ok
+
+    # Check ASCII STL structure with real finite 3-vertex facets & non-zero area
     if raw[:5].lower() == b"solid":
-        txt = raw.decode("utf-8", errors="ignore").lower()
-        if "facet normal" in txt and "endsolid" in txt:
-            return True
+        txt = raw.decode("utf-8", errors="ignore")
+        low = txt.lower()
+        if "facet normal" not in low or "endsolid" not in low:
+            return False
+        total_area = 0.0
+        facet_count = 0
+        min_x = min_y = min_z = math.inf
+        max_x = max_y = max_z = -math.inf
+        cur_verts: list[tuple[float, float, float]] = []
+        in_facet = False
+        for line in txt.splitlines():
+            s = line.strip()
+            sl = s.lower()
+            if sl.startswith("facet normal"):
+                parts = s.split()
+                if len(parts) < 5:
+                    return False
+                try:
+                    nvals = [float(x) for x in parts[2:5]]
+                except ValueError:
+                    return False
+                if not all(math.isfinite(v) and abs(v) <= max_coord for v in nvals):
+                    return False
+                in_facet = True
+                cur_verts = []
+            elif in_facet and sl.startswith("vertex"):
+                parts = s.split()
+                if len(parts) < 4:
+                    return False
+                try:
+                    vx, vy, vz = float(parts[1]), float(parts[2]), float(parts[3])
+                except ValueError:
+                    return False
+                if not all(math.isfinite(v) and abs(v) <= max_coord for v in (vx, vy, vz)):
+                    return False
+                cur_verts.append((vx, vy, vz))
+            elif in_facet and sl.startswith("endfacet"):
+                if len(cur_verts) != 3:
+                    return False
+                (ax, ay, az), (bx, by, bz), (cx, cy, cz) = cur_verts
+                total_area += _triangle_area(ax, ay, az, bx, by, bz, cx, cy, cz)
+                for px, py, pz in cur_verts:
+                    if px < min_x:
+                        min_x = px
+                    if px > max_x:
+                        max_x = px
+                    if py < min_y:
+                        min_y = py
+                    if py > max_y:
+                        max_y = py
+                    if pz < min_z:
+                        min_z = pz
+                    if pz > max_z:
+                        max_z = pz
+                facet_count += 1
+                in_facet = False
+                cur_verts = []
+        span_ok = (max_x - min_x > 1e-6) or (max_y - min_y > 1e-6) or (max_z - min_z > 1e-6)
+        return facet_count > 0 and total_area > 1e-9 and span_ok
     return False
 
 
 def _is_valid_image_magic(path: Path) -> bool:
     if not path.is_file() or path.stat().st_size < 12:
         return False
+    ext = path.suffix.lower()
+    if ext == ".png":
+        try:
+            PngRgbaStream(path).verify_full()
+            return True
+        except ValueError:
+            return False
     try:
-        head = path.read_bytes()[:12]
+        raw = path.read_bytes()
     except OSError:
         return False
-    if head[:8] == b"\x89PNG\r\n\x1a\n":
+    return _is_valid_image_bytes(raw, ext)
+
+
+def _path_matches_sku(rel_path: Path, sku: str, all_skus: list[str]) -> bool:
+    sku_low = sku.lower()
+    for part in rel_path.parts[:-1]:
+        if part.lower() == sku_low:
+            return True
+    stem_low = rel_path.stem.lower()
+    if re.search(rf"(?<![a-z0-9]){re.escape(sku_low)}(?![a-z0-9])", stem_low):
         return True
-    if head[:3] == b"\xff\xd8\xff":
-        return True
-    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        return True
+    if len(all_skus) == 1:
+        other_skus = re.findall(r"(?<![a-z0-9])sku-[a-z0-9_-]+(?![a-z0-9])", rel_path.as_posix().lower())
+        if not other_skus or all(tok == sku_low for tok in other_skus):
+            return True
     return False
 
 
@@ -261,24 +564,40 @@ def _match_six_render_roles(files: list[Path]) -> set[str]:
     return matched
 
 
-def _scan_boss_review_staging(project_root: Path) -> list[str]:
+def _scan_boss_review_staging(project_root: Path, include_hidden: bool = False) -> list[str]:
     staging_dir = project_root / BOSS_REVIEW_STAGING_DIR
-    if not staging_dir.is_dir() or staging_dir.is_symlink():
+    if not staging_dir.exists() and not staging_dir.is_symlink():
         return []
-    files: list[str] = []
-    for p in sorted(staging_dir.rglob("*")):
-        if not p.is_file() or p.name.startswith("."):
-            continue
-        files.append(p.relative_to(project_root).as_posix())
-    return files
+    if staging_dir.is_symlink():
+        return [BOSS_REVIEW_STAGING_DIR]
+    if not staging_dir.is_dir():
+        return [BOSS_REVIEW_STAGING_DIR]
+    entries: list[str] = []
+    for cur_root, dirs, files in os.walk(staging_dir, topdown=True, followlinks=False):
+        cur_p = Path(cur_root)
+        dirs.sort()
+        files.sort()
+        for dname in list(dirs):
+            dp = cur_p / dname
+            if dp.is_symlink():
+                entries.append(dp.relative_to(project_root).as_posix())
+                dirs.remove(dname)
+            elif include_hidden and dname.startswith("."):
+                entries.append(dp.relative_to(project_root).as_posix())
+        for fname in files:
+            fp = cur_p / fname
+            if not include_hidden and (fname.startswith(".") or fname == BOSS_REVIEW_MANIFEST_NAME):
+                continue
+            entries.append(fp.relative_to(project_root).as_posix())
+    return sorted(entries)
 
 
 def _evaluate_review_staging_residue(
     project_root: Path,
     allow_review_staging: bool = False,
 ) -> tuple[list[str], list[str], list[str], bool]:
-    """Shared final-delivery check for uncleaned `00-待老板确认/` staging residue."""
-    staging_files = _scan_boss_review_staging(project_root)
+    """Shared final-delivery check for uncleaned `00-待老板确认/` staging residue (including hidden files)."""
+    staging_files = _scan_boss_review_staging(project_root, include_hidden=True)
     if not staging_files:
         return [], [], [], False
     preview = ", ".join(staging_files[:5]) + (" ..." if len(staging_files) > 5 else "")
@@ -288,7 +607,7 @@ def _evaluate_review_staging_residue(
             [],
             [
                 f"[REVIEW_STAGING_NOT_CLEARED_WARN] 已启用 --allow-review-staging 应急放行（deliveryReady=false），"
-                f"{BOSS_REVIEW_STAGING_DIR}/ 仍残留 {len(staging_files)} 个审阅副本（{preview}），"
+                f"{BOSS_REVIEW_STAGING_DIR}/ 仍残留 {len(staging_files)} 个审阅副本或隐藏文件（{preview}），"
                 f"正式交付前请执行 --clear-review-staging 清空"
             ],
             True,
@@ -297,7 +616,7 @@ def _evaluate_review_staging_residue(
         staging_files,
         [
             f"[REVIEW_STAGING_NOT_CLEARED] 终稿交付核验拦截：{BOSS_REVIEW_STAGING_DIR}/ 尚未清空"
-            f"（残留 {len(staging_files)} 个文件：{preview}）；请运行 --clear-review-staging 清空后再核验"
+            f"（残留 {len(staging_files)} 个文件/隐藏项：{preview}）；请运行 --clear-review-staging 清空后再核验"
             f"（应急排障可加 --allow-review-staging 降级告警并置 deliveryReady=false）"
         ],
         [],
@@ -316,34 +635,63 @@ def audit_hygiene(
     raw_archive_legacy: list[str] = []
     ds_store_files: list[str] = []
     boss_staging_files: list[str] = []
-    for p in sorted(project_root.rglob("*")):
-        if ".git" in p.parts or not p.is_file():
-            continue
-        rel_path = p.relative_to(project_root)
-        rel = rel_path.as_posix()
-        rel_parts = rel_path.parts
-        is_raw_archive = (
-            len(rel_parts) >= 2
-            and rel_parts[0] == "00-reference-readonly"
-            and rel_parts[1] == "raw_archive"
-        )
-        is_boss_staging = len(rel_parts) >= 2 and rel_parts[0] == BOSS_REVIEW_STAGING_DIR
-        lname = p.name.lower()
-        if any(lname.endswith(suf) for suf in FORBIDDEN_SUFFIXES):
-            if is_raw_archive:
-                raw_archive_legacy.append(rel)
-                warnings.append(
-                    f"[RAW_ARCHIVE_LEGACY_BACKUP_WARN] 原件只读仓 00-reference-readonly/raw_archive 含历史自动备份或临时文件"
-                    f"（原件只读不要求删除，严禁复制到工作目录）：{rel}"
-                )
-            else:
-                bad_files.append(rel)
-                errors.append(f"[HYGIENE_FORBIDDEN_FILE] 禁止残留自动备份或临时文件：{rel}")
-        elif p.name == ".DS_Store":
-            ds_store_files.append(rel)
-            warnings.append(f"[HYGIENE_DS_STORE_WARN] 建议清理系统元文件：{rel}")
-        elif is_boss_staging and not p.name.startswith("."):
-            boss_staging_files.append(rel)
+    boss_staging_hidden: list[str] = []
+    symlinks_found: list[str] = []
+
+    for cur_root, dirs, files in os.walk(project_root, topdown=True, followlinks=False):
+        cur_p = Path(cur_root)
+        dirs[:] = sorted(d for d in dirs if d != ".git")
+        files.sort()
+
+        for dname in list(dirs):
+            dp = cur_p / dname
+            if dp.is_symlink():
+                rel = dp.relative_to(project_root).as_posix()
+                symlinks_found.append(rel)
+                errors.append(f"[HYGIENE_SYMLINK_FORBIDDEN] 禁止项目目录内存在异常符号链接：{rel}")
+                dirs.remove(dname)
+
+        for fname in files:
+            p = cur_p / fname
+            rel_path = p.relative_to(project_root)
+            rel = rel_path.as_posix()
+            rel_parts = rel_path.parts
+            if p.is_symlink():
+                symlinks_found.append(rel)
+                errors.append(f"[HYGIENE_SYMLINK_FORBIDDEN] 禁止项目目录内存在异常符号链接：{rel}")
+                continue
+            if not p.is_file():
+                continue
+
+            is_raw_archive = (
+                len(rel_parts) >= 2
+                and rel_parts[0] == "00-reference-readonly"
+                and rel_parts[1] == "raw_archive"
+            )
+            is_boss_staging = len(rel_parts) >= 2 and rel_parts[0] == BOSS_REVIEW_STAGING_DIR
+            lname = p.name.lower()
+            if any(lname.endswith(suf) for suf in FORBIDDEN_SUFFIXES):
+                if is_raw_archive:
+                    raw_archive_legacy.append(rel)
+                    warnings.append(
+                        f"[RAW_ARCHIVE_LEGACY_BACKUP_WARN] 原件只读仓 00-reference-readonly/raw_archive 含历史自动备份或临时文件"
+                        f"（原件只读不要求删除，严禁复制到工作目录）：{rel}"
+                    )
+                else:
+                    bad_files.append(rel)
+                    errors.append(f"[HYGIENE_FORBIDDEN_FILE] 禁止残留自动备份或临时文件：{rel}")
+            elif p.name == ".DS_Store":
+                ds_store_files.append(rel)
+                warnings.append(f"[HYGIENE_DS_STORE_WARN] 建议清理系统元文件：{rel}")
+            elif is_boss_staging:
+                if p.name == BOSS_REVIEW_MANIFEST_NAME:
+                    continue
+                if p.name.startswith("."):
+                    boss_staging_hidden.append(rel)
+                    if not formal_deliverables:
+                        errors.append(f"[HYGIENE_STAGING_HIDDEN_RESIDUE] 审阅暂存区禁止残留未受管隐藏文件：{rel}")
+                else:
+                    boss_staging_files.append(rel)
 
     staging_override_used = False
     if formal_deliverables:
@@ -359,13 +707,50 @@ def audit_hygiene(
         "forbiddenFiles": bad_files,
         "rawArchiveLegacyBackups": raw_archive_legacy,
         "dsStoreFiles": ds_store_files,
+        "symlinksFound": symlinks_found,
         "bossReviewStagingDir": BOSS_REVIEW_STAGING_DIR,
         "bossReviewStagingFiles": boss_staging_files,
+        "bossReviewStagingHiddenFiles": boss_staging_hidden,
         "bossReviewStagingCount": len(boss_staging_files),
         "reviewStagingOverride": staging_override_used,
         "errors": errors,
         "warnings": warnings,
     }
+
+
+def _collect_ppt_plans_and_qas(
+    project_root: Path,
+    aliases: dict[str, str],
+) -> tuple[list[tuple[Path, dict]], list[tuple[Path, dict]]]:
+    plans: list[tuple[Path, dict]] = []
+    qas: list[tuple[Path, dict]] = []
+    search_dirs = [project_root / "07-deck", project_root / "DELIVERABLES/01-全套汇报PPT"]
+    seen_files: set[Path] = set()
+    for sdir in search_dirs:
+        if not sdir.is_dir() or sdir.is_symlink():
+            continue
+        for jf in sorted(sdir.rglob("*.json")):
+            if jf.is_symlink() or not jf.is_file() or jf.name.startswith("."):
+                continue
+            rjf = jf.resolve()
+            if rjf in seen_files:
+                continue
+            seen_files.add(rjf)
+            try:
+                obj = json.loads(jf.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(obj, dict):
+                continue
+            if obj.get("docType") == "jewelry-deck-plan":
+                raw_dt = str(obj.get("deckType") or "").strip()
+                norm_dt = aliases.get(raw_dt, raw_dt)
+                obj_copy = dict(obj)
+                obj_copy["_canonicalDeckType"] = norm_dt
+                plans.append((jf, obj_copy))
+            elif "pptx" in obj and ("visualQaStatus" in obj or ("slideCount" in obj and "errorCount" in obj)):
+                qas.append((jf, obj))
+    return plans, qas
 
 
 def audit_deliverables(
@@ -380,6 +765,7 @@ def audit_deliverables(
 ) -> dict:
     errors: list[str] = []
     warnings: list[str] = []
+    degraded_reasons: list[str] = []
     deliv_root = project_root / "DELIVERABLES"
     exit_status: dict[str, int] = {}
     if not deliv_root.is_dir():
@@ -396,7 +782,7 @@ def audit_deliverables(
             continue
         valid_files = [
             f for f in sorted(edir.rglob("*"))
-            if f.is_file() and not f.name.startswith(".") and not any(f.name.lower().endswith(s) for s in FORBIDDEN_SUFFIXES)
+            if not f.is_symlink() and f.is_file() and not f.name.startswith(".") and not any(f.name.lower().endswith(s) for s in FORBIDDEN_SUFFIXES)
         ]
         exit_status[exit_name] = len(valid_files)
         exit_files[exit_name] = valid_files
@@ -416,15 +802,20 @@ def audit_deliverables(
     if not skus:
         errors.append("[DELIVERABLE_SKU_LIST_EMPTY] 正式交付核验未提取到任何 SKU（请提供含 §4 SKU 表的 --brief 或 03-design/04-3d-cad 款号目录）")
 
-    # 1. 01-全套汇报PPT: real OOXML .pptx suite check (new 6-deck formal set + explicit legacy 4-deck compatibility)
+    # 1. 01-全套汇报PPT: real OOXML .pptx suite check + blueprint/plan/QA strict linkage (Decision 1A)
     ppt_files = [f for f in exit_files.get("01-全套汇报PPT", []) if f.suffix.lower() == ".pptx"]
-    valid_ppts_by_name = {f.name: f for f in ppt_files if _is_valid_ooxml_pptx(f)}
-    six_names, legacy_names, legacy_map = _load_ppt_deck_sets()
+    valid_ppts_by_name: dict[str, tuple[Path, int]] = {}
+    for pf in ppt_files:
+        ok_ppt, s_cnt, _ = _inspect_ooxml_pptx(pf)
+        if ok_ppt:
+            valid_ppts_by_name[pf.name] = (pf, s_cnt)
+    six_names, legacy_names, legacy_map, fn_to_deck_id, deck_aliases = _load_ppt_deck_sets()
     ppt_set_matched = "none"
+    active_deck_filenames: list[str] = []
     if not valid_ppts_by_name:
         errors.append(
             "[DELIVERABLE_PPTX_INVALID] DELIVERABLES/01-全套汇报PPT/ 缺少真实有效 OOXML .pptx"
-            "（须含合法 [Content_Types].xml、_rels/.rels、presentation.xml、presentation.xml.rels 与非空内容 slide*.xml）"
+            "（须含合法根节点 [Content_Types].xml、_rels/.rels、presentation.xml、sldIdLst 映射与有效内容 slide*.xml）"
         )
     else:
         missing_six = [n for n in six_names if n not in valid_ppts_by_name]
@@ -432,6 +823,7 @@ def audit_deliverables(
         if ppt_set == "six-decks":
             if not missing_six:
                 ppt_set_matched = "six-decks"
+                active_deck_filenames = list(six_names)
             else:
                 errors.append(
                     f"[DELIVERABLE_PPTX_SET_INCOMPLETE] 开启 --ppt-set six-decks：缺少 {len(missing_six)} 份新 6 份正式真 OOXML PPTX：{', '.join(missing_six)}"
@@ -439,6 +831,7 @@ def audit_deliverables(
         elif ppt_set == "legacy-4decks":
             if not missing_legacy:
                 ppt_set_matched = "legacy-4decks"
+                active_deck_filenames = list(legacy_names)
                 warnings.append(
                     f"[LEGACY_DECK_SET_WARN] 已按显式向后兼容模式放行旧 4 份真 OOXML PPTX 套件（映射至新 6 份蓝图：{json.dumps(legacy_map, ensure_ascii=False)}）"
                 )
@@ -449,10 +842,12 @@ def audit_deliverables(
         else:  # auto (Decision 3A)
             if not missing_six:
                 ppt_set_matched = "six-decks"
+                active_deck_filenames = list(six_names)
             elif not missing_legacy:
                 ppt_set_matched = "legacy-4decks"
+                active_deck_filenames = list(legacy_names)
                 warnings.append(
-                    f"[LEGACY_DECK_SET_WARN] 检测到完整旧 4 份真 OOXML PPTX 套件，已按显式向后兼容映射放行，建议新项目升级为新 6 份正式套件"
+                    "[LEGACY_DECK_SET_WARN] 检测到完整旧 4 份真 OOXML PPTX 套件，已按显式向后兼容映射放行，建议新项目升级为新 6 份正式套件"
                 )
             else:
                 errors.append(
@@ -460,7 +855,119 @@ def audit_deliverables(
                     f"距新 6 份正式套件缺少：{', '.join(missing_six)}"
                 )
 
-    # 2. 02-给工厂起版包: per-SKU valid FACTORY_TECH_PACK.json, valid .stl, 6 unique-role renders
+    # Decision 1A: bind every formal PPT to its unique blueprint, final plan JSON & passed QA report JSON
+    ppt_trace_summary: dict[str, dict] = {}
+    if active_deck_filenames:
+        plans_all, qas_all = _collect_ppt_plans_and_qas(project_root, deck_aliases)
+        used_plan_paths: set[Path] = set()
+        used_qa_paths: set[Path] = set()
+        for fname in active_deck_filenames:
+            pf, actual_slides = valid_ppts_by_name[fname]
+            expected_ids = (
+                [fn_to_deck_id[fname]]
+                if ppt_set_matched == "six-decks"
+                else list(legacy_map.get(fname) or [])
+            )
+            if not expected_ids:
+                errors.append(f"[DELIVERABLE_PPTX_BLUEPRINT_UNMAPPED] 正式 PPT {fname} 未映射到任何官方蓝图")
+                continue
+
+            # Find unique matching plan JSON (prefer exact stem/filename match, then canonical deckType match)
+            matched_plan: tuple[Path, dict] | None = None
+            for pp, pobj in plans_all:
+                if pp in used_plan_paths:
+                    continue
+                cdt = str(pobj.get("_canonicalDeckType") or "")
+                out_fn = str(pobj.get("filename") or pobj.get("reportFilename") or "").strip()
+                if cdt in expected_ids or (out_fn and Path(out_fn).name == fname):
+                    matched_plan = (pp, pobj)
+                    break
+
+            if matched_plan is None:
+                errors.append(
+                    f"[DELIVERABLE_PPTX_PLAN_MISSING] 正式 PPT {fname}（蓝图 {'/'.join(expected_ids)}）缺少关联规划 JSON（docType=jewelry-deck-plan）"
+                )
+            else:
+                pp, pobj = matched_plan
+                used_plan_paths.add(pp)
+                p_passed = pobj.get("passed") is True
+                p_mode = str(pobj.get("mode") or "").strip().lower()
+                p_slides_raw = pobj.get("slideCount")
+                if p_slides_raw is None and isinstance(pobj.get("slides"), list):
+                    p_slides_raw = len(pobj["slides"])
+                try:
+                    p_slides = int(p_slides_raw) if p_slides_raw is not None else -1
+                except (TypeError, ValueError):
+                    p_slides = -1
+                if not p_passed:
+                    errors.append(f"[DELIVERABLE_PPTX_PLAN_INVALID] 正式 PPT {fname} 关联规划 {pp.name} 未通过（passed != true）")
+                if p_mode != "final":
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_PLAN_INVALID] 正式 PPT {fname} 关联规划 {pp.name} 须为正式终稿模式 mode='final'（当前：{p_mode or '空'}）"
+                    )
+                if p_slides != actual_slides:
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_PLAN_INVALID] 正式 PPT {fname} 实际页数 {actual_slides} 与规划 {pp.name} 页数 {p_slides} 不一致"
+                    )
+
+            # Find unique matching QA JSON
+            matched_qa: tuple[Path, dict] | None = None
+            for qp, qobj in qas_all:
+                if qp in used_qa_paths:
+                    continue
+                qa_pptx_name = Path(str(qobj.get("pptx") or "")).name
+                if qa_pptx_name == fname:
+                    matched_qa = (qp, qobj)
+                    break
+
+            if matched_qa is None:
+                errors.append(
+                    f"[DELIVERABLE_PPTX_QA_MISSING] 正式 PPT {fname} 缺少对应 QA 质检报告 JSON（须由 jewelry_deck_qa.py 产出并匹配文件名）"
+                )
+            else:
+                qp, qobj = matched_qa
+                used_qa_paths.add(qp)
+                q_passed = qobj.get("passed") is True
+                try:
+                    q_err_cnt = int(qobj.get("errorCount", 0))
+                except (TypeError, ValueError):
+                    q_err_cnt = 1
+                try:
+                    q_slides = int(qobj.get("slideCount", -1))
+                except (TypeError, ValueError):
+                    q_slides = -1
+                if not q_passed or q_err_cnt != 0:
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_QA_INVALID] 正式 PPT {fname} 关联 QA 报告 {qp.name} 未通过（passed={q_passed}, errorCount={q_err_cnt}）"
+                    )
+                if q_slides != actual_slides:
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_QA_INVALID] 正式 PPT {fname} 实际页数 {actual_slides} 与 QA 报告 {qp.name} 页数 {q_slides} 不一致"
+                    )
+                q_sha = str(qobj.get("pptxSha256") or "").strip().lower()
+                if q_sha:
+                    actual_sha = hashlib.sha256(pf.read_bytes()).hexdigest().lower()
+                    if q_sha != actual_sha:
+                        errors.append(
+                            f"[DELIVERABLE_PPTX_QA_INVALID] 正式 PPT {fname} 文件 SHA-256 与 QA 报告 {qp.name} 记录不一致"
+                        )
+                if qobj.get("degraded") is True and q_passed and q_err_cnt == 0:
+                    degraded_reasons.append(f"ppt_qa_degraded:{fname}")
+                    warnings.append(
+                        f"[DELIVERABLE_PPTX_QA_DEGRADED_WARN] 正式 PPT {fname} 的 QA 报告（{qp.name}）为离线降级态"
+                        f"（visualQaStatus={qobj.get('visualQaStatus')}），已按 1A 放行但透传 degraded=true, deliveryReady=false"
+                    )
+
+            ppt_trace_summary[fname] = {
+                "blueprintIds": expected_ids,
+                "slideCount": actual_slides,
+                "planMatched": matched_plan[0].relative_to(project_root).as_posix() if matched_plan else None,
+                "qaMatched": matched_qa[0].relative_to(project_root).as_posix() if matched_qa else None,
+                "qaDegraded": bool(matched_qa[1].get("degraded")) if matched_qa else False,
+            }
+
+    # 2. 02-给工厂起版包: per-SKU valid FACTORY_TECH_PACK.json, valid .stl, 6 unique-role renders (exact SKU boundary match)
+    f2_root = deliv_root / "02-给工厂起版包"
     f2_files = exit_files.get("02-给工厂起版包", [])
     json_files = [f for f in f2_files if f.suffix.lower() == ".json"]
     stl_files = [f for f in f2_files if f.suffix.lower() == ".stl"]
@@ -485,17 +992,16 @@ def audit_deliverables(
             valid_tp_by_sku[sku] = jf
 
     for sku in skus:
-        sku_low = sku.lower()
         if sku not in valid_tp_by_sku:
             errors.append(
                 f"[DELIVERABLE_TECH_PACK_INVALID] DELIVERABLES/02-给工厂起版包/ 缺少款号 {sku} 的合规 FACTORY_TECH_PACK.json（须含 boundaryNotice 且 6 项 auditChecksPassed 全 true）"
             )
-        sku_stls = [s for s in stl_files if (sku_low in s.as_posix().lower() or len(skus) == 1) and _is_valid_stl(s)]
+        sku_stls = [s for s in stl_files if _path_matches_sku(s.relative_to(f2_root), sku, skus) and _is_valid_stl(s)]
         if not sku_stls:
             errors.append(
-                f"[DELIVERABLE_STL_INVALID] DELIVERABLES/02-给工厂起版包/ 缺少款号 {sku} 的有效非空 .stl 模型（须符合二进制或 ASCII STL 结构）"
+                f"[DELIVERABLE_STL_INVALID] DELIVERABLES/02-给工厂起版包/ 缺少款号 {sku} 的有效非空 .stl 模型（须含有限坐标与非零几何面积）"
             )
-        sku_imgs = [im for im in img_files if (sku_low in im.as_posix().lower() or len(skus) == 1) and _is_valid_image_magic(im)]
+        sku_imgs = [im for im in img_files if _path_matches_sku(im.relative_to(f2_root), sku, skus) and _is_valid_image_magic(im)]
         roles = _match_six_render_roles(sku_imgs)
         if len(roles) < 6:
             missing_r = [r for r, _ in CANONICAL_RENDER_ROLES if r not in roles]
@@ -515,7 +1021,7 @@ def audit_deliverables(
     f4_files = exit_files.get("04-视觉与视频资产包", [])
     valid_visuals = [f for f in f4_files if f.suffix.lower() in VALID_IMAGE_EXTS and _is_valid_image_magic(f)]
     if not valid_visuals:
-        errors.append("[DELIVERABLE_VISUALS_INVALID] DELIVERABLES/04-视觉与视频资产包/ 缺少有效图像资产（须为真实 PNG/JPG/WEBP）")
+        errors.append("[DELIVERABLE_VISUALS_INVALID] DELIVERABLES/04-视觉与视频资产包/ 缺少有效图像资产（须为真实可解码 PNG/JPG/WEBP）")
 
     need_video = bool(eff_switches.get("videoRequired") or eff_switches.get("turntableRequired"))
     if need_video:
@@ -528,6 +1034,8 @@ def audit_deliverables(
             v_rc, v_res = audit_video(mp4s[0], require_ffprobe=not allow_degraded_ffprobe)
             if v_rc != 0:
                 errors.extend(v_res.get("errors") or ["[DELIVERABLE_VIDEO_INVALID] 终稿视频未通过规格核验"])
+            if v_res.get("degraded"):
+                degraded_reasons.append("ffprobe_video_spec")
             warnings.extend(v_res.get("warnings") or [])
 
     if eff_switches.get("wearingRequired"):
@@ -540,11 +1048,11 @@ def audit_deliverables(
                 "[DELIVERABLE_WEARING_MISSING] 项目已启用 wearingRequired，但 DELIVERABLES/04-视觉与视频资产包/ 缺少佩戴终稿图"
             )
 
-    # 5. Unconditional anti-contamination check: staging dir / board HTML MUST NEVER appear inside DELIVERABLES/
+    # 5. Unconditional anti-contamination check: staging dir / board HTML / manifest MUST NEVER appear inside DELIVERABLES/
     contaminated_paths: list[str] = []
     for dp in sorted(deliv_root.rglob("*")):
         rel_dp = dp.relative_to(deliv_root)
-        if BOSS_REVIEW_STAGING_DIR in rel_dp.parts or dp.name == BOSS_REVIEW_HTML_NAME:
+        if BOSS_REVIEW_STAGING_DIR in rel_dp.parts or dp.name in (BOSS_REVIEW_HTML_NAME, BOSS_REVIEW_MANIFEST_NAME):
             rel_str = f"DELIVERABLES/{rel_dp.as_posix()}"
             contaminated_paths.append(rel_str)
             errors.append(
@@ -563,13 +1071,16 @@ def audit_deliverables(
         errors.extend(st_errs)
         warnings.extend(st_warns)
     else:
-        staging_files = _scan_boss_review_staging(project_root)
+        staging_files = _scan_boss_review_staging(project_root, include_hidden=True)
 
     return {
         "passed": len(errors) == 0,
         "formal": True,
+        "degraded": len(degraded_reasons) > 0,
+        "degradedReasons": degraded_reasons,
         "pptSetMode": ppt_set,
         "pptSetMatched": ppt_set_matched,
+        "pptTrace": ppt_trace_summary,
         "skusChecked": skus,
         "switches": eff_switches,
         "exits": exit_status,
@@ -730,10 +1241,12 @@ def _paeth_predictor(a: int, b: int, c: int) -> int:
 class PngRgbaStream:
     """Pure Python stdlib streaming 8-bit PNG row decoder with chunk CRC-32 validation,
     dimension caps, bounded `zlib.decompressobj()` anti-bomb decoding & full RGBA preservation.
+    Supports both Path and raw bytes input.
     """
 
-    def __init__(self, path: Path):
-        self.path = path
+    def __init__(self, source: Path | bytes, label: str | None = None):
+        self._raw_bytes: bytes | None = source if isinstance(source, (bytes, bytearray)) else None
+        self.path: Path | str = label if label is not None else (source if isinstance(source, Path) else "<png-bytes>")
         self.width = 0
         self.height = 0
         self.bit_depth = 0
@@ -745,13 +1258,23 @@ class PngRgbaStream:
         self._idat_spans: list[tuple[int, int]] = []
         self._parse_chunks()
 
+    def _open_stream(self):
+        if self._raw_bytes is not None:
+            return io.BytesIO(self._raw_bytes)
+        assert isinstance(self.path, Path)
+        return self.path.open("rb")
+
     def _parse_chunks(self) -> None:
-        file_size = self.path.stat().st_size
+        if self._raw_bytes is not None:
+            file_size = len(self._raw_bytes)
+        else:
+            assert isinstance(self.path, Path)
+            file_size = self.path.stat().st_size
         if file_size < 33:
             raise ValueError(f"非标准 PNG 文件（长度过短）：{self.path}")
         saw_ihdr = False
         saw_iend = False
-        with self.path.open("rb") as fh:
+        with self._open_stream() as fh:
             sig = fh.read(8)
             if sig != b"\x89PNG\r\n\x1a\n":
                 raise ValueError(f"非标准 PNG 文件头：{self.path}")
@@ -813,6 +1336,11 @@ class PngRgbaStream:
         self.bpp = bpp_map[self.color_type]
         self.stride = self.width * self.bpp
         self.has_alpha = self.color_type in (4, 6)
+
+    def verify_full(self) -> None:
+        """Consume every scanline and force full zlib EOF + trailing-byte integrity validation."""
+        for _ in self.iter_rows_rgba():
+            pass
 
     def iter_rows_rgba(self):
         """Yield one decoded RGBA bytearray(width * 4) per scanline using bounded streaming zlib."""
@@ -881,11 +1409,15 @@ class PngRgbaStream:
                     j += 4
             return out
 
-        with self.path.open("rb") as fh:
-            for offset, length in self._idat_spans:
+        with self._open_stream() as fh:
+            for span_idx, (offset, length) in enumerate(self._idat_spans):
+                if decomp.eof and length > 0:
+                    raise ValueError(f"PNG IDAT 在 zlib 结束标记后含多余压缩块：{self.path}")
                 fh.seek(offset)
                 rem = length
                 while rem > 0:
+                    if decomp.eof:
+                        raise ValueError(f"PNG IDAT 在 zlib 结束标记后含多余压缩尾数据：{self.path}")
                     compressed = fh.read(min(rem, 16384))
                     rem -= len(compressed)
                     pending = compressed
@@ -906,9 +1438,19 @@ class PngRgbaStream:
                             del buf[:row_bytes_need]
                             rows_yielded += 1
                             yield _unfilter_and_to_rgba(raw_r)
+                        if decomp.eof:
+                            if decomp.unused_data or decomp.unconsumed_tail or rem > 0:
+                                raise ValueError(f"PNG IDAT zlib 流结束后存在多余尾数据：{self.path}")
+                            for _, next_len in self._idat_spans[span_idx + 1 :]:
+                                if next_len > 0:
+                                    raise ValueError(f"PNG IDAT zlib 流结束后存在多余 IDAT 尾块：{self.path}")
+                            break
                         if not decomp.unconsumed_tail:
                             break
-            tail = decomp.flush(row_bytes_need + 1)
+            try:
+                tail = decomp.flush(row_bytes_need + 1)
+            except zlib.error as exc:
+                raise ValueError(f"PNG IDAT zlib 尾部 flush 失败：{exc} ({self.path})") from exc
             if tail:
                 buf.extend(tail)
                 while len(buf) >= row_bytes_need:
@@ -919,9 +1461,10 @@ class PngRgbaStream:
                     rows_yielded += 1
                     yield _unfilter_and_to_rgba(raw_r)
 
-        if rows_yielded != self.height or len(buf) != 0 or not decomp.eof:
+        if rows_yielded != self.height or len(buf) != 0 or not decomp.eof or bool(decomp.unconsumed_tail) or bool(decomp.unused_data):
             raise ValueError(
-                f"PNG IDAT 解压字节长度不匹配（已读 {rows_yielded}/{self.height} 行, 残留 {len(buf)}B, eof={decomp.eof}）：{self.path}"
+                f"PNG IDAT 解压完整性校验失败（已读 {rows_yielded}/{self.height} 行, 残留 {len(buf)}B, "
+                f"eof={decomp.eof}, unused={len(decomp.unused_data)}B）：{self.path}"
             )
 
 
@@ -977,10 +1520,25 @@ def audit_hard_mask(
     sq_sum = 0.0
     drifted_px = 0
 
+    # P0-R09: explicitly consume all 3 PNG streams to completion (forbid early zip() exit skipping tail EOF checks)
+    s_it = s_stream.iter_rows_rgba()
+    m_it = m_stream.iter_rows_rgba()
+    g_it = g_stream.iter_rows_rgba()
     try:
-        for y, (s_row, m_row, g_row) in enumerate(
-            zip(s_stream.iter_rows_rgba(), m_stream.iter_rows_rgba(), g_stream.iter_rows_rgba())
-        ):
+        for y in range(sh):
+            try:
+                s_row = next(s_it)
+            except StopIteration as exc:
+                raise ValueError(f"source PNG 在第 {y}/{sh} 行提前结束：{source_path}") from exc
+            try:
+                m_row = next(m_it)
+            except StopIteration as exc:
+                raise ValueError(f"mask PNG 在第 {y}/{sh} 行提前结束：{mask_path}") from exc
+            try:
+                g_row = next(g_it)
+            except StopIteration as exc:
+                raise ValueError(f"generated PNG 在第 {y}/{sh} 行提前结束：{generated_path}") from exc
+
             ty = min(grid - 1, (y * grid) // sh)
             row_tile_base = ty * grid
             for x in range(sw):
@@ -1011,6 +1569,14 @@ def audit_hard_mask(
                     white_count += 1
                 else:
                     gray_count += 1
+
+        # Force-drain all 3 generators so post-yield flush()/eof/unused_data checks run for every stream
+        for lbl, it_obj, p_obj in (("source", s_it, source_path), ("mask", m_it, mask_path), ("generated", g_it, generated_path)):
+            try:
+                next(it_obj)
+            except StopIteration:
+                continue
+            raise ValueError(f"{lbl} PNG 含超出声明高度 {sh} 的多余像素行：{p_obj}")
     except ValueError as exc:
         return {"passed": False, "errors": [f"[UNSUPPORTED_IMAGE_FORMAT] {exc}"], "warnings": warnings}
 
@@ -1144,6 +1710,9 @@ def audit_proportion(
     ref_mm: float | None = None,
     axis: str = "max",
     max_drift_pct: float = 25.0,
+    strict_spec: bool = False,
+    expected_sku: str | None = None,
+    project_root: Path | None = None,
 ) -> dict:
     errors: list[str] = []
     warnings: list[str] = []
@@ -1172,13 +1741,23 @@ def audit_proportion(
         eff_measured = _require_pos_finite(measured_ratio, "measuredRatio", errors, code="MEASURED_RATIO_INVALID")
 
     tp_sku = str(tp.get("skuCode") or "").strip()
+    if expected_sku and tp_sku and expected_sku.strip() != tp_sku:
+        errors.append(f"[RATIO_SPEC_SKU_MISMATCH] 任务 skuCode={expected_sku.strip()} 与起版单 {tp_sku} 不一致")
+
     if ratio_spec_path is not None:
         if not ratio_spec_path.is_file():
             return {"passed": False, "errors": [f"[RATIO_SPEC_MISSING] 比例标注文件不存在：{ratio_spec_path}"], "warnings": warnings}
         spec = json.loads(ratio_spec_path.read_text(encoding="utf-8"))
+        if not isinstance(spec, dict):
+            return {"passed": False, "errors": ["[RATIO_SPEC_INVALID] ratio-spec 顶层必须为 JSON 对象"], "warnings": warnings}
         spec_sku = str(spec.get("skuCode") or "").strip()
+        if strict_spec and not spec_sku:
+            errors.append("[RATIO_SPEC_SKU_MISSING] 严格比例核验要求 ratio-spec.json 必须提供 skuCode")
         if spec_sku and tp_sku and spec_sku != tp_sku:
             errors.append(f"[RATIO_SPEC_SKU_MISMATCH] ratio-spec skuCode={spec_sku} 与起版单 {tp_sku} 不一致")
+        if spec_sku and expected_sku and spec_sku != expected_sku.strip():
+            errors.append(f"[RATIO_SPEC_SKU_MISMATCH] ratio-spec skuCode={spec_sku} 与任务 skuCode={expected_sku.strip()} 不一致")
+
         if spec.get("anatomyRef"):
             eff_anatomy = str(spec["anatomyRef"]).strip()
         if spec.get("refMm") is not None:
@@ -1186,6 +1765,8 @@ def audit_proportion(
         raw_axis = spec.get("projectionAxis") or spec.get("axis")
         if raw_axis:
             eff_axis = str(raw_axis).strip().lower()
+        elif strict_spec:
+            errors.append("[RATIO_SPEC_AXIS_MISSING] 严格比例核验要求 ratio-spec.json 必须声明 projectionAxis（L/W/H/max/min）")
 
         spec_ratio = None
         if spec.get("measuredRatio") is not None:
@@ -1193,6 +1774,8 @@ def audit_proportion(
         px_ratio = None
         has_prod_px = spec.get("measuredProductPx") is not None
         has_ref_px = spec.get("measuredRefPx") is not None
+        if strict_spec and (not has_prod_px or not has_ref_px):
+            errors.append("[RATIO_SPEC_PIXELS_MISSING] 严格比例核验要求 ratio-spec.json 必须同时提供 measuredProductPx 与 measuredRefPx 以便复算")
         if has_prod_px or has_ref_px:
             p_px = _require_pos_finite(spec.get("measuredProductPx"), "ratioSpec.measuredProductPx", errors)
             r_px = _require_pos_finite(spec.get("measuredRefPx"), "ratioSpec.measuredRefPx", errors)
@@ -1206,19 +1789,33 @@ def audit_proportion(
                     f"{px_ratio:.4f} 偏差超过 1%"
                 )
             eff_measured = px_ratio
-        elif spec_ratio is not None:
-            eff_measured = spec_ratio
         elif px_ratio is not None:
             eff_measured = px_ratio
+        elif spec_ratio is not None and not strict_spec:
+            eff_measured = spec_ratio
 
-        # Verify imageSha256 when provided
+        # Verify imageSha256 (mandatory in strict_spec mode)
         expected_sha = str(spec.get("imageSha256") or "").strip().lower()
-        if expected_sha:
+        if strict_spec and (not expected_sha or not SHA256_HEX_RE.match(expected_sha)):
+            errors.append("[RATIO_SPEC_IMAGE_HASH_MISSING] 严格比例核验要求 ratio-spec.json 必须提供合法 64 位十六进制 imageSha256")
+        elif expected_sha:
             img_candidate = ratio_image_path
             if img_candidate is None and spec.get("imagePath"):
-                p_raw = Path(str(spec["imagePath"]))
-                img_candidate = p_raw if p_raw.is_absolute() else (ratio_spec_path.parent / p_raw)
-            if img_candidate is not None:
+                if project_root is not None:
+                    img_candidate = _resolve_job_path(
+                        project_root,
+                        ratio_spec_path.parent,
+                        spec["imagePath"],
+                        errors=errors,
+                        label="ratioSpec.imagePath",
+                    )
+                else:
+                    p_raw = Path(str(spec["imagePath"]))
+                    img_candidate = p_raw if p_raw.is_absolute() else (ratio_spec_path.parent / p_raw)
+            if img_candidate is None:
+                if strict_spec:
+                    errors.append("[RATIO_SPEC_IMAGE_MISSING] 严格比例核验缺少关联成图以验证 imageSha256")
+            else:
                 if not img_candidate.is_file():
                     errors.append(f"[RATIO_SPEC_IMAGE_MISSING] ratio-spec 关联图片不存在：{img_candidate}")
                 else:
@@ -1270,47 +1867,173 @@ def audit_proportion(
     }
 
 
-def _resolve_job_path(project_root: Path, job_dir: Path, raw_path: object) -> Path | None:
+def _path_has_symlink_within(root_resolved: Path, target_unres: Path) -> bool:
+    """Return True if target_unres or any ancestor inside root_resolved is a symlink."""
+    cur = target_unres
+    while True:
+        if cur.is_symlink():
+            return True
+        if cur == root_resolved or cur.parent == cur:
+            break
+        try:
+            if not cur.is_relative_to(root_resolved):
+                break
+        except ValueError:
+            break
+        cur = cur.parent
+    return False
+
+
+def _resolve_job_path(
+    project_root: Path,
+    job_dir: Path,
+    raw_path: object,
+    errors: list[str] | None = None,
+    label: str = "jobPath",
+) -> Path | None:
+    """Resolve job-referenced paths with strict project-root boundary & symlink protection (P1-R07)."""
     if not raw_path:
         return None
-    p = Path(str(raw_path))
+    s_raw = str(raw_path).strip()
+    if not s_raw or "\x00" in s_raw:
+        if errors is not None:
+            errors.append(f"[JOB_PATH_TRAVERSAL] {label} 路径非法：{raw_path!r}")
+        return None
+    root_resolved = project_root.resolve()
+    p = Path(s_raw)
+    candidates: list[Path]
     if p.is_absolute():
-        return p
-    cand_job = job_dir / p
-    if cand_job.exists():
-        return cand_job
-    return project_root / p
+        candidates = [p]
+    else:
+        cand_job = job_dir / p
+        cand_root = root_resolved / p
+        candidates = [cand_job, cand_root] if (cand_job.exists() or cand_job.is_symlink()) else [cand_root, cand_job]
+
+    for cand in candidates:
+        if cand.is_symlink() or _path_has_symlink_within(root_resolved, cand):
+            if errors is not None:
+                errors.append(f"[JOB_SYMLINK_FORBIDDEN] {label} 禁止使用符号链接路径：{s_raw}")
+            return None
+        try:
+            resolved = cand.resolve()
+        except OSError as exc:
+            if errors is not None:
+                errors.append(f"[JOB_PATH_TRAVERSAL] {label} 路径解析失败（{s_raw}）：{exc}")
+            return None
+        if resolved == root_resolved or not resolved.is_relative_to(root_resolved):
+            if errors is not None:
+                errors.append(f"[JOB_PATH_TRAVERSAL] {label} 禁止越界访问项目根目录之外的文件：{s_raw}")
+            return None
+        if resolved.exists():
+            return resolved
+
+    # Return in-bound non-existent primary candidate so caller reports normal missing-file error
+    primary = candidates[0]
+    try:
+        res0 = primary.resolve()
+    except OSError:
+        return None
+    if res0 == root_resolved or not res0.is_relative_to(root_resolved):
+        if errors is not None:
+            errors.append(f"[JOB_PATH_TRAVERSAL] {label} 禁止越界访问项目根目录之外的文件：{s_raw}")
+        return None
+    return res0
 
 
-def _find_returned_media(job_dir: Path, job: dict, project_root: Path) -> Path | None:
-    explicit = _resolve_job_path(project_root, job_dir, job.get("returnedImage") or job.get("returnedAsset"))
-    if explicit is not None and explicit.is_file() and explicit.stat().st_size > 0:
-        return explicit
+def _find_returned_media(job_dir: Path, job: dict, project_root: Path, errors: list[str] | None = None) -> Path | None:
+    root_resolved = project_root.resolve()
+    explicit_raw = job.get("returnedImage") or job.get("returnedAsset")
+    if explicit_raw:
+        explicit = _resolve_job_path(project_root, job_dir, explicit_raw, errors=errors, label="returnedAsset")
+        if explicit is not None and explicit.is_file() and explicit.stat().st_size > 0:
+            return explicit
+        return None
     ret_dir = job_dir / "03-人工回传"
+    if ret_dir.is_symlink() or _path_has_symlink_within(root_resolved, ret_dir):
+        if errors is not None:
+            errors.append(f"[JOB_SYMLINK_FORBIDDEN] 03-人工回传 目录禁止为符号链接：{ret_dir}")
+        return None
     if ret_dir.is_dir():
-        cands = sorted(
-            f for f in ret_dir.iterdir()
-            if f.is_file() and not f.name.startswith(".") and f.stat().st_size > 0 and f.suffix.lower() in (VALID_IMAGE_EXTS | {".mp4"})
-        )
+        cands: list[Path] = []
+        for f in sorted(ret_dir.iterdir()):
+            if f.name.startswith("."):
+                continue
+            if f.is_symlink():
+                if errors is not None:
+                    errors.append(f"[JOB_SYMLINK_FORBIDDEN] 03-人工回传 内禁止符号链接：{f.name}")
+                return None
+            if f.is_file() and f.stat().st_size > 0 and f.suffix.lower() in (VALID_IMAGE_EXTS | {".mp4"}):
+                cands.append(f)
         if cands:
             return cands[0]
     return None
 
 
-def _is_human_review_approved(job: dict) -> bool:
+def _evaluate_human_review(
+    job: dict,
+    returned_asset: Path,
+    ref_day: date,
+) -> tuple[str, list[str], list[str]]:
+    """Evaluate humanReview binding per Decision 3A:
+    - Returns ('APPROVED', [], []) only when approved=true, valid reviewer, valid non-future reviewedDate,
+      matching returnedAssetSha256 & matching job version.
+    - Returns ('MISMATCH', errors, []) when supplied SHA-256 or version explicitly conflicts with current asset/job
+      (immediate AUDIT_FAILED even in routine scan).
+    - Returns ('INCOMPLETE', [], warnings) when approved=true is missing date/future-date/SHA-256/version
+      (cannot enter APPROVED -> falls back to REVIEW_REQUIRED & sets deliveryReady=false).
+    - Returns ('NOT_APPROVED', [], []) when humanReview is absent or approved != true.
+    """
     hr = job.get("humanReview")
     if not isinstance(hr, dict) or hr.get("approved") is not True:
-        return False
+        return "NOT_APPROVED", [], []
+
+    mismatch_errs: list[str] = []
+    incomplete_reasons: list[str] = []
+
     reviewer = str(hr.get("reviewer") or "").strip()
+    if not reviewer or reviewer.upper() in ("TBD", "TODO", "N/A", "待签", "待填"):
+        incomplete_reasons.append("缺少有效签字人 reviewer")
+
     rdate = str(hr.get("reviewedDate") or "").strip()
-    if not reviewer or reviewer.upper() in ("TBD", "TODO", "N/A", "待签"):
-        return False
-    if rdate:
+    if not rdate or "YYYY-MM-DD" in rdate:
+        incomplete_reasons.append("缺少合法签字日期 reviewedDate")
+    else:
         try:
-            date.fromisoformat(rdate)
+            rd = date.fromisoformat(rdate)
+            if rd > ref_day:
+                incomplete_reasons.append(f"签字日期 {rdate} 晚于评估日 {ref_day.isoformat()}（禁止未来日期）")
         except ValueError:
-            return False
-    return True
+            incomplete_reasons.append(f"签字日期格式非法（{rdate}）")
+
+    actual_sha = hashlib.sha256(returned_asset.read_bytes()).hexdigest().lower()
+    raw_hr_sha = str(hr.get("returnedAssetSha256") or hr.get("assetSha256") or "").strip().lower()
+    if not raw_hr_sha:
+        incomplete_reasons.append("缺少回传文件绑定摘要 humanReview.returnedAssetSha256")
+    elif not SHA256_HEX_RE.match(raw_hr_sha):
+        mismatch_errs.append(f"[JOB_REVIEW_BINDING_MISMATCH] humanReview.returnedAssetSha256 格式非法：{raw_hr_sha!r}")
+    elif raw_hr_sha != actual_sha:
+        mismatch_errs.append(
+            f"[JOB_REVIEW_BINDING_MISMATCH] 回传文件 SHA-256 与人审批准摘要冲突（批准 {raw_hr_sha[:12]}...，当前 {actual_sha[:12]}...，疑似批准后替换文件）"
+        )
+
+    job_ver = str(job.get("version") or job.get("revision") or job.get("jobVersion") or "").strip()
+    hr_ver = str(hr.get("jobVersion") or hr.get("approvedVersion") or hr.get("revision") or hr.get("version") or "").strip()
+    if not job_ver or not hr_ver:
+        incomplete_reasons.append("缺少任务版本绑定（需同时声明 job.version 与 humanReview.jobVersion）")
+    elif hr_ver != job_ver:
+        mismatch_errs.append(
+            f"[JOB_REVIEW_BINDING_MISMATCH] 人审批准版本 {hr_ver!r} 与当前任务版本 {job_ver!r} 冲突（任务升版后须重新人审）"
+        )
+
+    if mismatch_errs:
+        return "MISMATCH", mismatch_errs, []
+    if incomplete_reasons:
+        return (
+            "INCOMPLETE",
+            [],
+            [f"[JOB_REVIEW_BINDING_INCOMPLETE_WARN] 人审批准信息不完整，禁入 APPROVED（{'；'.join(incomplete_reasons)}）"],
+        )
+    return "APPROVED", [], []
 
 
 def scan_manual_jobs(
@@ -1318,44 +2041,83 @@ def scan_manual_jobs(
     require_all_approved: bool = False,
     no_run_audit: bool = False,
     write_job_audits: bool = True,
+    as_of_date: str | None = None,
 ) -> dict:
-    """Scan zero-API manual image-gen job packs under stage asset subdirs and evaluate 6-state machine."""
+    """Scan zero-API manual image-gen job packs under stage asset subdirs and evaluate strict 6-state machine."""
+    ref_day = date.fromisoformat(as_of_date) if as_of_date else date.today()
+    root_resolved = project_root.resolve()
     job_files: list[Path] = []
-    for sub_rel in JOB_SCAN_SUBDIRS:
-        sub_dir = project_root / sub_rel
-        if not sub_dir.is_dir():
-            continue
-        for jdir in sorted(d for d in sub_dir.iterdir() if d.is_dir() and not d.name.startswith(".")):
-            jf = jdir / "job.json"
-            if jf.is_file():
-                job_files.append(jf)
-
-    status_counts: dict[str, int] = {st: 0 for st in VALID_JOB_STATES}
-    items: list[dict] = []
+    unreconciled_entries: list[str] = []
     errors: list[str] = []
     warnings: list[str] = []
 
+    for sub_rel in JOB_SCAN_SUBDIRS:
+        sub_dir = root_resolved / sub_rel
+        if sub_dir.is_symlink():
+            errors.append(f"[JOB_SYMLINK_FORBIDDEN] 任务扫描子目录禁止为符号链接：{sub_rel}")
+            continue
+        if not sub_dir.is_dir():
+            continue
+        for entry in sorted(sub_dir.iterdir()):
+            if entry.name.startswith("."):
+                continue
+            rel_entry = entry.relative_to(root_resolved).as_posix()
+            if entry.is_symlink():
+                errors.append(f"[JOB_SYMLINK_FORBIDDEN] 任务目录禁止符号链接：{rel_entry}")
+                continue
+            if entry.is_dir():
+                jf = entry / "job.json"
+                if jf.is_symlink():
+                    errors.append(f"[JOB_SYMLINK_FORBIDDEN] job.json 禁止为符号链接：{rel_entry}/job.json")
+                elif jf.is_file():
+                    job_files.append(jf)
+                else:
+                    has_files = any(
+                        not x.name.startswith(".") for x in entry.rglob("*") if x.is_file() or x.is_symlink()
+                    )
+                    if has_files:
+                        unreconciled_entries.append(rel_entry)
+            elif entry.is_file() and entry.suffix.lower() in (VALID_IMAGE_EXTS | {".mp4"}):
+                unreconciled_entries.append(rel_entry)
+
+    status_counts: dict[str, int] = {st: 0 for st in VALID_JOB_STATES}
+    items: list[dict] = []
+    items_by_id: dict[str, dict] = {}
+    duplicate_ids: set[str] = set()
+    any_degraded = False
+
+    # Pass 1: evaluate each discovered job.json
     for jf in job_files:
         jdir = jf.parent
-        rel_jdir = jdir.relative_to(project_root).as_posix()
+        rel_jdir = jdir.relative_to(root_resolved).as_posix()
         try:
             job = json.loads(jf.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             status_counts["AUDIT_FAILED"] += 1
             msg = f"[JOB_JSON_INVALID] {rel_jdir}/job.json 解析失败：{exc}"
             errors.append(msg)
-            items.append({"jobDir": rel_jdir, "status": "AUDIT_FAILED", "errors": [msg]})
+            rec = {"jobId": jdir.name, "jobDir": rel_jdir, "status": "AUDIT_FAILED", "errors": [msg]}
+            items.append(rec)
+            continue
+        if not isinstance(job, dict):
+            status_counts["AUDIT_FAILED"] += 1
+            msg = f"[JOB_JSON_INVALID] {rel_jdir}/job.json 顶层必须为 JSON 对象"
+            errors.append(msg)
+            items.append({"jobId": jdir.name, "jobDir": rel_jdir, "status": "AUDIT_FAILED", "errors": [msg]})
             continue
 
-        job_id = str(job.get("jobId") or jdir.name)
-        sku_code = str(job.get("skuCode") or "")
+        job_id = str(job.get("jobId") or jdir.name).strip()
+        sku_code = str(job.get("skuCode") or "").strip()
         job_type = str(job.get("jobType") or "").strip()
         raw_status = str(job.get("status") or "").strip().upper()
         superseded_by = str(job.get("supersededBy") or "").strip()
 
+        if job_id in items_by_id:
+            duplicate_ids.add(job_id)
+            errors.append(f"[JOB_ID_DUPLICATE] 发现重复任务编号 jobId={job_id!r}（目录：{rel_jdir}）")
+
         if raw_status == "SUPERSEDED" or superseded_by:
-            status_counts["SUPERSEDED"] += 1
-            items.append({
+            rec = {
                 "jobId": job_id,
                 "skuCode": sku_code,
                 "jobType": job_type,
@@ -1363,82 +2125,158 @@ def scan_manual_jobs(
                 "status": "SUPERSEDED",
                 "supersededBy": superseded_by or None,
                 "errors": [],
-            })
+                "warnings": [],
+            }
+            status_counts["SUPERSEDED"] += 1
+            items.append(rec)
+            items_by_id.setdefault(job_id, rec)
             continue
 
-        returned_asset = _find_returned_media(jdir, job, project_root)
+        path_errs: list[str] = []
+        returned_asset = _find_returned_media(jdir, job, root_resolved, errors=path_errs)
+        if path_errs:
+            status_counts["AUDIT_FAILED"] += 1
+            errors.extend(f"[{job_id}] {e}" for e in path_errs)
+            rec = {
+                "jobId": job_id,
+                "skuCode": sku_code,
+                "jobType": job_type,
+                "jobDir": rel_jdir,
+                "status": "AUDIT_FAILED",
+                "passed": False,
+                "errors": path_errs,
+                "warnings": [],
+            }
+            items.append(rec)
+            items_by_id.setdefault(job_id, rec)
+            continue
+
         if returned_asset is None:
             status_counts["WAITING_RETURN"] += 1
-            items.append({
+            rec = {
                 "jobId": job_id,
                 "skuCode": sku_code,
                 "jobType": job_type,
                 "jobDir": rel_jdir,
                 "status": "WAITING_RETURN",
                 "errors": [],
-            })
+                "warnings": [],
+            }
+            items.append(rec)
+            items_by_id.setdefault(job_id, rec)
             continue
 
         if no_run_audit:
             status_counts["RETURNED"] += 1
-            items.append({
+            rec = {
                 "jobId": job_id,
                 "skuCode": sku_code,
                 "jobType": job_type,
                 "jobDir": rel_jdir,
-                "returnedAsset": returned_asset.relative_to(project_root).as_posix(),
+                "returnedAsset": returned_asset.relative_to(root_resolved).as_posix(),
                 "status": "RETURNED",
                 "errors": [],
-            })
+                "warnings": [],
+            }
+            items.append(rec)
+            items_by_id.setdefault(job_id, rec)
             continue
 
         job_errs: list[str] = []
+        job_warns: list[str] = []
+        job_degraded = False
         audit_detail: dict = {}
         prompt_file = jdir / "02-网页提示词.md"
-        if not prompt_file.is_file() or prompt_file.stat().st_size == 0:
+        if prompt_file.is_symlink():
+            job_errs.append(f"[JOB_SYMLINK_FORBIDDEN] 任务 {job_id} 的 02-网页提示词.md 禁止为符号链接")
+        elif not prompt_file.is_file() or prompt_file.stat().st_size == 0:
             job_errs.append(f"[JOB_PROMPT_MISSING] 任务 {job_id} 缺少非空 02-网页提示词.md")
 
         if job_type not in VALID_JOB_TYPES:
             job_errs.append(f"[JOB_TYPE_INVALID] 任务 {job_id} 的 jobType 非法：{job_type!r}")
         elif job_type == "fixed_scene_hard_mask":
             ref_dir = jdir / "01-上传参考"
-            src_img = _resolve_job_path(project_root, jdir, job.get("sourceImage")) or (ref_dir / "01_product_rgba.png")
-            msk_img = _resolve_job_path(project_root, jdir, job.get("maskImage")) or (ref_dir / "02_product_mask.png")
-            hm = audit_hard_mask(src_img, msk_img, returned_asset)
-            audit_detail = hm
-            job_errs.extend(hm.get("errors", []))
+            src_img = (
+                _resolve_job_path(root_resolved, jdir, job.get("sourceImage"), errors=job_errs, label="sourceImage")
+                if job.get("sourceImage")
+                else _resolve_job_path(root_resolved, jdir, ref_dir / "01_product_rgba.png", errors=job_errs, label="sourceImage")
+            )
+            msk_img = (
+                _resolve_job_path(root_resolved, jdir, job.get("maskImage"), errors=job_errs, label="maskImage")
+                if job.get("maskImage")
+                else _resolve_job_path(root_resolved, jdir, ref_dir / "02_product_mask.png", errors=job_errs, label="maskImage")
+            )
+            if src_img is not None and msk_img is not None and not job_errs:
+                hm = audit_hard_mask(src_img, msk_img, returned_asset)
+                audit_detail = hm
+                job_errs.extend(hm.get("errors", []))
         elif job_type in ("wearing_shot", "display_unboxing"):
             ref_dir = jdir / "01-上传参考"
-            if job_type == "wearing_shot":
+            if ref_dir.is_symlink():
+                job_errs.append(f"[JOB_SYMLINK_FORBIDDEN] 任务 {job_id} 的 01-上传参考 目录禁止为符号链接")
+            elif job_type == "wearing_shot":
                 proxy_cands = [
                     f for f in (ref_dir.iterdir() if ref_dir.is_dir() else [])
-                    if f.is_file() and f.stat().st_size > 0 and ("anatomy" in f.name.lower() or "proxy" in f.name.lower())
+                    if not f.is_symlink() and f.is_file() and f.stat().st_size > 0 and ("anatomy" in f.name.lower() or "proxy" in f.name.lower())
                 ]
                 if not proxy_cands:
                     job_errs.append(f"[JOB_ANATOMY_PROXY_MISSING] 佩戴任务 {job_id} 的 01-上传参考/ 缺少 1:1 素模占位图（03_anatomy_scale_proxy）")
-            tp_path = _resolve_job_path(project_root, jdir, job.get("techPackPath"))
-            rs_path = _resolve_job_path(project_root, jdir, job.get("ratioSpecPath")) or (jdir / "ratio-spec.json")
-            if tp_path is None or not tp_path.is_file():
-                job_errs.append(f"[JOB_TECH_PACK_MISSING] 任务 {job_id} 缺少有效 techPackPath")
-            elif not rs_path.is_file():
-                job_errs.append(f"[JOB_RATIO_SPEC_MISSING] 任务 {job_id} 缺少 ratio-spec.json")
-            else:
-                def_anat = "display_pedestal" if job_type == "display_unboxing" else str(job.get("anatomyRef") or "ring_finger")
-                pr = audit_proportion(tp_path, ratio_spec_path=rs_path, ratio_image_path=returned_asset, anatomy_ref=def_anat)
-                audit_detail = pr
-                job_errs.extend(pr.get("errors", []))
+            tp_path = _resolve_job_path(root_resolved, jdir, job.get("techPackPath"), errors=job_errs, label="techPackPath")
+            rs_path = (
+                _resolve_job_path(root_resolved, jdir, job.get("ratioSpecPath"), errors=job_errs, label="ratioSpecPath")
+                if job.get("ratioSpecPath")
+                else _resolve_job_path(root_resolved, jdir, jdir / "ratio-spec.json", errors=job_errs, label="ratioSpecPath")
+            )
+            if not job_errs:
+                if tp_path is None or not tp_path.is_file():
+                    job_errs.append(f"[JOB_TECH_PACK_MISSING] 任务 {job_id} 缺少有效 techPackPath")
+                elif rs_path is None or not rs_path.is_file():
+                    job_errs.append(f"[JOB_RATIO_SPEC_MISSING] 任务 {job_id} 缺少 ratio-spec.json")
+                else:
+                    def_anat = "display_pedestal" if job_type == "display_unboxing" else str(job.get("anatomyRef") or "ring_finger")
+                    pr = audit_proportion(
+                        tp_path,
+                        ratio_spec_path=rs_path,
+                        ratio_image_path=returned_asset,
+                        anatomy_ref=def_anat,
+                        strict_spec=True,
+                        expected_sku=sku_code or None,
+                        project_root=root_resolved,
+                    )
+                    audit_detail = pr
+                    job_errs.extend(pr.get("errors", []))
         elif job_type == "micro_motion_video":
             _, v_res = audit_video(returned_asset, expected_duration=float(job.get("expectedDurationSec") or 5.0), duration_tol=3.0)
             audit_detail = v_res
             job_errs.extend(v_res.get("errors", []))
+            if v_res.get("degraded"):
+                job_degraded = True
+                any_degraded = True
+                if require_all_approved:
+                    job_errs.append(
+                        f"[JOB_AUDIT_DEGRADED_BLOCKED] 任务 {job_id} 机审处于降级态（{v_res.get('status')}），严禁进入 APPROVED 或通过严格结项"
+                    )
+                else:
+                    job_warns.append(
+                        f"[JOB_AUDIT_DEGRADED_WARN] 任务 {job_id} 机审处于降级态（{v_res.get('status')}），严禁进入 APPROVED，已留置 REVIEW_REQUIRED"
+                    )
 
+        # Decision 3A humanReview binding evaluation (runs after machine checks pass or independently detects tamper)
+        if not job_errs:
+            hr_state, hr_errs, hr_warns = _evaluate_human_review(job, returned_asset, ref_day)
+            if hr_state == "MISMATCH":
+                job_errs.extend(hr_errs)
+            elif hr_state == "INCOMPLETE":
+                job_warns.extend(hr_warns)
+                final_state = "REVIEW_REQUIRED"
+            elif hr_state == "APPROVED" and not job_degraded:
+                final_state = "APPROVED"
+            else:
+                final_state = "REVIEW_REQUIRED"
         if job_errs:
             final_state = "AUDIT_FAILED"
             errors.extend(f"[{job_id}] {e}" for e in job_errs)
-        elif _is_human_review_approved(job):
-            final_state = "APPROVED"
-        else:
-            final_state = "REVIEW_REQUIRED"
+        warnings.extend(f"[{job_id}] {w}" for w in job_warns)
 
         status_counts[final_state] += 1
         rec = {
@@ -1446,10 +2284,12 @@ def scan_manual_jobs(
             "skuCode": sku_code,
             "jobType": job_type,
             "jobDir": rel_jdir,
-            "returnedAsset": returned_asset.relative_to(project_root).as_posix(),
+            "returnedAsset": returned_asset.relative_to(root_resolved).as_posix(),
             "status": final_state,
+            "degraded": job_degraded,
             "passed": final_state in ("APPROVED", "REVIEW_REQUIRED"),
             "errors": job_errs,
+            "warnings": job_warns,
             "audit": audit_detail,
         }
         if write_job_audits:
@@ -1458,26 +2298,99 @@ def scan_manual_jobs(
             except OSError:
                 pass
         items.append(rec)
+        items_by_id.setdefault(job_id, rec)
+
+    # Pass 2: validate supersededBy graph (must exist, non-self, acyclic, terminal successor valid)
+    for rec in items:
+        if rec.get("status") != "SUPERSEDED":
+            continue
+        jid = str(rec.get("jobId") or "")
+        target_id = str(rec.get("supersededBy") or "").strip()
+        sup_err: str | None = None
+        if not target_id:
+            sup_err = f"[JOB_SUPERSEDED_INVALID] 任务 {jid} 声明 SUPERSEDED 但缺少有效 supersededBy 后继任务编号"
+        elif target_id == jid:
+            sup_err = f"[JOB_SUPERSEDED_INVALID] 任务 {jid} 的 supersededBy 不得指向自身"
+        elif target_id not in items_by_id:
+            sup_err = f"[JOB_SUPERSEDED_INVALID] 任务 {jid} 的 supersededBy={target_id!r} 指向不存在的后继任务"
+        else:
+            visited = {jid}
+            cur_id = target_id
+            while True:
+                if cur_id in visited:
+                    sup_err = f"[JOB_SUPERSEDED_INVALID] 任务 {jid} 的 supersededBy 存在循环引用（命中 {cur_id}）"
+                    break
+                visited.add(cur_id)
+                cur_rec = items_by_id.get(cur_id)
+                if cur_rec is None:
+                    sup_err = f"[JOB_SUPERSEDED_INVALID] 任务 {jid} 的替代链中断于不存在的任务 {cur_id}"
+                    break
+                if cur_rec.get("status") == "SUPERSEDED":
+                    nxt = str(cur_rec.get("supersededBy") or "").strip()
+                    if not nxt:
+                        sup_err = f"[JOB_SUPERSEDED_INVALID] 任务 {jid} 替代链中的 {cur_id} 缺少 supersededBy"
+                        break
+                    cur_id = nxt
+                    continue
+                if cur_rec.get("status") == "AUDIT_FAILED":
+                    sup_err = f"[JOB_SUPERSEDED_INVALID] 任务 {jid} 的后继任务 {cur_id} 处于 AUDIT_FAILED 无效态"
+                elif require_all_approved and cur_rec.get("status") != "APPROVED":
+                    sup_err = (
+                        f"[JOB_SUPERSEDED_INVALID] 严格结项模式下，任务 {jid} 的后继任务 {cur_id} "
+                        f"尚未达成 APPROVED（当前：{cur_rec.get('status')}）"
+                    )
+                break
+        if sup_err:
+            rec.setdefault("errors", []).append(sup_err)
+            errors.append(sup_err)
+
+    if unreconciled_entries:
+        preview_u = ", ".join(unreconciled_entries[:5]) + (" ..." if len(unreconciled_entries) > 5 else "")
+        if require_all_approved:
+            errors.append(
+                f"[JOB_UNRECONCILED_ASSET] 严格结项拦截：发现 {len(unreconciled_entries)} 处未建卡/未对账目录或散落媒体（{preview_u}）"
+            )
+        else:
+            warnings.append(
+                f"[JOB_UNRECONCILED_ASSET_WARN] 发现 {len(unreconciled_entries)} 处未建卡/未对账目录或散落媒体（{preview_u}）"
+            )
 
     if status_counts["WAITING_RETURN"] > 0:
         warnings.append(f"[JOBS_PENDING_RETURN_WARN] 尚有 {status_counts['WAITING_RETURN']} 个生图任务待人工回传（WAITING_RETURN）")
     if status_counts["RETURNED"] > 0:
         warnings.append(f"[JOBS_PENDING_AUDIT_WARN] 尚有 {status_counts['RETURNED']} 个已回传任务待执行机审（RETURNED）")
     if status_counts["REVIEW_REQUIRED"] > 0:
-        warnings.append(f"[JOBS_PENDING_REVIEW_WARN] 尚有 {status_counts['REVIEW_REQUIRED']} 个机审过关任务待人工终签（REVIEW_REQUIRED）")
+        warnings.append(f"[JOBS_PENDING_REVIEW_WARN] 尚有 {status_counts['REVIEW_REQUIRED']} 个机审过关或待补签任务待人工终签（REVIEW_REQUIRED）")
 
+    pending_cnt = status_counts["WAITING_RETURN"] + status_counts["RETURNED"] + status_counts["REVIEW_REQUIRED"]
     if require_all_approved:
-        pending_cnt = status_counts["WAITING_RETURN"] + status_counts["RETURNED"] + status_counts["REVIEW_REQUIRED"]
+        if len(items) == 0 or status_counts["APPROVED"] == 0:
+            errors.append(
+                f"[JOBS_EMPTY_STRICT_BLOCKED] 开启 --require-all-approved 结项硬门禁：任务集为空或无任何已批准任务（totalJobs={len(items)}, APPROVED={status_counts['APPROVED']}）"
+            )
         if pending_cnt > 0:
             errors.append(
                 f"[JOBS_NOT_ALL_APPROVED] 开启 --require-all-approved 结项硬门禁：仍有 {pending_cnt} 个任务未达成 APPROVED"
                 f"（WAITING_RETURN={status_counts['WAITING_RETURN']}, RETURNED={status_counts['RETURNED']}, REVIEW_REQUIRED={status_counts['REVIEW_REQUIRED']}）"
             )
 
+    all_approved_ready = (
+        len(errors) == 0
+        and len(items) > 0
+        and status_counts["APPROVED"] > 0
+        and pending_cnt == 0
+        and status_counts["AUDIT_FAILED"] == 0
+        and len(unreconciled_entries) == 0
+        and not any_degraded
+    )
+
     return {
         "passed": len(errors) == 0,
+        "degraded": any_degraded,
+        "allApproved": all_approved_ready,
         "totalJobs": len(items),
         "statusCounts": status_counts,
+        "unreconciledEntries": unreconciled_entries,
         "requireAllApproved": require_all_approved,
         "jobs": items,
         "errors": errors,
@@ -1691,17 +2604,132 @@ def _render_review_board_html(
     )
 
 
+def _inspect_review_staging_managed(root_resolved: Path) -> tuple[bool, list[Path], Path | None, list[str]]:
+    """Inspect 00-待老板确认/ against its managed manifest before any deletion or refresh (P0-R12).
+    Never calls shutil.rmtree(); blocks immediately on missing manifest, symlinks, unmanaged files/subdirs,
+    or user-modified managed files so zero user data can ever be silently deleted.
+    """
+    staging_dir = root_resolved / BOSS_REVIEW_STAGING_DIR
+    if staging_dir.is_symlink():
+        return False, [], None, [f"[REVIEW_STAGING_SYMLINK_FORBIDDEN] 拒绝操作符号链接目录：{BOSS_REVIEW_STAGING_DIR}"]
+    if not staging_dir.exists():
+        return True, [], None, []
+    if not staging_dir.is_dir():
+        return False, [], None, [f"[REVIEW_STAGING_NOT_DIR] {BOSS_REVIEW_STAGING_DIR} 不是有效目录，拒绝删除"]
+    if staging_dir.resolve().parent != root_resolved:
+        return False, [], None, [f"[REVIEW_STAGING_PATH_INVALID] 目标目录越界：{staging_dir}"]
+
+    errors: list[str] = []
+    actual_files: dict[str, Path] = {}
+    actual_subdirs: list[str] = []
+    for cur_root, dirs, files in os.walk(staging_dir, topdown=True, followlinks=False):
+        cur_p = Path(cur_root)
+        dirs.sort()
+        files.sort()
+        for dname in list(dirs):
+            dp = cur_p / dname
+            rel_d = dp.relative_to(staging_dir).as_posix()
+            if dp.is_symlink():
+                errors.append(f"[REVIEW_STAGING_SYMLINK_FORBIDDEN] 审阅暂存区含符号链接目录，保护性阻断：{BOSS_REVIEW_STAGING_DIR}/{rel_d}")
+                dirs.remove(dname)
+            else:
+                actual_subdirs.append(rel_d)
+        for fname in files:
+            fp = cur_p / fname
+            rel_f = fp.relative_to(staging_dir).as_posix()
+            if fp.is_symlink():
+                errors.append(f"[REVIEW_STAGING_SYMLINK_FORBIDDEN] 审阅暂存区含符号链接文件，保护性阻断：{BOSS_REVIEW_STAGING_DIR}/{rel_f}")
+            else:
+                actual_files[rel_f] = fp
+
+    if errors:
+        return False, [], None, errors
+    if not actual_files and not actual_subdirs:
+        return True, [], None, []
+
+    manifest_path = staging_dir / BOSS_REVIEW_MANIFEST_NAME
+    if BOSS_REVIEW_MANIFEST_NAME not in actual_files:
+        unmanaged_preview = ", ".join(sorted(list(actual_files.keys()) + actual_subdirs)[:5])
+        return (
+            False,
+            [],
+            None,
+            [
+                f"[REVIEW_STAGING_MANIFEST_MISSING] {BOSS_REVIEW_STAGING_DIR}/ 非空但缺少受管清单 "
+                f"{BOSS_REVIEW_MANIFEST_NAME}（发现：{unmanaged_preview}），保护性阻断以防误删用户文件"
+            ],
+        )
+
+    try:
+        mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, [], None, [f"[REVIEW_STAGING_MANIFEST_INVALID] 受管清单解析失败，保护性阻断：{exc}"]
+    if (
+        not isinstance(mdata, dict)
+        or mdata.get("docType") != "jewelry-review-board-manifest"
+        or not isinstance(mdata.get("managedFiles"), list)
+    ):
+        return False, [], None, ["[REVIEW_STAGING_MANIFEST_INVALID] 受管清单格式非法，保护性阻断"]
+
+    managed_expected: dict[str, str] = {}
+    for entry in mdata["managedFiles"]:
+        if not isinstance(entry, dict):
+            return False, [], None, ["[REVIEW_STAGING_MANIFEST_INVALID] 受管清单条目非法，保护性阻断"]
+        rel_p = str(entry.get("relPath") or "").strip()
+        sha = str(entry.get("sha256") or "").strip().lower()
+        if (
+            not rel_p
+            or "/" in rel_p
+            or "\\" in rel_p
+            or rel_p in (".", "..", BOSS_REVIEW_MANIFEST_NAME)
+            or not SHA256_HEX_RE.match(sha)
+        ):
+            return False, [], None, [f"[REVIEW_STAGING_MANIFEST_INVALID] 受管清单条目路径或摘要非法：{rel_p!r}"]
+        managed_expected[rel_p] = sha
+
+    if actual_subdirs:
+        errors.append(
+            f"[REVIEW_STAGING_UNMANAGED_FILE] {BOSS_REVIEW_STAGING_DIR}/ 含未登记子目录（{', '.join(actual_subdirs[:5])}），保护性阻断拒绝删除"
+        )
+
+    to_delete: list[Path] = []
+    for rel_f, fp in sorted(actual_files.items()):
+        if rel_f == BOSS_REVIEW_MANIFEST_NAME:
+            continue
+        if rel_f not in managed_expected:
+            errors.append(
+                f"[REVIEW_STAGING_UNMANAGED_FILE] {BOSS_REVIEW_STAGING_DIR}/{rel_f} 不在受管清单中，保护性阻断拒绝删除"
+            )
+            continue
+        try:
+            cur_sha = hashlib.sha256(fp.read_bytes()).hexdigest().lower()
+        except OSError as exc:
+            errors.append(f"[REVIEW_STAGING_MODIFIED_FILE] 无法读取受管文件 {BOSS_REVIEW_STAGING_DIR}/{rel_f}：{exc}")
+            continue
+        if cur_sha != managed_expected[rel_f]:
+            errors.append(
+                f"[REVIEW_STAGING_MODIFIED_FILE] 受管文件 {BOSS_REVIEW_STAGING_DIR}/{rel_f} 已被用户修改（SHA-256 变动），保护性阻断拒绝覆盖或删除"
+            )
+            continue
+        to_delete.append(fp)
+
+    if errors:
+        return False, [], None, errors
+    return True, to_delete, manifest_path, []
+
+
 def clear_review_staging(project_root: Path) -> dict:
     root_resolved = project_root.resolve()
     staging_dir = root_resolved / BOSS_REVIEW_STAGING_DIR
-    if staging_dir.is_symlink():
+    ok, to_delete, manifest_path, errs = _inspect_review_staging_managed(root_resolved)
+    if not ok:
         return {
             "passed": False,
             "stagingDir": BOSS_REVIEW_STAGING_DIR,
             "alreadyEmpty": False,
             "clearedFilesCount": 0,
             "clearedFiles": [],
-            "errors": [f"[REVIEW_STAGING_SYMLINK_FORBIDDEN] 拒绝操作符号链接目录：{BOSS_REVIEW_STAGING_DIR}"],
+            "errors": errs,
             "warnings": [],
         }
     if not staging_dir.exists():
@@ -1714,32 +2742,27 @@ def clear_review_staging(project_root: Path) -> dict:
             "errors": [],
             "warnings": [],
         }
-    if not staging_dir.is_dir():
+
+    cleared_files: list[str] = []
+    for fp in to_delete:
+        cleared_files.append(fp.relative_to(root_resolved).as_posix())
+        fp.unlink()
+    if manifest_path is not None and manifest_path.exists():
+        manifest_path.unlink()
+
+    # Remove directory ONLY if completely empty (never shutil.rmtree)
+    remaining = list(staging_dir.iterdir())
+    if remaining:
         return {
             "passed": False,
             "stagingDir": BOSS_REVIEW_STAGING_DIR,
             "alreadyEmpty": False,
-            "clearedFilesCount": 0,
-            "clearedFiles": [],
-            "errors": [f"[REVIEW_STAGING_NOT_DIR] {BOSS_REVIEW_STAGING_DIR} 不是有效目录，拒绝删除"],
+            "clearedFilesCount": len(cleared_files),
+            "clearedFiles": cleared_files,
+            "errors": [f"[REVIEW_STAGING_UNMANAGED_FILE] 清理后目录仍非空，拒绝强制移除：{', '.join(p.name for p in remaining[:5])}"],
             "warnings": [],
         }
-    if staging_dir.resolve().parent != root_resolved:
-        return {
-            "passed": False,
-            "stagingDir": BOSS_REVIEW_STAGING_DIR,
-            "alreadyEmpty": False,
-            "clearedFilesCount": 0,
-            "clearedFiles": [],
-            "errors": [f"[REVIEW_STAGING_PATH_INVALID] 目标目录越界：{staging_dir}"],
-            "warnings": [],
-        }
-    cleared_files = [
-        p.relative_to(root_resolved).as_posix()
-        for p in sorted(staging_dir.rglob("*"))
-        if p.is_file()
-    ]
-    shutil.rmtree(staging_dir)
+    staging_dir.rmdir()
     return {
         "passed": True,
         "stagingDir": BOSS_REVIEW_STAGING_DIR,
@@ -1849,7 +2872,7 @@ def build_review_board(project_root: Path, spec_path: Path) -> dict:
         errors.append("[REVIEW_SPEC_INVALID] items 必须为数组")
         raw_items = []
 
-    validated_items: list[tuple[Path, str, str]] = []
+    validated_items: list[tuple[Path, str, str, bytes, str]] = []
     seen_display: set[str] = set()
     for idx, raw_it in enumerate(raw_items, 1):
         if not isinstance(raw_it, dict):
@@ -1866,7 +2889,7 @@ def build_review_board(project_root: Path, spec_path: Path) -> dict:
             or "/" in disp
             or "\\" in disp
             or "\x00" in disp
-            or disp in (".", "..", BOSS_REVIEW_HTML_NAME)
+            or disp in (".", "..", BOSS_REVIEW_HTML_NAME, BOSS_REVIEW_MANIFEST_NAME)
             or disp.startswith(".")
             or any(disp.lower().endswith(suf) for suf in FORBIDDEN_SUFFIXES)
         ):
@@ -1880,6 +2903,9 @@ def build_review_board(project_root: Path, spec_path: Path) -> dict:
         cand = Path(raw_src)
         if not cand.is_absolute():
             cand = root_resolved / cand
+        if cand.is_symlink() or _path_has_symlink_within(root_resolved, cand):
+            errors.append(f"[REVIEW_ITEM_PATH_TRAVERSAL] 禁止使用符号链接作为审阅源文件：{raw_src}")
+            continue
         try:
             src_resolved = cand.resolve()
         except OSError as exc:
@@ -1894,7 +2920,18 @@ def build_review_board(project_root: Path, spec_path: Path) -> dict:
         if not src_resolved.is_file():
             errors.append(f"[REVIEW_ITEM_SOURCE_MISSING] 审阅项源文件不存在或不是文件：{raw_src}")
             continue
-        validated_items.append((src_resolved, disp, caption))
+        try:
+            src_bytes = src_resolved.read_bytes()
+        except OSError as exc:
+            errors.append(f"[REVIEW_ITEM_SOURCE_MISSING] 审阅项源文件读取失败 {raw_src!r}：{exc}")
+            continue
+        src_sha = hashlib.sha256(src_bytes).hexdigest().lower()
+        validated_items.append((src_resolved, disp, caption, src_bytes, src_sha))
+
+    # Validate existing staging board integrity BEFORE touching anything
+    old_ok, old_to_delete, old_manifest, old_errs = _inspect_review_staging_managed(root_resolved)
+    if not old_ok:
+        errors.extend(old_errs)
 
     if errors:
         return {
@@ -1907,27 +2944,35 @@ def build_review_board(project_root: Path, spec_path: Path) -> dict:
             "warnings": warnings,
         }
 
-    jargon_warnings = _detect_boss_jargon([headline, *summary_bullets])
+    # P1-R08: scan ALL boss-facing text fields for engineering jargon
+    jargon_texts: list[str] = [stage_label, headline, *summary_bullets]
+    for m in norm_metrics:
+        jargon_texts.extend([m.get("label", ""), m.get("value", ""), m.get("note", "")])
+    for r in norm_risks:
+        jargon_texts.extend([r.get("severity", ""), r.get("title", ""), r.get("detail", "")])
+    for d in norm_decisions:
+        jargon_texts.append(str(d.get("question") or ""))
+        for o in d.get("options") or []:
+            jargon_texts.extend([str(o.get("label") or ""), str(o.get("pros") or ""), str(o.get("cons") or "")])
+    for _, disp, caption, _, _ in validated_items:
+        jargon_texts.extend([disp, caption])
+
+    jargon_warnings = _detect_boss_jargon(jargon_texts)
     warnings.extend(jargon_warnings)
 
-    # Clear & refresh 00-待老板确认/ only after every validation check has passed
-    if staging_dir.exists():
-        shutil.rmtree(staging_dir)
-    staging_dir.mkdir(parents=True, exist_ok=True)
-
     copied_items: list[dict] = []
-    for src_resolved, disp, caption in validated_items:
-        dst = staging_dir / disp
-        shutil.copy2(src_resolved, dst)
+    for src_resolved, disp, caption, src_bytes, src_sha in validated_items:
         copied_items.append({
             "sourceRel": src_resolved.relative_to(root_resolved).as_posix(),
             "displayName": disp,
             "destRel": f"{BOSS_REVIEW_STAGING_DIR}/{disp}",
-            "bytes": dst.stat().st_size,
-            "isImage": dst.suffix.lower() in REVIEW_IMAGE_EXTS,
+            "bytes": len(src_bytes),
+            "sha256": src_sha,
+            "isImage": Path(disp).suffix.lower() in REVIEW_IMAGE_EXTS,
             "caption": caption,
         })
 
+    # Pre-render HTML in memory before removing any old managed file
     board_html = _render_review_board_html(
         stage_label=stage_label,
         headline=headline,
@@ -1937,13 +2982,53 @@ def build_review_board(project_root: Path, spec_path: Path) -> dict:
         copied_items=copied_items,
         decisions=norm_decisions,
     )
+    board_html_bytes = board_html.encode("utf-8")
+    board_html_sha = hashlib.sha256(board_html_bytes).hexdigest().lower()
+
+    # Remove ONLY verified managed files from previous board (never shutil.rmtree)
+    for fp in old_to_delete:
+        if fp.exists():
+            fp.unlink()
+    if old_manifest is not None and old_manifest.exists():
+        old_manifest.unlink()
+
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    managed_manifest_entries: list[dict] = []
+    for src_resolved, disp, _, src_bytes, src_sha in validated_items:
+        dst = staging_dir / disp
+        dst.write_bytes(src_bytes)
+        managed_manifest_entries.append({
+            "relPath": disp,
+            "sha256": src_sha,
+            "bytes": len(src_bytes),
+            "sourceRel": src_resolved.relative_to(root_resolved).as_posix(),
+        })
+
     board_path = staging_dir / BOSS_REVIEW_HTML_NAME
-    board_path.write_text(board_html, encoding="utf-8")
+    board_path.write_bytes(board_html_bytes)
+    managed_manifest_entries.append({
+        "relPath": BOSS_REVIEW_HTML_NAME,
+        "sha256": board_html_sha,
+        "bytes": len(board_html_bytes),
+        "sourceRel": None,
+    })
+
+    manifest_payload = {
+        "schemaVersion": "1.0.0",
+        "docType": "jewelry-review-board-manifest",
+        "stageLabel": stage_label,
+        "managedFiles": managed_manifest_entries,
+    }
+    (staging_dir / BOSS_REVIEW_MANIFEST_NAME).write_text(
+        json.dumps(manifest_payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
     return {
         "passed": True,
         "stagingDir": BOSS_REVIEW_STAGING_DIR,
         "boardHtml": f"{BOSS_REVIEW_STAGING_DIR}/{BOSS_REVIEW_HTML_NAME}",
+        "manifestFile": f"{BOSS_REVIEW_STAGING_DIR}/{BOSS_REVIEW_MANIFEST_NAME}",
         "stageLabel": stage_label,
         "copiedCount": len(copied_items),
         "copiedItems": copied_items,
@@ -1976,9 +3061,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--allow-degraded-ffprobe", action="store_true", help="正式交付视频核验无 ffprobe 时允许降级告警而非阻断")
     parser.add_argument("--check-design-3ab", action="store_true", help="仅勾选 03-design/<sku> 3A/3B 产物校验（配合 --project-root）")
     parser.add_argument("--scan-jobs", type=Path, default=None, help="批量扫描项目阶段子目录下所有零 API 人工生图任务包 job.json")
-    parser.add_argument("--require-all-approved", action="store_true", help="配合 --scan-jobs：结项硬门禁，除 SUPERSEDED 外任意非 APPROVED 任务返 exit 1")
+    parser.add_argument("--require-all-approved", action="store_true", help="配合 --scan-jobs：结项硬门禁，除有效 SUPERSEDED 外任意非 APPROVED 任务或空集/未对账均返 exit 1")
     parser.add_argument("--no-run-audit", action="store_true", help="配合 --scan-jobs：仅盘点状态（已回传标 RETURNED），不执行机审")
     parser.add_argument("--no-write-job-audits", action="store_true", help="配合 --scan-jobs：只读扫描，不向各任务目录写出 audit.json")
+    parser.add_argument("--as-of-date", default=None, help="可选：评估基准日 YYYY-MM-DD（供 --scan-jobs 未来人审日期离线确定性校验）")
     parser.add_argument("--video", type=Path, default=None, help="待核验 15 秒产品视频路径（.mp4）")
     parser.add_argument("--expected-duration", type=float, default=15.0, help="目标视频时长（秒，默认 15.0）")
     parser.add_argument("--duration-tol", type=float, default=1.5, help="视频时长允许误差（秒，默认 1.5）")
@@ -2027,6 +3113,13 @@ def main() -> int:
         print("[ERROR] --build-review-board 与 --clear-review-staging 不能同时指定", file=sys.stderr)
         return 2
 
+    if args.as_of_date:
+        try:
+            date.fromisoformat(args.as_of_date)
+        except ValueError:
+            print(f"[ERROR] --as-of-date 格式非法（须为 YYYY-MM-DD）：{args.as_of_date}", file=sys.stderr)
+            return 2
+
     if args.project_root:
         root = args.project_root.expanduser().resolve()
         if not root.is_dir():
@@ -2053,7 +3146,8 @@ def main() -> int:
             or args.build_review_board is not None
             or args.clear_review_staging
         )
-        if not explicit_sub or args.check_hygiene:
+        # P0-R11: standalone --formal-deliverables ALWAYS runs full audit_hygiene() jointly
+        if not explicit_sub or args.check_hygiene or args.formal_deliverables:
             modes.append("hygiene")
             res = audit_hygiene(
                 root,
@@ -2078,6 +3172,8 @@ def main() -> int:
             checks["deliverables"] = res
             all_errors.extend(res["errors"])
             all_warnings.extend(res["warnings"])
+            if res.get("degraded"):
+                degraded = True
         if not explicit_sub or args.check_design_3ab:
             modes.append("design_3ab")
             res = audit_design_3ab(root)
@@ -2096,10 +3192,13 @@ def main() -> int:
             require_all_approved=args.require_all_approved,
             no_run_audit=args.no_run_audit,
             write_job_audits=not args.no_write_job_audits,
+            as_of_date=args.as_of_date,
         )
         checks["scan_jobs"] = jres
         all_errors.extend(jres["errors"])
         all_warnings.extend(jres["warnings"])
+        if jres.get("degraded"):
+            degraded = True
 
     if args.video:
         modes.append("video")
@@ -2164,12 +3263,20 @@ def main() -> int:
         exit_code = 1
 
     verified_checks = [m for m in modes if not (m == "video" and degraded)]
-    skipped_checks = ["ffprobe_video_spec"] if degraded else []
+    skipped_checks: list[str] = []
+    if (checks.get("video") or {}).get("degraded"):
+        skipped_checks.append("ffprobe_video_spec")
+    for dr in ((checks.get("deliverables") or {}).get("degradedReasons") or []):
+        if dr not in skipped_checks:
+            skipped_checks.append(dr)
+    if (checks.get("scan_jobs") or {}).get("degraded"):
+        skipped_checks.append("scan_jobs_degraded_audit")
     staging_override_used = bool(
         (checks.get("hygiene") or {}).get("reviewStagingOverride")
         or (checks.get("deliverables") or {}).get("reviewStagingOverride")
     )
-    delivery_ready = bool(passed and not degraded and not staging_override_used)
+    scan_jobs_unready = bool("scan_jobs" in checks and not (checks["scan_jobs"].get("allApproved") is True))
+    delivery_ready = bool(passed and not degraded and not staging_override_used and not scan_jobs_unready)
 
     report = {
         "passed": passed,
