@@ -2750,8 +2750,12 @@ def build_slides_for_deck(
             else "竞品实采基准"
         )
         s01_kpi3_note = "阶段 01 商业立项基准" if profit_val == "[UNKNOWN]" else "以阶段 02 终审为准"
-        s01_cap1 = s1[0] if s1 else "[UNKNOWN]"
-        s01_cap2 = s2[0] if s2 else (s1[1] if len(s1) > 1 else "[UNKNOWN]")
+        # Retain the source labels. A category or audience is not a capacity or process claim.
+        capability = [v for v in dict.fromkeys(s1 + s2) if v.startswith(("供应链产能：", "核心工艺优势："))]
+        if not capability:
+            capability = list(dict.fromkeys(s1[:1] + s2[:1]))
+        if not capability:
+            capability = ["供应链产能：[UNKNOWN]", "核心工艺优势：[UNKNOWN]"]
         raw_slides = [
             {"layoutType": "cover_asymmetric", "kicker": en_kicker, "title": f"{col_title} · {zh_deck_title}", "subtitle": meta["positioning"], "bullets": [meta["category"], f"基准金价：{meta['goldBenchmark']}"], "notesSource": "COLLECTION_BRIEF §1", "provenance": _prov(src01, ["header", "§1"])},
             {"layoutType": "executive_summary", "kicker": "01 / R&D CHARTER", "title": "研发目标任务书与核心立项结论", "bullets": _or_unknown(s1, "stage01.conclusions"), "notesSource": "COLLECTION_BRIEF §1 + 01-market-research.md", "provenance": _prov(src01, ["§1", "## 汇报结论"])},
@@ -2763,7 +2767,7 @@ def build_slides_for_deck(
             max_rows=max_table_rows,
         ))
         raw_slides.extend([
-            {"layoutType": "three_column_pillars", "kicker": "05 / CAPABILITY", "title": "自有资源与供应链承接能力盘点", "bullets": [f"供应链产能：{s01_cap1}", f"核心工艺优势：{s01_cap2}", f"渠道承接：{meta['launchChannel']}"], "notesSource": "01-market-research.md", "provenance": _prov(src01, ["§1", "§2"])},
+            {"layoutType": "three_column_pillars", "kicker": "05 / CAPABILITY", "title": "自有资源与供应链承接能力盘点", "bullets": [*capability[:2], f"渠道承接：{meta['launchChannel']}"], "notesSource": "01-market-research.md", "provenance": _prov(src01, ["§1", "§2"])},
             {"layoutType": "two_column_cards", "kicker": "06 / JTBD & SOCIAL", "title": "核心客群画像与社媒意图实证", "columnTitles": ["客群待办任务", "社媒意图与规模"], "bullets": _or_unknown(s2, "stage01.jtbd_social"), "notesSource": "01-market-research.md", "provenance": _prov(src01, ["§2"])},
             {"layoutType": "compliance_checklist", "kicker": "07 / IP CLEARANCE", "title": "外观侵权高维权禁区清零清单", "checkStatus": domain_gates["ip_clearance"]["status"], "bullets": ["高维权经典母形禁区已写入阶段 03 设计否决依据", "所有竞品外观差异化证据归档至 01-market-research/", "未补采数据一律标待补证严禁拍脑袋编造"], "notesSource": "COLLECTION_BRIEF §2", "provenance": _prov(src01, ["§2"])},
             {"layoutType": "closing_signoff", "kicker": "DECISION GATE", "title": "阶段 01 立项拍板与下阶段契约", "bullets": (doc01.get("decisions")[:3] if (doc01 and doc01.get("decisions")) else ["确认研发目标任务书、赛道品类与首发渠道", "确认当日基准金价日期与外观侵权避雷清单"]), "notesSource": "HANDOFF.md", "provenance": _prov(src01, ["## 待决策项"])},
@@ -2810,9 +2814,15 @@ def build_slides_for_deck(
             raw_slides.append(
                 {"layoutType": "section_divider", "kicker": f"FAMILY {f_idx:02d} / 主视觉", "title": f"{fam} · 主视觉与美学方向", "subtitle": meta["philosophy"], "bullets": [f"家族：{fam}"], "notesSource": "03-product-design.md", "provenance": _prov(src03, ["§5"])}
             )
+            family_notes = ["按真实 SKU 清单展开，禁空款凑页"]
+            if len(fam_rows) == 1:
+                missing = [h for h, v in zip(sku_table_headers, fam_rows[0]) if v == "[UNKNOWN]"]
+                family_notes.append("核对依据：COLLECTION_BRIEF §4 SKU 矩阵与 §5 设计约束")
+                if missing:
+                    family_notes.append("待补字段：" + "、".join(missing))
             _register_sku_rows_for_integrity(fam_rows)
             raw_slides.extend(_chunk_table_slides(
-                {"layoutType": "comparison_table", "kicker": f"FAMILY {f_idx:02d} / 全款矩阵", "title": f"{fam} 全款矩阵与配石材质配置", "table": {"headers": sku_table_headers, "rows": fam_rows}, "bullets": ["按真实 SKU 清单展开，禁空款凑页"], "notesSource": "COLLECTION_BRIEF §4–§5", "provenance": _prov(src03, ["§4", "§5"])},
+                {"layoutType": "comparison_table", "kicker": f"FAMILY {f_idx:02d} / 全款矩阵", "title": f"{fam} 全款矩阵与配石材质配置", "table": {"headers": sku_table_headers, "rows": fam_rows}, "bullets": family_notes, "notesSource": "COLLECTION_BRIEF §4–§5", "provenance": _prov(src03, ["§4", "§5"])},
                 max_rows=max_table_rows,
             ))
             raw_slides.append(
@@ -2821,7 +2831,7 @@ def build_slides_for_deck(
             # Dynamic curated 3A/3B visual showcase when stage 03 MD declares >=2 real T03/T04 assets
             if f_idx == 1 and len(s03_design_assets) >= 2:
                 raw_slides.append(
-                    {"layoutType": "macro_gallery_pair", "kicker": f"FAMILY {f_idx:02d} / 3A & 3B ASSETS", "title": f"{fam} 精选 3A 母图与 3B 三视图对照", "imageRefs": s03_design_assets[:2], "bullets": [f"精选资产：{s03_design_assets[0]['role']} ({s03_design_assets[0]['assetTier']})", f"工程对照：{s03_design_assets[1]['role']} ({s03_design_assets[1]['assetTier']})"], "notesSource": "03-product-design.md ## 精选素材", "provenance": _prov(src03, ["## 精选素材"], tiers=[a["assetTier"] for a in s03_design_assets[:2]])}
+                    {"layoutType": "macro_gallery_pair", "kicker": f"FAMILY {f_idx:02d} / 3A & 3B ASSETS", "title": f"{fam} 精选 3A 母图与 3B 三视图对照", "imageRefs": s03_design_assets[:3], "bullets": [f"精选资产：{s03_design_assets[0]['role']} ({s03_design_assets[0]['assetTier']})", f"工程对照：{s03_design_assets[1]['role']} ({s03_design_assets[1]['assetTier']})"], "notesSource": "03-product-design.md ## 精选素材", "provenance": _prov(src03, ["## 精选素材"], tiers=[a["assetTier"] for a in s03_design_assets[:3]])}
                 )
             raw_slides.append(
                 {"layoutType": "three_column_pillars", "kicker": f"FAMILY {f_idx:02d} / 佩戴与套系", "title": f"{fam} 佩戴人体工学与套系搭配", "bullets": [ergo_bullet if tech_pack else "佩戴红线：内壁倒角 >=0.20mm 且符合品类人机上限", "宝石安全：软石/热敏石严禁露边高爪与蜡镶", f"套系延展：{fam} 跨品类扣件与石径统一复用"], "notesSource": "03-product-design.md", "provenance": _prov(src03, ["§5"], tiers=["T06"])}
@@ -2845,7 +2855,7 @@ def build_slides_for_deck(
             {"layoutType": "cover_asymmetric", "kicker": f"{en_kicker} · {variant_label}", "title": f"{col_title} · {zh_deck_title}", "subtitle": f"{variant_label}（工程成熟度 {mat_range}）", "imageRefs": [hero_angle], "bullets": [f"核心代表款：{sku_code} | 材质：{alloy_val}", f"评审形态：{variant_label}"], "notesSource": "COLLECTION_BRIEF §6 + 01_hero_3q", "provenance": _prov(src04, ["§6"], tiers=[hero_angle["assetTier"]])},
             {"layoutType": "executive_summary", "kicker": "01 / MATURITY & SCOPE", "title": f"{variant_label}与工程成熟度定位", "bullets": [f"当前评审态：{variant_label}（覆盖 {mat_range}）", f"代表款号：{sku_code}，净重上限 {max_wt_val}"] + _or_unknown(s6[:2], "stage04.conclusions"), "notesSource": "04-prototyping-review.md", "provenance": _prov(src04, ["§6", "## 汇报结论"])},
             {"layoutType": "timeline_roadmap", "kicker": "02 / MATURITY M1-M7", "title": "七级工程成熟度推进与本轮验收门禁", "bullets": ["M1–M2：3A 设计母图与 3B 工程三视图冻结", "M3–M4：Blender 白模叠图与 L0 几何克重预检", "M5–M6：工厂 CAD 缩水放尺与蜡模/银版实测", "M7：大货工艺卡定型、国检复测与量产放行"], "notesSource": "ppt-deck-blueprints.json", "provenance": _prov(src04, ["§6"])},
-            {"layoutType": "comparison_table", "kicker": "03 / ENGINEERING SPEC", "title": "起版核心工程参数与打样清单核对", "table": {"headers": ["款号", "材质成色", "净重上限", "最小壁厚", spec_col_hdr], "rows": [[sku_code, alloy_val, max_wt_val, min_wall_val, spec_col_val]]}, "bullets": [ergo_bullet, "所有尺寸精确至 0.05mm 并追溯至起版单"], "notesSource": "FACTORY_TECH_PACK.json", "provenance": _prov(src04, ["FACTORY_TECH_PACK.json"])},
+            {"layoutType": "comparison_table", "kicker": "03 / ENGINEERING SPEC", "title": "起版核心工程参数与打样清单核对", "table": {"headers": ["款号", "材质成色", "净重上限", "最小壁厚", spec_col_hdr], "rows": [[sku_code, alloy_val, max_wt_val, min_wall_val, spec_col_val]]}, "bullets": [ergo_bullet, "精度要求：所有尺寸精确至 0.05mm", "尺寸溯源：起版单 FACTORY_TECH_PACK.json"], "notesSource": "FACTORY_TECH_PACK.json", "provenance": _prov(src04, ["FACTORY_TECH_PACK.json"])},
             {"layoutType": "six_angle_grid", "kicker": "04 / 6-ANGLE STUDIO", "title": "Blender Cycles 六视角棚拍总览", "imageRefs": angles, "bullets": ["主视 3/4 + 五工程微距视角等比呈现，严禁拉伸"], "notesSource": "04-3d-cad/studio_renders", "provenance": _prov(src04, ["studio_renders"], tiers=[a["assetTier"] for a in angles])},
             {"layoutType": "macro_gallery_pair", "kicker": "05 / MACRO AUDIT", "title": "仰视底托掏底与微距镶口结构核查", "imageRefs": [bottom_angle, macro_angle], "bullets": [f"承力最小壁厚实测值：{min_wall_val}（门禁 >=0.80mm）", "主石爪径 >=0.80mm，亭部与底托间隙 >=0.25mm"], "notesSource": "05_bottom_gallery + 06_macro_setting", "provenance": _prov(src04, ["studio_renders"], tiers=[bottom_angle["assetTier"], macro_angle["assetTier"]])},
             {"layoutType": "three_column_pillars", "kicker": "06 / GEOMETRY AUDIT", "title": "几何预检实测结果与缺陷追踪", "bullets": audit_bullets, "notesSource": "blender_jewelry_audit.py", "provenance": _prov(src04, ["audit.json"])},
@@ -2902,7 +2912,7 @@ def build_slides_for_deck(
                 {"layoutType": "macro_gallery_pair", "kicker": "07B / CAMPAIGN VISUALS", "title": "佩戴应用与宣发成片定帧精选", "imageRefs": s06_mkt_assets[:2], "bullets": [f"主宣发图：{s06_mkt_assets[0]['role']} ({s06_mkt_assets[0]['assetTier']})", f"成片定帧：{s06_mkt_assets[1]['role']} ({s06_mkt_assets[1]['assetTier']})"], "notesSource": "06-marketing-promotion.md ## 精选素材", "provenance": _prov(src056, ["## 精选素材"], tiers=[a["assetTier"] for a in s06_mkt_assets[:2]])}
             )
         raw_slides.extend([
-            {"layoutType": "two_column_cards", "kicker": "08 / PR & UNLOCK", "title": "公关活动方案、媒体资料包与待解锁项", "columnTitles": ["公关与媒体资料包", "待解锁宣称隔离"], "bullets": ["公关品鉴与媒体资料包（中英文故事、棚拍与参数实证）", "所有缺证宣称转入备注待解锁清单严禁上正文"], "notesSource": "COLLECTION_BRIEF §8", "provenance": _prov(src056, ["§8"])},
+            {"layoutType": "two_column_cards", "kicker": "08 / PR & UNLOCK", "title": "公关活动方案、媒体资料包与待解锁项", "columnTitles": ["公关与媒体资料包", "待解锁宣称隔离"], "bullets": ["公关活动：品鉴", "媒体资料包：中英文故事、棚拍与参数实证", "缺证宣称：全部转入备注待解锁清单，严禁上正文"], "notesSource": "COLLECTION_BRIEF §8", "provenance": _prov(src056, ["§8"])},
             {"layoutType": "closing_signoff", "kicker": "LAUNCH GATE", "title": "包材打样、终端陈列与宣发排期终审", "bullets": (doc06.get("decisions")[:3] if (doc06 and doc06.get("decisions")) else ["确认包装成本清单、国标挂牌与终端陈列道具打样", "终稿归集至 DELIVERABLES/03-给品牌与宣发包/ 与 04-视觉与视频资产包/"]), "notesSource": "HANDOFF.md", "provenance": _prov(src056, ["## 待决策项"])},
         ])
 
@@ -2936,7 +2946,7 @@ def build_slides_for_deck(
             )
         if len(s03_design_assets) >= 2:
             raw_slides.append(
-                {"layoutType": "macro_gallery_pair", "kicker": "CHAPTER 04 / 3A & 3B", "title": "04产品设计：精选母图与三视图实证", "imageRefs": s03_design_assets[:2], "bullets": [f"精选母图：{s03_design_assets[0]['role']} ({s03_design_assets[0]['assetTier']})", f"工程三视图：{s03_design_assets[1]['role']} ({s03_design_assets[1]['assetTier']})"], "chapterCode": "04", "notesSource": "03-product-design.md ## 精选素材", "provenance": _prov(src_all, ["## 精选素材"], tiers=[a["assetTier"] for a in s03_design_assets[:2]])}
+                {"layoutType": "macro_gallery_pair", "kicker": "CHAPTER 04 / 3A & 3B", "title": "04产品设计：精选母图与三视图实证", "imageRefs": s03_design_assets[:3], "bullets": [f"精选母图：{s03_design_assets[0]['role']} ({s03_design_assets[0]['assetTier']})", f"工程三视图：{s03_design_assets[1]['role']} ({s03_design_assets[1]['assetTier']})"], "chapterCode": "04", "notesSource": "03-product-design.md ## 精选素材", "provenance": _prov(src_all, ["## 精选素材"], tiers=[a["assetTier"] for a in s03_design_assets[:3]])}
             )
         # 05商品规划（唯一归属：SKU 金字塔 + BOM 财务模型，多 SKU 动态挂载续表）
         raw_slides.append(
@@ -2981,6 +2991,47 @@ def build_slides_for_deck(
             {"layoutType": "closing_signoff", "kicker": "CLOSING / 封底", "title": "封底：全案终审拍板与上市放行签字", "bullets": ["确认九章总方案、单款财务盈利与首版打样/包材/宣发排期", "批准四大终稿交付包归集发布"], "chapterCode": "CLOSING", "notesSource": "HANDOFF.md", "provenance": _prov(src_all, ["HANDOFF.md"])},
         ])
 
+    # Move the original reference before sanitization, numbering and hashing.
+    cover = raw_slides[0]
+    cover["layoutType"] = "cover_centered"
+    refs = cover.pop("imageRefs", [])
+    if refs:
+        pos = next((i for i, page in enumerate(raw_slides) if page["layoutType"] == "six_angle_grid"), 3)
+        raw_slides.insert(pos, {"layoutType": "hero_image", "kicker": "COLLECTION",
+            "title": col_title, "imageRefs": refs, "notesSource": cover["notesSource"],
+            "provenance": cover["provenance"], "bullets": []})
+    # Use actual subject transitions. Never split continuation tables.
+    sections_to_show = {
+        "market-research": ("04 /","07 /"), "product-planning": ("04 /",),
+        "vi-packaging-marketing": ("04 /","07 /"), "3d-prototyping": ("06 /","09 /"),
+        "master-proposal": ("CHAPTER 03 /","CHAPTER 09 /"),
+    }.get(canonical_deck, ())
+    if sections_to_show:
+        for index in reversed([i for i, row in enumerate(raw_slides)
+                               if row["kicker"].startswith(sections_to_show) and
+                               not raw_slides[i-1]["kicker"].startswith(sections_to_show)]):
+            if len(raw_slides)+1 >= deck_bp["suggestedSlideRange"][1]:
+                break
+            row = raw_slides[index]
+            raw_slides.insert(index, {"layoutType":"section_divider", "kicker":row["kicker"],
+                "title":re.sub(r"（\d+/\d+）$", "", row["title"]), "notesSource":row["notesSource"], "provenance":row["provenance"]})
+    # A real decision block can close a long run after the last family or SKU table.
+    if canonical_deck in ("product-planning", "product-design") and len(raw_slides)+1 < deck_bp["suggestedSlideRange"][1]:
+        boundary = len(raw_slides)-2
+        start = max((i for i, page in enumerate(raw_slides[:boundary])
+                     if page["layoutType"] in ("section_divider", "hero_image", "macro_gallery_pair")), default=0)
+        decision = raw_slides[boundary]
+        if boundary-start-1 in (3, 4) and decision["layoutType"] == "compliance_checklist":
+            design = canonical_deck == "product-design"
+            raw_slides.insert(boundary, {
+                "layoutType": "section_divider",
+                "kicker": f"{len(families or [None])+1:02d} / DESIGN REVIEW" if design else "05 / PLANNING REVIEW",
+                "title": "设计核验与打样决策" if design else "商品规划核验与签字",
+                "notesSource": decision["notesSource"], "provenance": decision["provenance"],
+            })
+    raw_slides.insert(1, {"layoutType":"contents", "kicker":"CONTENTS", "title":"目录",
+        "notesSource":cover["notesSource"], "provenance":cover["provenance"]})
+
     # Collect any remaining logs/unlocks from all BRIEF sections
     for sec_val in sections.values():
         _, logs, unlocks = strip_process_log_lines(sec_val)
@@ -2995,6 +3046,8 @@ def build_slides_for_deck(
         has_table = isinstance(sl.get("table"), dict) and bool(sl["table"].get("rows"))
         lt = "comparison_table" if has_table else sl["layoutType"]
         # P0-R03: Table & continuation slides are explicitly EXEMPT from anti-consecutive layout rewriting!
+        if lt == prev_layout == "macro_gallery_pair":
+            lt = "gallery_pair_continued"
         if not has_table and lt == prev_layout:
             lt = "two_column_cards" if lt != "two_column_cards" else "three_column_pillars"
         prev_layout = lt
@@ -3031,6 +3084,15 @@ def build_slides_for_deck(
             "cjkCharCount": count_cjk(all_text),
         })
 
+    topics = [p for p in slides[2:] if p["layoutType"] not in
+              ("section_divider", "hero_image", "macro_gallery_pair", "gallery_pair_continued", "six_angle_grid")
+              and not (p.get("table") and slides[p["slideNo"]-2].get("table"))]
+    if canonical_deck == "master-proposal":
+        topics = [next(p for p in slides if p.get("chapterCode") == n) for n in ("01","03","05","07")]
+    slides[1]["bullets"] = [f"{p['slideNo']:02d}  {p['title']}" for p in
+                            (topics[i * len(topics) // 4] for i in range(4))]
+    slides[1]["bulletMaxCjkCount"] = max(map(count_cjk, slides[1]["bullets"]))
+    slides[1]["cjkCharCount"] = count_cjk("目录" + "".join(slides[1]["bullets"]))
     return {
         "slides": slides,
         "missingFacts": missing_facts,
@@ -3524,11 +3586,15 @@ def render_deck_outline_md(plan: dict) -> str:
         f"- **风格路由**：`{st['routingLevel']}`（基础预设：`{st['basePresetId']}` | 主底 `{pal['bg']}` / 主字 `{pal['textPrimary']}` / 强调 `{pal['accent']}`）",
         "- **MD 萃取三不搬**：过程审计日志不上正文页；内页结论标题 `<=18` 汉字；短要点 `3–4` 条且每条 `<=25` 汉字；`[NEED_UNLOCK]` 完整原句沉淀至 Notes 严禁剥标签上屏。",
         "",
+        "演示层 Swiss · 单图审阅 " + json.dumps(st["layoutStyle"].get("heroReview", "未确认，白底"), ensure_ascii=False),
         "## 逐页萃取大纲表",
         "",
         "| 页码 | 版式类型 | 结论型标题（汉字数） | 短要点（每条 <=25 字） | 精选素材与等级 | Speaker Notes 与溯源摘要 |",
         "|---:|---|---|---|---|---|",
     ]
+    for warning in st.get("warnings", []) + plan.get("warnings", []):
+        if "PAGE_REVIEW_REQUIRED" in str(warning):
+            lines.insert(2, str(warning))
     for sl in plan.get("slides", []):
         bullets_txt = "；".join(sl.get("bullets") or []) or "—"
         asset_items = []
@@ -3549,126 +3615,21 @@ def render_deck_outline_md(plan: dict) -> str:
 
 
 def render_style_preview_html(plan: dict) -> str:
-    """Zero-dependency fixed 16:9 (1920x1080) single-page visual lock HTML (zero meta-text leakage)."""
-    pal = plan["style"]["palette"]
-    typo = plan["style"]["typography"]
     cover = plan["slides"][0]
-    sample = plan["slides"][1] if len(plan["slides"]) > 1 else cover
-    zh_title_css = ", ".join(f"'{f}'" for f in typo["zhTitle"]) + ", serif"
-    zh_body_css = ", ".join(f"'{f}'" for f in typo["zhBody"]) + ", sans-serif"
-    en_title_css = ", ".join(f"'{f}'" for f in typo["enTitle"]) + ", serif"
-
     e = html.escape
-    meta_bullets = "".join(f"<li>{e(b)}</li>" for b in cover.get("bullets", [])[:2])
-    sample_bullets = "".join(f"<li>{e(b)}</li>" for b in sample.get("bullets", [])[:3])
-    swatches = "".join(
-        f'<span class="swatch" style="background:{e(hex_val)}" title="{e(hex_val)}"></span>'
-        for hex_val in (pal["bg"], pal["surface"], pal["textPrimary"], pal["accent"], pal["accentAlt"])
-    )
-
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>{e(cover['title'])}</title>
-<style>
-  :root {{
-    --bg: {e(pal['bg'])};
-    --surface: {e(pal['surface'])};
-    --ink: {e(pal['textPrimary'])};
-    --muted: {e(pal['textSecondary'])};
-    --accent: {e(pal['accent'])};
-    --accent-alt: {e(pal['accentAlt'])};
-    --line: {e(pal['hairline'])};
-    --font-title: {en_title_css}, {zh_title_css};
-    --font-body: {zh_body_css};
-  }}
-  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  html, body {{
-    width: 100%; height: 100%; overflow: hidden;
-    background: #0d0d0d; display: flex; align-items: center; justify-content: center;
-    font-family: var(--font-body);
-  }}
-  .stage {{
-    width: 1920px; height: 1080px; background: var(--bg); color: var(--ink);
-    position: relative; overflow: hidden; transform-origin: center center;
-    display: grid; grid-template-columns: 1.15fr 0.85fr; padding: 108px 120px; gap: 84px;
-    border: 1px solid var(--line);
-  }}
-  .left {{ display: flex; flex-direction: column; justify-content: space-between; }}
-  .kicker {{
-    font-family: {en_title_css}; font-size: 20px; letter-spacing: 0.22em;
-    text-transform: uppercase; color: var(--accent);
-  }}
-  h1 {{
-    font-family: var(--font-title); font-size: 68px; line-height: 1.18;
-    font-weight: 500; margin-top: 28px; color: var(--ink);
-  }}
-  .subtitle {{
-    margin-top: 32px; font-size: 26px; line-height: 1.5; color: var(--muted); max-width: 780px;
-  }}
-  .meta-list {{
-    list-style: none; display: flex; flex-direction: column; gap: 12px;
-    padding-top: 28px; border-top: 1px solid var(--line); font-size: 20px; color: var(--muted);
-  }}
-  .right {{
-    background: var(--surface); border: 1px solid var(--line);
-    padding: 56px 52px; display: flex; flex-direction: column; justify-content: space-between;
-  }}
-  .card-kicker {{
-    font-family: {en_title_css}; font-size: 16px; letter-spacing: 0.18em; color: var(--accent);
-  }}
-  .card-title {{
-    font-family: var(--font-title); font-size: 34px; line-height: 1.3; margin-top: 18px; color: var(--ink);
-  }}
-  .card-list {{
-    list-style: none; margin-top: 32px; display: flex; flex-direction: column; gap: 22px;
-    font-size: 22px; line-height: 1.48; color: var(--muted);
-  }}
-  .card-list li {{ padding-left: 20px; border-left: 2px solid var(--accent); }}
-  .palette-bar {{
-    display: flex; align-items: center; justify-content: space-between;
-    padding-top: 28px; border-top: 1px solid var(--line); font-size: 16px; color: var(--muted);
-  }}
-  .swatches {{ display: flex; gap: 10px; }}
-  .swatch {{ width: 26px; height: 26px; border: 1px solid var(--line); display: inline-block; }}
-</style>
-</head>
-<body>
-  <main class="stage" id="stage">
-    <section class="left">
-      <div>
-        <div class="kicker">{e(cover.get('kicker', 'JEWELRY COLLECTION'))}</div>
-        <h1>{e(cover['title'])}</h1>
-        <p class="subtitle">{e(cover.get('subtitle', ''))}</p>
-      </div>
-      <ul class="meta-list">{meta_bullets}</ul>
-    </section>
-    <aside class="right">
-      <div>
-        <div class="card-kicker">{e(sample.get('kicker', '01'))}</div>
-        <h2 class="card-title">{e(sample['title'])}</h2>
-        <ul class="card-list">{sample_bullets}</ul>
-      </div>
-      <div class="palette-bar">
-        <span>{e(plan['collectionMeta']['collectionTitle'])}</span>
-        <div class="swatches">{swatches}</div>
-      </div>
-    </aside>
-  </main>
-<script>
-  function fitStage() {{
-    const s = document.getElementById('stage');
-    const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
-    s.style.transform = 'scale(' + scale + ')';
-  }}
-  window.addEventListener('resize', fitStage);
-  fitStage();
-</script>
-</body>
-</html>
-"""
+    title = e(cover["kicker"].split(" · ")[0])
+    meta = [e(str(v)) for v in cover.get("bullets", [])] + ["", ""]
+    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
+    body{{margin:0;width:1920px;height:1080px;position:relative;background:white;color:#181818;
+    font:20px/1.15 "Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:3px}}
+    header,footer{{position:absolute;left:108px;right:108px;display:flex;justify-content:space-between}}
+    header{{top:94px}}footer{{bottom:80px}}main{{position:absolute;top:50%;left:108px;width:1704px;text-align:center;transform:translateY(-50%)}}
+    h1{{font-size:144px;line-height:1.05;letter-spacing:-2px;margin:0 0 40px}}
+    h2{{font:500 40px/1.2 "PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:1px}}
+    p{{font-size:26px;letter-spacing:0;color:#666}}</style><body>
+    <header><span>{meta[0]}</span><span>{meta[1]}</span></header>
+    <main><h1>{title}</h1><h2>{e(cover['title'])}</h2><p>{e(cover.get('subtitle',''))}</p></main>
+    <footer><span>COLLECTION</span><span>01</span></footer></body></html>"""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3712,13 +3673,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--approval-record", type=Path, default=None, help="可选（1A）：FINAL_APPROVED 真实终签审批回执 JSON 路径（默认自动探测 07-deck/final-approval.json）")
     parser.add_argument("--as-of-date", default=None, help="可选：离线核验基准日 YYYY-MM-DD（默认今日，防未来签署日期）")
     parser.add_argument("--style-override", default=None, help="可选：人工覆盖一级风格预设 ID")
+    parser.add_argument("--hero-review", type=Path, help="单图人工审阅 JSON，需包含 slideNo、role、sha256、background、reviewer、textSafe")
     parser.add_argument("--out-dir", type=Path, default=None, help="输出目录（写入 deck-plan.json、deck-outline.md 与 style-preview.html）")
     parser.add_argument("--json", action="store_true", help="将结构化规划结果输出至 stdout")
     return parser
 
 
 def main() -> int:
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
     brief_path = args.brief.expanduser().resolve()
     if not brief_path.is_file():
         print(f"[ERROR] 未找到 COLLECTION_BRIEF.md：{brief_path}", file=sys.stderr)
@@ -3889,6 +3852,7 @@ def main() -> int:
         meta_unlocks=meta_unlocks,
     )
     slides = built["slides"]
+    style_info["layoutStyle"]["viFonts"] = [style_info["typography"][key][0] for key in ("zhTitle","enTitle")]
     all_unlocks = built["allUnlocks"]
     audit_eval = built["auditEval"]
     v2_eval = built["v2Eval"]
@@ -3918,6 +3882,10 @@ def main() -> int:
 
     errors: list[str] = []
     warnings: list[str] = list(style_info.get("warnings") or [])
+    cap = deck_bp["suggestedSlideRange"][1]
+    if len(slides) > cap:
+        delta = "、".join(f"{row['slideNo']} {row['title']}" for row in slides[cap:])
+        warnings.append(f"[PAGE_REVIEW_REQUIRED] 超出建议上限 {cap} 页，须单独核准：{delta}")
     verified_checks = ["style_routing", "blueprint_schema", "need_unlock_isolation", "anti_consecutive_layout", "sku_continuation_preservation"]
     skipped_checks: list[str] = []
 
@@ -4063,6 +4031,27 @@ def main() -> int:
                     asset_hashes[ap_str] = sha256_file(ap)
                     upstream_files.append(ap)
 
+    if args.hero_review:
+        try:
+            review = json.loads(args.hero_review.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            parser.error(f"单图审阅文件不可读：{exc}")
+        heroes = [p for p in slides if p["layoutType"] == "hero_image"]
+        if len(heroes) != 1 or not isinstance(review, dict):
+            parser.error("本册没有可审阅的唯一主图或回执格式错误")
+        page = heroes[0]
+        ref = page["imageRefs"][0]
+        digest = asset_hashes.get(ref["path"])
+        if (not digest or review.get("sha256") != digest or review.get("role") != ref["role"]
+                or review.get("slideNo") != page["slideNo"]):
+            parser.error("单图审阅与页号、角色或文件摘要不符")
+        upstream_files.append(args.hero_review.resolve())
+        if (review.get("background") in ("transparent-png", "native-dark")
+                and review.get("textSafe") is True and isinstance(review.get("reviewer"), str) and review["reviewer"].strip()):
+            if review["background"] == "transparent-png" and not Path(ref["path"]).read_bytes().startswith(b"\x89PNG"):
+                parser.error("透明图必须为 PNG")
+            page["layoutType"] = "full_bleed_hero"
+            style_info["layoutStyle"]["heroReview"] = review
     upstream_hashes: dict[str, str] = {}
     for fp in sorted(set(upstream_files), key=lambda x: str(x)):
         upstream_hashes[str(fp)] = sha256_file(fp)

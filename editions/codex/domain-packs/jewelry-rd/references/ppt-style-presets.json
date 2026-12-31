@@ -56,25 +56,25 @@
     "pageNumHeightIn": 0.26,
     "tableMinRowHeightIn": 0.46,
     "tableMaxHeightIn": 4.05,
-    "tableNotesGapIn": 0.20,
+    "tableNotesGapIn": 0.2,
     "cardInnerPadXIn": 0.26,
     "cardInnerPadYIn": 0.22,
     "overlapToleranceIn": 0.055,
-    "textOverflowSlackRatio": 1.12
+    "textOverflowSlackRatio": 1.12,
+    "columns": 12,
+    "gutterIn": 0.2
   },
   "typographyScalePt": {
-    "coverTitle": [38, 46],
-    "sectionNumber": [64, 84],
-    "sectionTitle": [30, 36],
-    "slideTitle": [24, 28],
-    "kicker": [11, 12],
-    "cardTitle": [16, 18],
-    "body": [13, 14],
-    "kpiCallout": [40, 52],
-    "tableCell": [11, 12],
-    "caption": [9.5, 10.5],
+    "coverTitle": [72, 88],
+    "sectionNumber": [56, 72],
+    "subtitle": [18, 24],
+    "slideTitle": [24, 24],
+    "body": [12.5, 14],
+    "tableCell": [10.5, 11],
+    "caption": [9.5, 10],
     "minReadablePt": 9.5,
-    "lineSpacingRange": [1.38, 1.48]
+    "lineSpacing": [1.05, 1.05, 1.2, 1.2, 1.4, 1.25, 1.15],
+    "trackingPt": [-1, -0.5, 0.5, 0, 0, 0, 1.5]
   },
   "densityLimits": {
     "editorialSlideMaxCjkChars": 90,
@@ -84,18 +84,9 @@
     "maxTableRows": 7,
     "maxConsecutiveSameLayout": 1,
     "minEditorialWhitespace": 0.45,
-    "minReportWhitespace": 0.35
+    "minReportWhitespace": 0.4
   },
-  "antiSlopBlacklist": [
-    "title_accent_underline",
-    "purple_white_gradient",
-    "heavy_drop_shadow",
-    "centered_body_paragraphs",
-    "all_bold_body_text",
-    "stretched_product_image",
-    "promo_sticker_badge",
-    "emoji_bullet_markers"
-  ],
+  "antiSlopBlacklist": ["title_accent_underline", "purple_white_gradient", "heavy_drop_shadow", "centered_body_paragraphs", "all_bold_body_text", "stretched_product_image", "promo_sticker_badge", "emoji_bullet_markers"],
   "presets": [
     {
       "id": "oriental-heritage",
@@ -114,25 +105,26 @@
       },
       "deckTypePrior": [],
       "palette": {
-        "bg": "#F6F1E7",
-        "surface": "#EDE4D3",
-        "textPrimary": "#1F1B18",
-        "textSecondary": "#5A5147",
-        "accent": "#8E2A23",
-        "accentAlt": "#A67C37",
-        "hairline": "#D8CCB8"
+        "bg": "#FFFFFF",
+        "surface": "#FFFFFF",
+        "textPrimary": "#181818",
+        "textSecondary": "#666666",
+        "accent": "#0C0C0C",
+        "accentAlt": "#181818",
+        "hairline": "#D9D9D9"
       },
       "typography": {
-        "zhTitle": ["Songti SC", "STSong", "SimSun"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
-        "enTitle": ["Georgia", "Baskerville", "Times New Roman"],
-        "enBody": ["Georgia", "Calibri", "Arial"]
+        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei"],
+        "enTitle": ["Helvetica Neue", "Arial"],
+        "enBody": ["Helvetica Neue", "Arial"]
       },
       "layoutStyle": {
-        "whitespaceTarget": [0.42, 0.50],
-        "cornerRadiusIn": 0.0,
-        "hairlinePt": 0.75,
-        "imageBorderOnLight": true
+        "presentation": "swiss",
+        "whitespaceTarget": [0.4, 0.55],
+        "cornerRadiusIn": 0,
+        "hairlinePt": 0.5,
+        "imageBorderOnLight": false
       }
     },
     {
@@ -152,25 +144,26 @@
       },
       "deckTypePrior": ["product-design", "vi-packaging-marketing", "packaging-marketing", "collection-vi"],
       "palette": {
-        "bg": "#FAF8F4",
-        "surface": "#F0ECE3",
-        "textPrimary": "#1C1C1A",
-        "textSecondary": "#5E5B55",
-        "accent": "#9A7B4F",
-        "accentAlt": "#6F5B3E",
-        "hairline": "#DDD6C9"
+        "bg": "#FFFFFF",
+        "surface": "#FFFFFF",
+        "textPrimary": "#181818",
+        "textSecondary": "#666666",
+        "accent": "#0C0C0C",
+        "accentAlt": "#181818",
+        "hairline": "#D9D9D9"
       },
       "typography": {
-        "zhTitle": ["PingFang SC", "Microsoft YaHei", "SimHei"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
-        "enTitle": ["Didot", "Bodoni 72", "Georgia"],
-        "enBody": ["Helvetica Neue", "Calibri", "Arial"]
+        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei"],
+        "enTitle": ["Helvetica Neue", "Arial"],
+        "enBody": ["Helvetica Neue", "Arial"]
       },
       "layoutStyle": {
-        "whitespaceTarget": [0.48, 0.55],
-        "cornerRadiusIn": 0.0,
+        "presentation": "swiss",
+        "whitespaceTarget": [0.4, 0.55],
+        "cornerRadiusIn": 0,
         "hairlinePt": 0.5,
-        "imageBorderOnLight": true
+        "imageBorderOnLight": false
       }
     },
     {
@@ -190,23 +183,24 @@
       },
       "deckTypePrior": [],
       "palette": {
-        "bg": "#111215",
-        "surface": "#1B1D22",
-        "textPrimary": "#F4EFE6",
-        "textSecondary": "#B4ACA0",
-        "accent": "#C9A461",
-        "accentAlt": "#8E7442",
-        "hairline": "#2F3138"
+        "bg": "#FFFFFF",
+        "surface": "#FFFFFF",
+        "textPrimary": "#181818",
+        "textSecondary": "#666666",
+        "accent": "#0C0C0C",
+        "accentAlt": "#181818",
+        "hairline": "#D9D9D9"
       },
       "typography": {
-        "zhTitle": ["Songti SC", "STSong", "SimSun"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
-        "enTitle": ["Bodoni 72", "Didot", "Georgia"],
-        "enBody": ["Helvetica Neue", "Calibri", "Arial"]
+        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei"],
+        "enTitle": ["Helvetica Neue", "Arial"],
+        "enBody": ["Helvetica Neue", "Arial"]
       },
       "layoutStyle": {
-        "whitespaceTarget": [0.45, 0.52],
-        "cornerRadiusIn": 0.0,
+        "presentation": "swiss",
+        "whitespaceTarget": [0.4, 0.55],
+        "cornerRadiusIn": 0,
         "hairlinePt": 0.5,
         "imageBorderOnLight": false
       }
@@ -228,25 +222,26 @@
       },
       "deckTypePrior": [],
       "palette": {
-        "bg": "#F7F6F2",
-        "surface": "#EAE7DF",
-        "textPrimary": "#141414",
-        "textSecondary": "#4F4F4F",
-        "accent": "#C83E2B",
-        "accentAlt": "#1F4E5F",
-        "hairline": "#141414"
+        "bg": "#FFFFFF",
+        "surface": "#FFFFFF",
+        "textPrimary": "#181818",
+        "textSecondary": "#666666",
+        "accent": "#0C0C0C",
+        "accentAlt": "#181818",
+        "hairline": "#D9D9D9"
       },
       "typography": {
-        "zhTitle": ["PingFang SC", "Microsoft YaHei", "SimHei"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
-        "enTitle": ["Helvetica Neue", "Arial", "Georgia"],
-        "enBody": ["Helvetica Neue", "Calibri", "Arial"]
+        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei"],
+        "enTitle": ["Helvetica Neue", "Arial"],
+        "enBody": ["Helvetica Neue", "Arial"]
       },
       "layoutStyle": {
-        "whitespaceTarget": [0.35, 0.42],
-        "cornerRadiusIn": 0.0,
-        "hairlinePt": 1.0,
-        "imageBorderOnLight": true
+        "presentation": "swiss",
+        "whitespaceTarget": [0.4, 0.55],
+        "cornerRadiusIn": 0,
+        "hairlinePt": 0.5,
+        "imageBorderOnLight": false
       }
     },
     {
@@ -267,24 +262,25 @@
       "deckTypePrior": ["market-research", "product-planning", "3d-prototyping"],
       "palette": {
         "bg": "#FFFFFF",
-        "surface": "#F4F5F7",
-        "textPrimary": "#141B26",
-        "textSecondary": "#4E5969",
-        "accent": "#1E3A5F",
-        "accentAlt": "#B0853D",
-        "hairline": "#D9DFE7"
+        "surface": "#FFFFFF",
+        "textPrimary": "#181818",
+        "textSecondary": "#666666",
+        "accent": "#0C0C0C",
+        "accentAlt": "#181818",
+        "hairline": "#D9D9D9"
       },
       "typography": {
-        "zhTitle": ["PingFang SC", "Microsoft YaHei", "SimHei"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
-        "enTitle": ["Calibri", "Helvetica Neue", "Arial"],
-        "enBody": ["Calibri", "Arial", "Helvetica Neue"]
+        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei"],
+        "enTitle": ["Helvetica Neue", "Arial"],
+        "enBody": ["Helvetica Neue", "Arial"]
       },
       "layoutStyle": {
-        "whitespaceTarget": [0.35, 0.40],
-        "cornerRadiusIn": 0.02,
-        "hairlinePt": 0.75,
-        "imageBorderOnLight": true
+        "presentation": "swiss",
+        "whitespaceTarget": [0.4, 0.55],
+        "cornerRadiusIn": 0,
+        "hairlinePt": 0.5,
+        "imageBorderOnLight": false
       }
     }
   ]

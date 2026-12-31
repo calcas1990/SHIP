@@ -16,11 +16,11 @@ description: "SHIP jewelry-rd 横向技能 07：基于 COLLECTION_BRIEF.md、6 �
 
 ## 两级自动风格路由（防污染 + 冻结态硬校验）
 1. **一级路由（§7 未冻结时）**：`jewelry_deck_plan.py` 剥离模板字段名与 §2 外观侵权避雷词后，对 `COLLECTION_BRIEF.md` §1–§5 加权打分命中 5 套预设（`oriental-heritage` / `quiet-luxury-lookbook` / `noir-haute-joaillerie` / `editorial-fashion-zine` / `executive-consulting`）。
-2. **二级路由（`L2_VI_OVERRIDE`）**：**仅当 `COLLECTION_BRIEF.md` 状态达 `LOCKED-S5+` 且 §7 无未填占位、同时明示有效 HEX 色板与中英文字体角色时生效**；对比度低于 WCAG 门槛报 `VI_CONTRAST_WARN`，**严禁静默篡改品牌色**。
+2. **L2_VI_OVERRIDE** 仅 LOCKED-S5+ 且 §7 无占位、有 HEX 和中英字体时启用。保留 VI 原值和 VI_CONTRAST_WARN，仅演示层采用 Swiss 黑白排版。
 
 ## 四步防返工出片闭环
 1. **Step 1 · 蓝图萃取与双档门禁**：运行 `jewelry_deck_plan.py` 解析 `COLLECTION_BRIEF.md`、6 阶段正式底稿固定 5 段摘要（`## 汇报结论/关键数据/精选素材/待决策项/证据来源`）、`bom-budget.json`、`FACTORY_TECH_PACK.json`、`audit.json` 与 `packaging-spec.json`，同步生成 `deck-outline.md`、`deck-plan.json`（含每页 `provenance` 与 `inputHashes`）及零外链 16:9 `style-preview.html`。默认 `--mode draft`（零硬编码假数，缺项标 `[UNKNOWN]`，`deliveryReady=false`）；正式交付必开 `--mode final`（缺核心数据/必选图/前置未冻结/财务三方失配即 `exit 1`）。
-2. **Step 2 · ⛔ 阻塞门禁：大纲审阅 + 独立锁版回执 `style-preview.lock.json`**：向决策者展示 `deck-outline.md` 与 `style-preview.html`（画面零元文本泄露）；拍板后签署 `style-preview.lock.json`（含 `approved: true`、`previewHtmlSha256`、`planInputsSha256`、`approvedBy`、`approvedDate`）。上游文件任一改动将自动触发 `PREVIEW_LOCK_UPSTREAM_DRIFT` 阻断盲出。
+2. **Step 2 · 锁版**：逐页审 deck-outline.md 和 style-preview.html。暗图用 --hero-review 绑定页号、角色、SHA256、审阅人与文字避让，未确认白底。人工签 style-preview.lock.json（approved、previewHtmlSha256、planInputsSha256、planContentSha256、approvedBy、approvedDate），变更重签。
 3. **Step 3 · 原生可编辑 `.pptx` 合成**：运行 `jewelry_pptx_build.py` 强制核验 `style-preview.lock.json`（草稿调试可显式传 `--skip-preview-lock` 但告警且 `deliveryReady=false`）；`final` 模式缺图硬阻断禁画静默留白框；缺失 `python-pptx` 优雅返 `exit 3` 与 `uv run --python 3.12 --with python-pptx` 命令。
 4. **Step 4 · L1 全量质检（含原生表格）+ L2 视觉转图**：运行 `jewelry_deck_qa.py` 核验 OOXML 包/关系、文本形状与原生表格 `p:graphicFrame/a:tbl`（占位符/广告法/密度/溢出）、图片角色与纵横比；L2 转图前自动清理旧 `slide-*.png` 防污染，缺 `soffice`/`pdftoppm` 降级 `DEGRADED_STATIC_ONLY` 并置 `degraded=true` / `deliveryReady=false`。
 

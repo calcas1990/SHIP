@@ -351,6 +351,7 @@ def _extract_txbody_text(tx_elem: ET.Element) -> str:
 def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str = "auto") -> dict:
     errors: list[str] = []
     warnings: list[str] = []
+    verified_layouts = None
     plan: dict | None = None
     plan_sha256: str | None = None
     plan_content_sha256: str | None = None
@@ -392,7 +393,10 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
 
     allowed_hex: set[str] | None = None
     if plan and isinstance(plan.get("style", {}).get("palette"), dict):
-        allowed_hex = {v.lstrip("#").upper() for v in plan["style"]["palette"].values()} | {"FFFFFF", "000000"}
+        palette = plan["style"]["palette"]
+        if plan["style"].get("layoutStyle", {}).get("presentation") == "swiss":
+            palette = presets["presets"][0]["palette"]
+        allowed_hex = {v.lstrip("#").upper() for v in palette.values()} | {"FFFFFF", "000000"}
 
     try:
         zf = zipfile.ZipFile(io.BytesIO(raw_pptx_bytes), "r")
@@ -499,6 +503,7 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
 
             rels_name = f"ppt/slides/_rels/{Path(s_name).name}.rels"
             rel_map: dict[str, str] = {}
+            image_ids = set()
             if rels_name in names:
                 try:
                     rel_root = ET.fromstring(zf.read(rels_name))
@@ -506,6 +511,10 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                         rid = rel.attrib.get("Id", "")
                         tgt = rel.attrib.get("Target", "")
                         if rid and tgt:
+                            if rid in rel_map:
+                                errors.append(f"[IMAGE_REL_DUPLICATE] {rid}")
+                            if rel.get("Type","").endswith("/image") and rel.get("TargetMode","Internal") == "Internal":
+                                image_ids.add(rid)
                             rel_map[rid] = tgt
                 except ET.ParseError as exc:
                     errors.append(f"[SLIDE_RELS_XML_INVALID] 第 {s_idx} 页关系 XML 解析失败：{exc}")
@@ -573,6 +582,9 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                         y_pt = int(off.attrib.get("y", "0")) / EMU_PER_PT
                         w_pt = int(ext.attrib.get("cx", "0")) / EMU_PER_PT
                         h_pt = int(ext.attrib.get("cy", "0")) / EMU_PER_PT
+                        if ((plan or {}).get("style",{}).get("layoutStyle",{}).get("presentation") == "swiss"
+                                and (x_pt < .73*72 or y_pt < .63*72 or x_pt+w_pt > 12.603*72 or y_pt+h_pt > 6.97*72)):
+                            errors.append(f"[SAFE_MARGIN_VIOLATION] 第 {s_idx} 页文字越界")
                         est_h = estimate_text_height_pt(full_text, w_pt, max_font_pt)
                         if h_pt > 0 and est_h > h_pt * slack:
                             errors.append(
@@ -682,6 +694,37 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                 embedded_targets.append(target)
                 wh = probe_image_bytes_wh(img_bytes)
                 ext = pic.find("p:spPr/a:xfrm/a:ext", NS)
+                off = pic.find("p:spPr/a:xfrm/a:off", NS)
+                expected = plan_slides[s_idx-1] if s_idx <= len(plan_slides) else {}
+                if expected.get("layoutType") == "full_bleed_hero":
+                    if off is None or ext is None or any(abs(int(node.get(key,"0"))/914400-val)>.00001
+                            for node,key,val in ((off,"x",0),(off,"y",0),(ext,"cx",13.333),(ext,"cy",7.5))):
+                        errors.append(f"[HERO_TRANSFORM] 第 {s_idx} 页非全幅")
+                if off is not None and ext is not None:
+                    x, y = (int(off.get(k, "0"))/914400 for k in ("x","y"))
+                    w, h = (int(ext.get(k, "0"))/914400 for k in ("cx","cy"))
+                    if x < .73 or y < .63 or x+w > 12.603 or y+h > 6.97:
+                        valid = False
+                        if (plan_path and s_idx <= len(plan_slides)
+                                and plan_slides[s_idx-1].get("layoutType") == "full_bleed_hero"
+                                and len(root.findall(".//p:pic", NS)) == 1
+                                and rid in image_ids and re.fullmatch(r"ppt/media/[^/]+",target)
+                                and not pic.find("p:spPr/a:xfrm",NS).attrib):
+                            if verified_layouts is None:
+                                check = subprocess.run([sys.executable, "-B", str(PACK_DIR/"scripts/jewelry_pptx_build.py"),
+                                    "--plan", str(plan_path), "--dry-run-layouts", "--json"], capture_output=True, text=True)
+                                verified_layouts = json.loads(check.stdout)["slides"] if check.returncode == 0 else []
+                            if s_idx <= len(verified_layouts):
+                                actual = verified_layouts[s_idx-1]["primitives"][0]["placement"]
+                                crop = pic.find("p:blipFill/a:srcRect", NS)
+                                crop_ok = all(abs(int(crop.get(k[0],"0") if crop is not None else 0)/100000-v)<.00002
+                                              for k,v in actual["crop"].items())
+                                valid = (crop_ok and all(abs(v-actual[k]) < .00001 for v,k in zip((x,y,w,h),("left","top","width","height")))
+                                         and hashlib.sha256(img_bytes).hexdigest() == plan["assetHashes"].get(actual["path"]))
+                        if not valid:
+                            errors.append(f"[SAFE_MARGIN_VIOLATION] 第 {s_idx} 页越界图片未通过锁版复核")
+                elif (plan or {}).get("style",{}).get("layoutStyle",{}).get("presentation") == "swiss":
+                    errors.append(f"[IMAGE_TRANSFORM_MISSING] 第 {s_idx} 页缺图片坐标")
                 if wh and wh[1] > 0 and ext is not None:
                     cx = int(ext.attrib.get("cx", "0"))
                     cy = int(ext.attrib.get("cy", "0"))
@@ -718,7 +761,7 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                         errors.append(
                             f"[IMAGE_ROLE_COUNT_MISMATCH] final 模式第 {s_idx} 页六视角棚拍须嵌入 6 张不同视角实图，当前仅 {unique_media} 张"
                         )
-                    elif lt == "macro_gallery_pair" and unique_media < 2:
+                    elif lt in ("macro_gallery_pair","gallery_pair_continued") and unique_media < 2:
                         errors.append(
                             f"[IMAGE_ROLE_COUNT_MISMATCH] final 模式第 {s_idx} 页底托/微距双拼须嵌入 2 张不同实图，当前仅 {unique_media} 张"
                         )

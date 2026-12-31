@@ -2140,6 +2140,55 @@ def eval_jwl_ppt_qa_and_degradation(ctx: EvalContext) -> str:
         raw = b"".join(b"\x00" + (b"\x00\x00\x00\x00" * w) for _ in range(h))
         return b"\x89PNG\r\n\x1a\n" + _ck(b"IHDR", ihdr) + _ck(b"IDAT", _zl_rgba.compress(raw)) + _ck(b"IEND", b"")
 
+    # Synthetic review fixtures only. Never sign a project plan.
+    import hashlib
+    image = renders_dir / "01_hero_3q.png"
+    original = image.read_bytes()
+    sample_dir = ctx.sandbox / "review-fixture"
+    review_path = ctx.sandbox / "review-fixture.json"
+    for background, alpha in (("transparent-png",0), ("native-dark",255),
+                              ("white",255), ("opaque-alpha",255), ("bright-center",255), ("unknown",255)):
+        base = b"\x0c"*3 if background in ("native-dark","bright-center") else b"\xff"*3
+        middle = b"\xff"*3 if background == "bright-center" else b"\x88"*3
+        data = b"".join(b"\0"+b"".join(middle+b"\xff" if 3<x<28 and 2<y<15 else base+bytes([alpha])
+                                       for x in range(32)) for y in range(18))
+        image.write_bytes(b"\x89PNG\r\n\x1a\n"+_png_pack_chunk(b"IHDR",_st_rgba.pack(">IIBBBBB",32,18,8,6,0,0,0))
+                          +_png_pack_chunk(b"IDAT",_zl_rgba.compress(data))+_png_pack_chunk(b"IEND",b""))
+        hero = next(sl for sl in plan_obj["slides"] if sl["layoutType"]=="hero_image")
+        review = dict(slideNo=hero["slideNo"],role=hero["imageRefs"][0]["role"],
+                      sha256=hashlib.sha256(image.read_bytes()).hexdigest(), reviewer="TEST_FIXTURE",
+                      textSafe=True, background=background)
+        review_path.write_text(json.dumps(review),encoding="utf-8")
+        result = run_py(plan_cli, "--brief", str(tpl_brief), "--deck-type", "design-3d-proposal",
+                        "--tech-pack", str(tpl_tp), "--renders-dir", str(renders_dir), "--hero-review", str(review_path),
+                        "--out-dir", str(sample_dir), "--json", cwd=ctx.sandbox)
+        if result.returncode:
+            raise AssertionError(result.stderr)
+        planned = json.loads(result.stdout)
+        page = planned["slides"][hero["slideNo"]-1]
+        dark = background in ("transparent-png","native-dark")
+        if page["layoutType"] != ("full_bleed_hero" if dark else "hero_image"):
+            raise AssertionError(f"审阅分流错误 {background}")
+        if not dark:
+            continue
+        gate = planned["previewLockGate"]
+        receipt = {k:gate[k] for k in ("previewHtmlSha256","planInputsSha256","planContentSha256")}
+        receipt.update(approved=True,approvedBy="TEST_FIXTURE",approvedDate="2026-01-01")
+        (sample_dir/"style-preview.lock.json").write_text(json.dumps(receipt),encoding="utf-8")
+        probe = ["--plan",str(sample_dir/"deck-plan.json"),"--dry-run-layouts","--json"]
+        ok = run_py(build_cli,*probe,cwd=ctx.sandbox)
+        if ok.returncode or run_py(build_cli,*probe,"--skip-preview-lock",cwd=ctx.sandbox).returncode == 0:
+            raise AssertionError(f"暗页锁版豁免错误 {ok.stdout[:450]}")
+        review_path.write_text("{}",encoding="utf-8")
+        if run_py(build_cli,*probe,cwd=ctx.sandbox).returncode == 0:
+            raise AssertionError("改动逐图审阅后旧锁仍可用")
+    image.write_bytes(original)
+    for bad_xml, code in ((clean_slide.replace('r:embed="rId1"', 'r:embed="fake"'), "IMAGE_REL_MISSING"),
+                          (clean_slide.replace('x="7000000"', 'x="0"'), "SAFE_MARGIN_VIOLATION")):
+        bad = ctx.sandbox/"bad-image.pptx"
+        _write_synthetic_pptx(bad,bad_xml,png_bytes=png_sq)
+        if code not in run_py(qa_cli,"--pptx",str(bad),"--json",cwd=ctx.sandbox).stdout:
+            raise AssertionError(code)
     orig_hero_bytes = (renders_dir / "01_hero_3q.png").read_bytes()
     (renders_dir / "01_hero_3q.png").write_bytes(_make_transparent_rgba_png(200, 100))
     r_swap = run_py(build_cli, "--plan", str(plan_json), "--out", str(ctx.sandbox / "swap.pptx"), "--json", cwd=ctx.sandbox, env_extra={"JEWELRY_FORCE_NO_PPTX": "1"})
@@ -3201,7 +3250,10 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
         if not (lo <= cnt <= hi):
             raise AssertionError(f"{dtype} 页数 {cnt} 未落入动态区间 [{lo}, {hi}]")
         if dtype == "3d-prototyping":
-            hero_path = (pl_data["slides"][0].get("imageRefs") or [{}])[0].get("path", "")
+            heroes = [p for p in pl_data["slides"] if p["layoutType"] == "hero_image"]
+            if pl_data["slides"][0].get("imageRefs") or len(heroes)!=1 or not heroes[0]["provenance"]:
+                raise AssertionError("白封面或主图来源不符")
+            hero_path = heroes[0]["imageRefs"][0]["path"]
             if "04-3d-cad/" not in hero_path:
                 raise AssertionError(f"默认渲染路径未对齐 04-3d-cad/: {hero_path}")
 
@@ -3228,6 +3280,29 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
     if not any("SAFE_MARGIN_VIOLATION" in v for v in bad_margin_vios):
         raise AssertionError(f"安全边距越界未被 validate_layout_primitives 拦截: {bad_margin_vios}")
 
+    fake = {"kind":"rect","role":"full_bleed_hero","left":0,"top":0,"width":13.333,"height":7.5}
+    for kind in ("rect","textbox","image_slot"):
+        forged = dict(fake,kind=kind)
+        for count in (1,2):
+            test_spec = {"slideNo":1,"layoutType":"full_bleed_hero","primitives":[forged]*count}
+            if not any("SAFE_MARGIN_VIOLATION" in v for v in ns_build["validate_layout_primitives"](test_spec)):
+                raise AssertionError("冒名越界未拦截")
+    cfg = ns_build["load_presets"]()
+    for count in (2,3,6):
+        slide = {"layoutType":"six_angle_grid" if count==6 else "macro_gallery_pair",
+                 "imageRefs":[{"role":str(i)} for i in range(count)]}
+        grid = ns_build["compute_slide_layout_spec"](slide, {}, {}, cfg)
+        slots = [p for p in grid["primitives"] if p["kind"]=="image_slot"]
+        if (len(slots)!=count or len({(p["width"],p["height"]) for p in slots})!=1
+                or abs((slots[1]["left"]-slots[0]["left"]-slots[0]["width"])*144-32)>.05):
+            raise AssertionError("视角槽数、等尺度或沟宽错误")
+    for item in cfg["presets"]:
+        if item["layoutStyle"]["imageBorderOnLight"] or any(c[1:3]!=c[3:5] or c[3:5]!=c[5:] for c in item["palette"].values()):
+            raise AssertionError("演示层出现彩色或图框")
+    for branch in ("two_column_cards","three_column_pillars","executive_summary"):
+        spec = ns_build["compute_slide_layout_spec"]({"layoutType":branch,"bullets":["实测"]}, {}, {}, cfg)
+        if any(k in str(spec) for k in ("CORE CONCLUSION","结构维度","核心维度","支柱")):
+            raise AssertionError("无主题时出现套话")
     required_branches = (
         "executive_summary",
         "kpi_metrics",
@@ -3244,6 +3319,14 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
     fps = [seen_topo_hashes[b] for b in required_branches]
     if len(set(fps)) != len(required_branches):
         raise AssertionError(f"纯几何拓扑哈希发生碰撞: {seen_topo_hashes}")
+
+    import runpy
+    paginate = runpy.run_path(str(plan_cli))["_chunk_table_slides"]
+    for total, expected in ((7,[7]), (8,[7,1]), (17,[7,7,3])):
+        rows = [[str(n), "-3.2%", "¥1,250"] for n in range(total)]
+        pages = paginate({"title":"预算","table":{"headers":["序号","变动","成本"],"rows":rows}})
+        if [len(p["table"]["rows"]) for p in pages] != expected or sum((p["table"]["rows"] for p in pages),[]) != rows:
+            raise AssertionError("分页导致负数或百分比失真")
 
     # Patch B (P0-R03): 17-SKU continuation table preservation across planner & builder + integrity mismatch blocker
     sku17_rows = "\n".join(
@@ -3269,6 +3352,10 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
         raise AssertionError(f"P0-R03 17 条 SKU 续表未保持 3 页 comparison_table: {[(s['slideNo'], s['layoutType']) for s in tbl_slides_17]}")
     if not all(f"（{idx}/3）" in s["title"] for idx, s in enumerate(tbl_slides_17, 1)):
         raise AssertionError(f"P0-R03 续表页码后缀被标题压缩剥离: {[s['title'] for s in tbl_slides_17]}")
+    decision_idx = p17_obj["slides"].index(tbl_slides_17[-1]) + 1
+    if [s["layoutType"] for s in p17_obj["slides"][decision_idx:]] != [
+            "section_divider", "compliance_checklist", "closing_signoff"]:
+        raise AssertionError("17 SKU 续表完成后应进入规划核验与签字，禁止拆表")
     r_17b = run_py(build_cli, "--plan", str(sku17_dir / "deck-plan.json"), "--dry-run-layouts", "--json", cwd=ctx.sandbox)
     if r_17b.returncode != 0:
         raise AssertionError(f"P0-R03 17 条 SKU 构建端续表完整性检验失败: {r_17b.stdout}")
@@ -4923,6 +5010,9 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         raise AssertionError("00-先看这里.html 泄露外部 http/https 链接")
     if "<script>alert(1)</script>" in board_html or "&lt;script&gt;alert(1)&lt;/script&gt;" not in board_html:
         raise AssertionError("00-先看这里.html 未正确 html.escape() 转义")
+    for css in ("max-width:1440px","gap:32px","repeat(3,minmax(0,1fr))","1px solid #D9D9D9"):
+        if css not in board_html_path.read_text(encoding="utf-8"):
+            raise AssertionError(f"审阅页缺少 {css}")
     if not (real_deliv / "00-待老板确认/01-主推款白模4视角.png").is_file() or not (real_deliv / "00-待老板确认/02-市场调研与立项方案.pptx").is_file():
         raise AssertionError("00-待老板确认/ 缺少中文编号审阅副本")
     if orig_img.read_bytes() != orig_img_bytes or orig_ppt.read_bytes() != orig_ppt_bytes:

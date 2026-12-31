@@ -452,7 +452,7 @@ def compute_image_placement(
     }
 
 
-def estimate_text_height_pt(text: str, box_w_pt: float, font_pt: float, line_spacing: float = 1.4, space_after_pt: float = 0.0) -> float:
+def estimate_text_height_pt(text: str, box_w_pt: float, font_pt: float, line_spacing: float = 1.4, space_after_pt: float = 0.0, tracking: float = 0.0) -> float:
     if not text.strip() or box_w_pt <= 1.0:
         return 0.0
     usable_w = max(font_pt, box_w_pt - 10.0)
@@ -464,7 +464,7 @@ def estimate_text_height_pt(text: str, box_w_pt: float, font_pt: float, line_spa
             continue
         cjk_n = len(re.findall(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]", para))
         other_n = max(0, len(para) - cjk_n)
-        est_w = cjk_n * font_pt * 1.02 + other_n * font_pt * 0.56
+        est_w = cjk_n * font_pt * 1.02 + other_n * font_pt * 0.56 + max(0,len(para)-1)*tracking
         lines = max(1, math.ceil(est_w / usable_w))
         total_h += lines * font_pt * line_spacing
         if idx < len(paras) - 1:
@@ -615,39 +615,70 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
     prims: list[dict] = []
     bullets = list(sl.get("bullets") or [])
 
-    if lt in ("cover_asymmetric", "cover_centered"):
-        align = "center" if lt == "cover_centered" else "left"
-        title_w = 10.80 if lt == "cover_centered" else 6.80
-        left_x = 1.26 if lt == "cover_centered" else left_m
-        title_txt = str(sl.get("title", ""))
-        title_pt = 40.0 if len(title_txt) <= 18 else (36.0 if len(title_txt) <= 28 else 32.0)
-        prims.append(_textbox("cover_kicker", left_x, 1.18, title_w, 0.36, sl.get("kicker", ""), 12, "accent", align=align, is_title=True, line_spacing=1.15))
-        prims.append(_textbox("cover_title", left_x, 1.72, title_w, 1.95, title_txt, title_pt, "textPrimary", bold=True, align=align, is_title=True, line_spacing=1.18))
-        prims.append(_textbox("cover_subtitle", left_x, 3.88, title_w, 1.12, str(sl.get("subtitle", ""))[:80], 15, "textSecondary", align=align, line_spacing=1.38))
-        if bullets:
-            prims.append(_bullets_box("cover_meta", left_x, 5.18, title_w, 1.48, bullets[:2], size_pt=12.0))
-        if lt == "cover_asymmetric":
-            hero_ref = (sl.get("imageRefs") or [None])[0]
-            prims.append(_image_slot("cover_hero", hero_ref, 7.93, 0.90, 4.65, 5.65, mode="cover"))
-        branch = lt
-    elif lt == "section_divider":
-        part_num = re.search(r"(\d+)", sl.get("kicker", ""))
-        num_txt = f"{int(part_num.group(1)):02d}" if part_num else f"{int(sl.get('slideNo', 1)):02d}"
-        prims.append(_textbox("section_number", 0.95, 1.50, 2.80, 1.40, num_txt, 72, "accent", bold=True, is_title=True, line_spacing=1.0))
-        prims.append(_textbox("section_kicker", 0.95, 3.10, 9.50, 0.38, sl.get("kicker", ""), 12, "textSecondary", is_title=True, line_spacing=1.15))
-        prims.append(_textbox("section_title", 0.95, 3.60, 10.60, 1.15, sl["title"], 32, "textPrimary", bold=True, is_title=True, line_spacing=1.22))
-        if sl.get("subtitle"):
-            prims.append(_textbox("section_subtitle", 0.95, 4.92, 9.60, 0.96, sl["subtitle"], 14.5, "textSecondary", line_spacing=1.38))
-        if sl.get("slideNo", 1) > 1:
-            prims.append(_textbox("page_num", 11.73, page_num_top, 0.85, page_num_h, f"{sl['slideNo']:02d}", 10, "textSecondary", align="right", line_spacing=1.0))
-        branch = "section_divider"
-    else:
-        # Standard safe-margin header & footer (zero accent underline under title)
-        prims.append(_textbox("header_kicker", left_m, kicker_top, 9.50, kicker_h, sl.get("kicker", ""), 11, "accent", is_title=True, line_spacing=1.1))
-        prims.append(_textbox("header_title", left_m, title_top, usable_w, title_h, sl["title"], 24, "textPrimary", bold=True, is_title=True, line_spacing=1.18))
-        if sl.get("slideNo", 1) > 1:
-            prims.append(_textbox("page_num", 11.73, page_num_top, 0.85, page_num_h, f"{sl['slideNo']:02d}", 10, "textSecondary", align="right", line_spacing=1.0))
+    branch = lt
+    dark = lt in ("section_divider", "full_bleed_hero")
+    def text(role, x, y, w, h, value, size=13, align="left", color="textPrimary", spacing=1.4, tracking=0, bold=False):
+        if value:
+            prims.append(dict(_textbox(role, x, y, w, h, str(value), size, color, bold=bold,
+                           align=align, line_spacing=spacing), tracking=tracking))
 
+    def rule(x, y, width, height=0.5/72):
+        prims.append(_rect("rule", x, y, width, height, "hairline", None))
+
+    def editorial_rows(items, start, end):
+        # Keep source order. Only separate explicit labels and self-contained measurements.
+        step = min(1.55, (end-start)/max(1,len(items)))
+        unit = (usable_w+.20)/12
+        for i, item in enumerate(items):
+            y = start+i*step
+            rule(left_m, y, usable_w)
+            text("number", left_m, y+.21, unit-.20, .34, f"{i+1:02d}", 10, tracking=1.5)
+            label, sep, body = item.partition("：")
+            if not sep or not body or len(label)>16 or "（" in label.split("）")[-1]:
+                label, body = "", item
+            if not label and lt == "three_column_pillars":
+                for prefix in ("几何审计尚未闭环", "待运行", "当前最小壁厚登记值", "戒臂底宽/厚"):
+                    if body.startswith(prefix) and len(body) > len(prefix):
+                        label, body = prefix, body[len(prefix):].strip()
+                        break
+            match = re.search(r" (GB(?:/T)? [0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2} 预售|[0-9.]+mm|¥[0-9]+/g \([0-9-]+\))$", body)
+            value = ""
+            if match and not body[:match.start()].endswith(("/", "与", "及")):
+                body, value = body[:match.start()], match.group(1)
+            # Keep the keyword, conclusion and trailing data aligned to the twelve-column grid.
+            col = (5 if lt == "three_column_pillars" else 4) if label else 1
+            if label:
+                text("keyword", left_m+unit, y+.18, unit*(col-1)-.20, step-.2, label, 13)
+            text("body", left_m+unit*col, y+.18, unit*((9 if value else 12)-col)-.20, step-.2, body, 14)
+            text("value", left_m+unit*9, y+.18, unit*3-.20, step-.2, value, 14, "right")
+
+    kicker = sl.get("kicker", "")
+    title = sl.get("title", "")
+    if lt in ("cover_centered", "cover_asymmetric"):
+        english = kicker.split(" · ")[0]
+        text("cover_title", left_m, 1.27 if len(english)>36 else 1.64, usable_w, 3.26 if len(english)>36 else 2.82, english, 72, "center", spacing=1.05, tracking=-1, bold=True)
+        subtitle_y = 5.10 if len(english)>36 else 4.60
+        text("cover_subtitle", left_m, subtitle_y, usable_w, .78, title, 20, "center", spacing=1.2, tracking=.5)
+        text("positioning", left_m, subtitle_y+.84, usable_w, .69, sl.get("subtitle"), 13, "center", "textSecondary")
+        for i, label in enumerate(bullets[:2]):
+            text("cover_meta", left_m+i*6.02, top_m, 5.81, .60, label, 10, "right" if i else "left", spacing=1.15, tracking=1.5)
+        text("footer", left_m, page_num_top, 5, .26, "COLLECTION", 10, spacing=1.15, tracking=1.5)
+    elif lt == "section_divider":
+        number = re.search(r"\d+", kicker)
+        text("section_number", 8.8, 2.72, 3.78, 1.58, (number[0] if number else ""), 68, "right", spacing=1.05, tracking=-.5)
+        text("section_kicker", left_m, 2.28, 7.8, .36, kicker, 10, spacing=1.15, tracking=1.5)
+        text("section_title", left_m, 2.82, 7.8, 1.15, title, 24, spacing=1.2)
+        text("section_subtitle", left_m, 4.1, 7.8, 1.95, "  ".join(filter(None,[sl.get("subtitle"),*bullets])))
+    elif lt in ("hero_image","full_bleed_hero"):
+        ref = sl["imageRefs"][0]
+        if dark:
+            prims.append(_image_slot("full_bleed_hero", ref, 0, 0, float(canvas["widthIn"]), float(canvas["heightIn"]), "cover"))
+        else:
+            prims.append(_image_slot("hero", ref, left_m, 1.32, usable_w, 5.18))
+        text("hero_title", left_m, top_m, usable_w, .62, title, 24, spacing=1.2)
+    else:
+        text("header_kicker", left_m, kicker_top, usable_w, kicker_h, kicker, 10, spacing=1.15, tracking=1.5)
+        text("header_title", left_m, title_top, usable_w, title_h, title, 24, spacing=1.2)
         has_table_data = isinstance(sl.get("table"), dict) and bool(
             (sl["table"].get("headers") or []) or (sl["table"].get("rows") or [])
         )
@@ -661,11 +692,13 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
             col_w_pt = (usable_w / n_cols) * 72.0
             min_row_h = float(geom.get("tableMinRowHeightIn", 0.46))
             max_tbl_h = float(geom.get("tableMaxHeightIn", 4.05))
+            row_pitch = {1: .75, 2: .75, 3: .70}.get(len(rows), .58)
+            min_row_h = max(min_row_h, min(row_pitch, max_tbl_h / (1 + len(rows))))
             est_h = min_row_h
             for row in rows:
                 max_cell_h = min_row_h
                 for c in row[:n_cols]:
-                    ch = (estimate_text_height_pt(str(c), col_w_pt, 10.5, 1.25) + 8.0) / 72.0
+                    ch = (estimate_text_height_pt(str(c), col_w_pt, 11, 1.25) + 8.0) / 72.0
                     max_cell_h = max(max_cell_h, ch)
                 est_h += max_cell_h
             tbl_h = round(min(max_tbl_h, max(min_row_h * 2, est_h)), 4)
@@ -681,144 +714,66 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
             if bullets:
                 note_top = round(content_top + tbl_h + float(geom.get("tableNotesGapIn", 0.20)), 4)
                 note_h = round(max(0.60, content_bottom - note_top), 4)
-                if note_top + note_h <= safe_bottom:
-                    prims.append(_bullets_box("table_notes", left_m, note_top, usable_w, note_h, bullets[:2], size_pt=11.5))
-        elif lt == "six_angle_grid":
-            branch = "six_angle_grid"
+                if 1 <= len(rows) <= 3 and len(bullets) <= 3 and note_h >= .8*len(bullets):
+                    editorial_rows(bullets, note_top, min(content_bottom, note_top+.97*len(bullets)))
+                elif note_top + note_h <= safe_bottom:
+                    prims.append(_bullets_box("table_notes", left_m, note_top, usable_w, note_h, bullets, size_pt=12.5))
+        elif lt == "contents":
+            step = (usable_w + .20) / 4
+            for i, label in enumerate(bullets):
+                x, y = left_m + i*step, 2.0+i*.48
+                if i:
+                    rule(x-.10, 1.95, .5/72, 4.25)
+                text("index", x, y, step-.20, .70, "ABCD"[i]+str(i+1), 24, spacing=1.2)
+                text("topic", x, y+.83, step-.20, 2.14, label)
+        elif lt in ("six_angle_grid", "macro_gallery_pair", "gallery_pair_continued"):
             imgs = sl.get("imageRefs") or []
-            prims.append(_image_slot("angle_hero", imgs[0] if len(imgs) >= 1 else None, left_m, content_top, 5.10, 4.18, mode="contain"))
-            coords = [(6.10, content_top), (8.29, content_top), (10.48, content_top), (6.10, content_top + 2.22), (8.29, content_top + 2.22)]
-            for idx_c, (cx, cy) in enumerate(coords, 1):
-                ref = imgs[idx_c] if idx_c < len(imgs) else None
-                prims.append(_image_slot(f"angle_sub_{idx_c}", ref, cx, cy, 1.95, 1.96, mode="contain"))
-            if bullets:
-                prims.append(_bullets_box("angle_caption", left_m, 6.08, usable_w, 0.52, bullets[:1], size_pt=11.5))
-        elif lt == "macro_gallery_pair":
-            branch = "macro_gallery_pair"
-            imgs = sl.get("imageRefs") or []
-            prims.append(_image_slot("macro_left", imgs[0] if len(imgs) >= 1 else None, left_m, content_top, 5.70, 3.55, mode="contain"))
-            prims.append(_image_slot("macro_right", imgs[1] if len(imgs) >= 2 else None, 6.85, content_top, 5.70, 3.55, mode="contain"))
-            prims.append(_bullets_box("macro_notes", left_m, 5.48, usable_w, 1.12, bullets[:2], size_pt=12.5))
-        elif lt == "vi_palette_board":
-            branch = "vi_palette_board"
-            swatch_keys = [("BG 底色", "bg"), ("SURFACE 辅面", "surface"), ("INK 主字", "textPrimary"), ("ACCENT 主强调", "accent"), ("ALT 次强调", "accentAlt")]
-            for i, (label, k) in enumerate(swatch_keys):
-                sx = left_m + i * 2.40
-                prims.append(_rect(f"swatch_box_{i+1}", sx, 1.80, 2.15, 1.48, fill_key=k, line_key="hairline", line_pt=0.75))
-                prims.append(_textbox(f"swatch_label_{i+1}", sx, 3.38, 2.15, 0.66, f"{label}\n{pal[k]}", 10.5, "textSecondary", line_spacing=1.22))
-            prims.append(_bullets_box("vi_specs", left_m, 4.22, usable_w, 2.38, bullets[:4], size_pt=13.0))
-        elif lt == "executive_summary":
-            branch = "executive_summary"
-            lead = bullets[0] if bullets else sl["title"]
-            rest = bullets[1:4] if len(bullets) > 1 else [sl["title"]]
-            prims.append(_rect("summary_panel", left_m, content_top, 4.55, 4.80, fill_key="surface", line_key="hairline", line_pt=hairline_pt))
-            prims.append(_textbox("summary_tag", 1.05, 2.02, 3.95, 0.34, "CORE CONCLUSION", 11, "accent", is_title=True, line_spacing=1.1))
-            prims.append(_textbox("summary_lead", 1.05, 2.48, 3.95, 3.15, lead, 16.0, "textPrimary", bold=False, line_spacing=1.40))
-            prims.append(_textbox("summary_source", 1.05, 5.84, 3.95, 0.56, f"依据：{sl.get('notesSource', 'COLLECTION_BRIEF.md')}", 10.0, "textSecondary", line_spacing=1.18))
-            for idx_r, item in enumerate(rest[:3]):
-                ry = content_top + idx_r * 1.62
-                prims.append(_rect(f"insight_accent_bar_{idx_r+1}", 5.65, ry + 0.08, 0.045, 1.26, fill_key="accent", line_key=None, line_pt=0.0))
-                prims.append(_textbox(f"insight_num_{idx_r+1}", 5.85, ry + 0.04, 0.70, 0.44, f"{idx_r+1:02d}", 18, "accent", bold=True, is_title=True, line_spacing=1.1))
-                prims.append(_textbox(f"insight_body_{idx_r+1}", 6.65, ry + 0.06, 5.90, 1.32, item, 13.0, "textSecondary", line_spacing=1.38))
-        elif lt == "kpi_metrics":
-            branch = "kpi_metrics"
-            kpis = _extract_kpis_for_slide(sl)
-            n_k = len(kpis)
-            gap = 0.28
-            card_w = (usable_w - gap * (n_k - 1)) / n_k
-            for idx_k, kpi in enumerate(kpis):
-                kx = left_m + idx_k * (card_w + gap)
-                v_len = len(kpi["value"])
-                v_pt = 28.0 if (n_k >= 4 or v_len > 9) else (34.0 if v_len > 6 else 40.0)
-                prims.append(_rect(f"kpi_card_{idx_k+1}", kx, 1.78, card_w, 2.92, fill_key="surface", line_key="hairline", line_pt=hairline_pt))
-                prims.append(_textbox(f"kpi_label_{idx_k+1}", kx + 0.24, 1.98, card_w - 0.48, 0.38, kpi["label"], 11.5, "textSecondary", line_spacing=1.15))
-                prims.append(_textbox(f"kpi_value_{idx_k+1}", kx + 0.24, 2.48, card_w - 0.48, 1.15, kpi["value"], v_pt, "accent", bold=True, is_title=True, line_spacing=1.08))
-                prims.append(_textbox(f"kpi_note_{idx_k+1}", kx + 0.24, 3.78, card_w - 0.48, 0.74, kpi["note"], 10.5, "textSecondary", line_spacing=1.25))
-            prims.append(_rect("kpi_divider", left_m, 4.86, usable_w, 0.015, fill_key="hairline", line_key=None, line_pt=0.0))
-            prims.append(_bullets_box("kpi_takeaway", left_m, 5.02, usable_w, 1.56, bullets[:2], size_pt=12.5))
-        elif lt == "two_column_cards":
-            branch = "two_column_cards"
-            mid = max(1, (len(bullets) + 1) // 2)
-            col_groups = [bullets[:mid] or [sl["title"]], bullets[mid:] or bullets[:1]]
-            custom_titles = sl.get("columnTitles")
-            col_titles = [
-                str(custom_titles[0])[:16] if (isinstance(custom_titles, list) and len(custom_titles) >= 1) else "结构维度 01",
-                str(custom_titles[1])[:16] if (isinstance(custom_titles, list) and len(custom_titles) >= 2) else "结构维度 02",
-            ]
-            for idx_col, items in enumerate(col_groups):
-                cx = left_m + idx_col * 6.11
-                prims.append(_rect(f"col_card_{idx_col+1}", cx, content_top, 5.72, 4.80, fill_key="surface", line_key="hairline", line_pt=hairline_pt))
-                prims.append(_textbox(f"col_tag_{idx_col+1}", cx + 0.30, 1.98, 1.40, 0.32, f"0{idx_col+1}", 11.5, "accent", bold=True, is_title=True, line_spacing=1.1))
-                prims.append(_textbox(f"col_title_{idx_col+1}", cx + 0.30, 2.38, 5.12, 0.58, col_titles[idx_col], 16.0, "textPrimary", bold=True, is_title=True, line_spacing=1.22))
-                prims.append(_bullets_box(f"col_body_{idx_col+1}", cx + 0.30, 3.12, 5.12, 3.26, items[:3], size_pt=13.0))
-        elif lt == "three_column_pillars":
-            branch = "three_column_pillars"
-            padded = list(bullets[:3])
-            while len(padded) < 3:
-                padded.append("详见阶段冻结底稿")
-            gap = 0.305
-            col_w = 3.74
-            for idx_p, item in enumerate(padded[:3]):
-                px = left_m + idx_p * (col_w + gap)
-                parts = re.split(r"[：:]", item, maxsplit=1)
-                p_title = parts[0].strip()[:14] if len(parts) > 1 else f"支柱 {idx_p+1:02d}"
-                p_body = parts[1].strip() if len(parts) > 1 else item
-                prims.append(_rect(f"pillar_card_{idx_p+1}", px, content_top, col_w, 4.80, fill_key="surface", line_key="hairline", line_pt=hairline_pt))
-                prims.append(_textbox(f"pillar_num_{idx_p+1}", px + 0.26, 1.98, 1.20, 0.62, f"{idx_p+1:02d}", 28, "accent", bold=True, is_title=True, line_spacing=1.05))
-                prims.append(_textbox(f"pillar_title_{idx_p+1}", px + 0.26, 2.74, col_w - 0.52, 0.64, p_title, 15.5, "textPrimary", bold=True, is_title=True, line_spacing=1.22))
-                prims.append(_rect(f"pillar_rule_{idx_p+1}", px + 0.26, 3.54, col_w - 0.52, 0.015, fill_key="hairline", line_key=None, line_pt=0.0))
-                prims.append(_textbox(f"pillar_body_{idx_p+1}", px + 0.26, 3.72, col_w - 0.52, 2.66, p_body, 12.5, "textSecondary", line_spacing=1.38))
-        elif lt == "compliance_checklist":
-            branch = "compliance_checklist"
-            status_tag = str(sl.get("checkStatus") or "OPEN")[:8]
-            prims.append(_rect("gate_sidebar", left_m, content_top, 3.20, 4.80, fill_key="surface", line_key="hairline", line_pt=hairline_pt))
-            prims.append(_textbox("gate_sidebar_kicker", 1.02, 2.04, 2.66, 0.36, "HARD GATE", 11.5, "accent", bold=True, is_title=True, line_spacing=1.1))
-            prims.append(_textbox("gate_sidebar_title", 1.02, 2.54, 2.66, 1.12, "红线核验与合规闭环", 17.5, "textPrimary", bold=True, is_title=True, line_spacing=1.25))
-            prims.append(_textbox("gate_sidebar_src", 1.02, 3.92, 2.66, 2.20, f"核验依据：\n{sl.get('notesSource', 'COLLECTION_BRIEF.md')}\n\n一票否决项实测通过后方可进入下一阶段。", 11.5, "textSecondary", line_spacing=1.38))
-            items = bullets[:4] or ["详见真相源核验记录"]
-            n_it = max(1, len(items))
-            row_gap = 0.16
-            row_h = min(1.10, (4.80 - row_gap * (n_it - 1)) / n_it)
-            for idx_c, item in enumerate(items):
-                ry = content_top + idx_c * (row_h + row_gap)
-                prims.append(_rect(f"check_row_bg_{idx_c+1}", 4.25, ry, 8.33, row_h, fill_key="bg", line_key="hairline", line_pt=hairline_pt))
-                prims.append(_rect(f"check_box_{idx_c+1}", 4.48, ry + (row_h - 0.24) / 2.0, 0.24, 0.24, fill_key="surface", line_key="accent", line_pt=1.0))
-                prims.append(_textbox(f"check_text_{idx_c+1}", 4.92, ry + 0.12, 6.20, max(0.68, row_h - 0.22), item, 12.5, "textPrimary", line_spacing=1.30))
-                prims.append(_textbox(f"check_status_{idx_c+1}", 11.25, ry + (row_h - 0.34) / 2.0, 1.15, 0.34, status_tag, 10.5, "accent", bold=True, align="right", is_title=True, line_spacing=1.1))
-        elif lt == "closing_signoff":
-            branch = "closing_signoff"
-            prims.append(_rect("approval_panel", left_m, content_top, usable_w, 2.74, fill_key="surface", line_key="hairline", line_pt=hairline_pt))
-            prims.append(_textbox("approval_label", 1.10, 1.96, 4.00, 0.34, "待拍板冻结事项", 12, "accent", bold=True, is_title=True, line_spacing=1.1))
-            prims.append(_bullets_box("approval_items", 1.10, 2.40, 11.10, 1.96, bullets[:3], size_pt=13.0, color_key="textPrimary"))
-            sign_roles = ["产品 / 研发负责人", "工艺 / 起版确认", "最终决策拍板"]
-            gap = 0.305
-            slot_w = 3.74
-            for idx_s, role_title in enumerate(sign_roles):
-                sx = left_m + idx_s * (slot_w + gap)
-                prims.append(_rect(f"signoff_slot_{idx_s+1}", sx, 4.74, slot_w, 1.78, fill_key="bg", line_key="hairline", line_pt=hairline_pt))
-                prims.append(_textbox(f"signoff_role_{idx_s+1}", sx + 0.24, 4.92, slot_w - 0.48, 0.34, role_title, 11.5, "accent", bold=True, is_title=True, line_spacing=1.1))
-                prims.append(_rect(f"signoff_line_{idx_s+1}", sx + 0.24, 5.92, slot_w - 0.48, 0.015, fill_key="hairline", line_key=None, line_pt=0.0))
-                prims.append(_textbox(f"signoff_date_{idx_s+1}", sx + 0.24, 6.04, slot_w - 0.48, 0.34, "签字与日期：年  月  日", 10.0, "textSecondary", line_spacing=1.1))
-        elif lt == "timeline_roadmap":
-            branch = "timeline_roadmap"
-            steps = bullets[:4] or ["阶段节点推进"]
-            n_st = max(3, len(steps))
-            while len(steps) < n_st:
-                steps.append("按里程碑门禁复核交付")
-            gap = 0.26
-            node_w = (usable_w - gap * (n_st - 1)) / n_st
-            prims.append(_rect("timeline_axis", left_m, 2.52, usable_w, 0.02, fill_key="hairline", line_key=None, line_pt=0.0))
-            for idx_t, st_txt in enumerate(steps[:4]):
-                nx = left_m + idx_t * (node_w + gap)
-                prims.append(_rect(f"milestone_dot_{idx_t+1}", nx + 0.08, 2.42, 0.20, 0.20, fill_key="accent", line_key=None, line_pt=0.0))
-                prims.append(_textbox(f"milestone_step_{idx_t+1}", nx, 1.92, node_w, 0.36, f"PHASE {idx_t+1:02d}", 11.5, "accent", bold=True, is_title=True, line_spacing=1.1))
-                prims.append(_rect(f"milestone_card_{idx_t+1}", nx, 2.88, node_w, 3.66, fill_key="surface", line_key="hairline", line_pt=hairline_pt))
-                prims.append(_textbox(f"milestone_body_{idx_t+1}", nx + 0.20, 3.12, node_w - 0.40, 3.20, st_txt, 12.5, "textSecondary", line_spacing=1.38))
+            count = 6 if lt == "six_angle_grid" else (3 if len(imgs)==3 else 2)
+            cols, gap = min(count,3), 32/144
+            width = (usable_w+gap)/cols-gap
+            step = (4.05+gap)/(count//cols)
+            for i in range(count):
+                x,y = left_m+(i%cols)*(width+gap), content_top+(i//cols)*step
+                ref = imgs[i] if i < len(imgs) else None
+                prims.append(_image_slot(f"view_{i}", ref, x, y, width, step-gap-.34))
+                text("caption", x, y+step-gap-.30, width, .30, (ref or {}).get("role","").replace("_"," ").upper(), 10, "center", spacing=1.15)
+            text("notes", left_m, 5.95, usable_w, .68, "   ".join(bullets), 12.5)
+        elif lt in ("two_column_cards","three_column_pillars"):
+            topics = [v for v in sl.get("columnTitles") or [] if not v.startswith(("结构维度","核心维度","支柱"))]
+            text("topics", left_m, content_top, usable_w, .42, "    /    ".join(topics), 13, color="textSecondary")
+            editorial_rows(bullets, 2.27 if topics else 1.90, content_bottom)
+        elif lt == "compliance_checklist" and not sl.get("kpis"):
+            editorial_rows(bullets, 1.90, 6.10)
+            text("status", 9.5, 6.14, 3, .44, sl.get("checkStatus"), 13, "right")
+        elif lt in ("executive_summary","vi_palette_board","timeline_roadmap","compliance_checklist","closing_signoff","kpi_metrics"):
+            kpis = sl.get("kpis") or []
+            rows = [("  ".join(filter(None,[k.get("label"), k.get("note")])), k.get("value")) for k in kpis]
+            if len(rows) + len(bullets) > 4:
+                rows.append(("   ".join(bullets), ""))
+            else:
+                rows += [(b,"") for b in bullets]
+            if lt=="vi_palette_board":
+                rows.append(("  ".join([*dict.fromkeys(pal.values()), *layout_style.get("viFonts", [])]), ""))
+            if lt=="compliance_checklist":
+                text("status", 9.5, 6.04, 3, .44, sl.get("checkStatus"), 13, "right")
+            height = {"closing_signoff":3.35,"timeline_roadmap":4.35,"compliance_checklist":3.92,"executive_summary":4.65}.get(lt,4.5)
+            step = height/max(1,len(rows))
+            for i,(body,value) in enumerate(rows):
+                y = 1.90+i*step
+                rule(left_m, y, usable_w)
+                text("number", left_m, y+.15, .70, .36, f"{i+1:02d}", 10, tracking=1.5)
+                x = 2.76 if lt=="timeline_roadmap" else 1.76
+                text("body", x, y+.12, (8.6 if value else 12.58)-x, step-.14, body, 14 if len(body) < 70 else 13)
+                text("value", 8.82, y+.12, 3.76, step-.14, value, 14, "right")
+            if lt=="closing_signoff":
+                for i,label in enumerate(("产品 / 研发负责人","工艺 / 起版确认","最终决策拍板")):
+                    x = left_m+4.01*i
+                    rule(x, 5.95, 3.81)
+                    text("signature", x, 6.08, 3.81, .42, label+"    签字与日期", 10)
         else:
             branch = "fallback_generic_list"
-            prims.append(_rect("generic_panel", left_m, content_top, usable_w, 4.80, fill_key="surface", line_key="hairline", line_pt=0.75))
-            prims.append(_bullets_box("generic_bullets", 1.15, 2.08, 11.00, 4.20, bullets[:4], size_pt=13.5))
-
+            prims.append(_bullets_box("generic_bullets", left_m, content_top, usable_w, 4.2, bullets))
+    text("page_num", 11.72, page_num_top, .86, page_num_h, f"{sl.get('slideNo',1):02d}", 10, "right", spacing=1.15, tracking=1.5)
     topo_hash = compute_pure_geometry_topology_hash(prims)
     return {
         "slideNo": sl.get("slideNo", 1),
@@ -831,7 +786,23 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
     }
 
 
-def validate_layout_primitives(slide_spec: dict, presets_cfg: dict | None = None) -> list[str]:
+def authorized_hero(sl: dict, style: dict, locked: bool) -> dict | None:
+    refs = sl.get("imageRefs") or []
+    review = style.get("heroReview") or {}
+    if not isinstance(review, dict) or not locked or sl["layoutType"] != "full_bleed_hero" or len(refs) != 1:
+        return None
+    ref = refs[0]
+    path = Path(ref.get("path", ""))
+    if (not ref.get("exists") or not path.is_file() or not ref.get("role")
+            or review.get("slideNo") != sl["slideNo"] or review.get("role") != ref["role"]
+            or review.get("background") not in ("native-dark", "transparent-png")
+            or review.get("textSafe") is not True or not str(review.get("reviewer") or "").strip()
+            or review.get("sha256") != sha256_file(path)):
+        return None
+    return ref
+
+
+def validate_layout_primitives(slide_spec: dict, presets_cfg: dict | None = None, *, hero=None) -> list[str]:
     """Pure-stdlib geometry guard: checks safe margins, text overflow, table limits, overlap & anti-slop."""
     cfg = presets_cfg or load_presets()
     canvas = cfg["canvas"]
@@ -860,6 +831,11 @@ def validate_layout_primitives(slide_spec: dict, presets_cfg: dict | None = None
         if x < -1e-3 or y < -1e-3 or x + w > cw + 0.01 or y + h > ch + 0.01:
             violations.append(f"[OUT_OF_BOUNDS] S{sno} {role} 越出 16:9 画布: ({x},{y},{w},{h})")
         elif x < min_x or y < min_y or x + w > max_x or y + h > max_y:
+            if (hero and slide_spec.get("layoutType") == "full_bleed_hero"
+                    and sum(q["kind"] == "image_slot" for q in slide_spec["primitives"]) == 1
+                    and p == _image_slot("full_bleed_hero", hero, 0, 0, cw, ch, "cover")
+                    and p["placement"]["action"] == "place_image"):
+                continue
             violations.append(f"[SAFE_MARGIN_VIOLATION] S{sno} {role} 越出安全边距: ({x},{y},{round(x+w,3)},{round(y+h,3)})")
 
         if p["kind"] == "rect" and h <= 0.08 and w >= 0.3 and 1.45 <= y <= 1.72 and p.get("fillKey") == "accent":
@@ -867,7 +843,7 @@ def validate_layout_primitives(slide_spec: dict, presets_cfg: dict | None = None
 
         if p["kind"] == "textbox":
             tboxes.append((role, (x, y, x + w, y + h)))
-            est_h = estimate_text_height_pt(str(p.get("text", "")), w * 72.0, float(p.get("sizePt", 13.0)), float(p.get("lineSpacing", 1.38)))
+            est_h = estimate_text_height_pt(str(p.get("text", "")), w * 72.0, float(p.get("sizePt", 13.0)), float(p.get("lineSpacing", 1.38)), tracking=p.get("tracking",0))
             if h > 0 and est_h > (h * 72.0) * slack:
                 violations.append(f"[TEXT_OVERFLOW_RISK] S{sno} {role} 估算文本高 {round(est_h,1)}pt > 框高 {round(h*72.0,1)}pt")
         elif p["kind"] == "bullets":
@@ -984,14 +960,14 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
     from pptx import Presentation  # type: ignore
     from pptx.dml.color import RGBColor  # type: ignore
     from pptx.enum.shapes import MSO_SHAPE  # type: ignore
-    from pptx.enum.text import PP_ALIGN  # type: ignore
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN  # type: ignore
     from pptx.oxml.ns import qn  # type: ignore
     from pptx.oxml.xmlchemy import OxmlElement  # type: ignore
     from pptx.util import Inches, Pt  # type: ignore
 
     canvas = presets_cfg["canvas"]
     pal = plan["style"]["palette"]
-    typo = plan["style"]["typography"]
+    typo = presets_cfg["presets"][0]["typography"]
     layout_style = plan["style"].get("layoutStyle", {})
     zh_title = (typo.get("zhTitle") or ["PingFang SC"])[0]
     zh_body = (typo.get("zhBody") or ["PingFang SC"])[0]
@@ -1024,6 +1000,7 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
     def render_textbox(slide, spec: dict):
         tb = slide.shapes.add_textbox(Inches(spec["left"]), Inches(spec["top"]), Inches(spec["width"]), Inches(spec["height"]))
         tf = tb.text_frame
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
         tf.word_wrap = True
         p = tf.paragraphs[0]
         p.alignment = align_map.get(spec.get("align", "left"), PP_ALIGN.LEFT)
@@ -1033,8 +1010,12 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
         run.font.size = Pt(float(spec["sizePt"]))
         run.font.bold = bool(spec.get("bold", False))
         run.font.color.rgb = rgb(spec["colorKey"])
-        is_t = bool(spec.get("isTitle", False))
-        set_run_dual_font(run, zh_title if is_t else zh_body, en_title if is_t else en_body)
+        run._r.get_or_add_rPr().set("spc", str(round(spec.get("tracking",0)*100)))
+        is_t = spec.get("sizePt") in (20, 24)
+        # Impress needs the family fallback for named Medium faces.
+        zh = f"{zh_title} Medium;{zh_title}" if is_t else zh_body
+        en = f"{en_title} Medium;{en_title}" if is_t else en_body
+        set_run_dual_font(run, zh, en)
 
     def render_bullets(slide, spec: dict):
         tb = slide.shapes.add_textbox(Inches(spec["left"]), Inches(spec["top"]), Inches(spec["width"]), Inches(spec["height"]))
@@ -1056,6 +1037,9 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
         rect = slide.shapes.add_shape(
             MSO_SHAPE.RECTANGLE, Inches(spec["left"]), Inches(spec["top"]), Inches(spec["width"]), Inches(spec["height"])
         )
+        style = rect._element.find(qn("p:style"))
+        if style is not None:
+            rect._element.remove(style)
         rect.fill.solid()
         rect.fill.fore_color.rgb = rgb(spec["fillKey"])
         if spec.get("lineKey") and float(spec.get("linePt", 0.0)) > 0:
@@ -1071,13 +1055,6 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
         pl = spec["placement"]
         if pl["action"] == "whitespace_frame":
             whitespace_frames += 1
-            rect = slide.shapes.add_shape(
-                MSO_SHAPE.RECTANGLE, Inches(pl["left"]), Inches(pl["top"]), Inches(pl["width"]), Inches(pl["height"])
-            )
-            rect.fill.solid()
-            rect.fill.fore_color.rgb = rgb("surface")
-            rect.line.color.rgb = rgb("hairline")
-            rect.line.width = Pt(float(layout_style.get("hairlinePt", 0.5)))
             render_textbox(slide, {
                 "left": pl["left"] + 0.12,
                 "top": pl["top"] + pl["height"] / 2.0 - 0.22,
@@ -1116,10 +1093,31 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
             n_rows, n_cols, Inches(spec["left"]), Inches(spec["top"]), Inches(spec["width"]), Inches(spec["height"])
         )
         tbl = shape.table
+        props = tbl._tbl.tblPr
+        for element in list(props):
+            if element.tag == qn("a:tableStyleId"):
+                props.remove(element)
+        tbl.first_row = tbl.horz_banding = tbl.vert_banding = False
+        for cell in tbl.iter_cells():
+            if 1 <= len(rows) <= 3:
+                cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            cell.fill.background()
+            cell.text_frame.paragraphs[0].line_spacing = 1.25
+            props = cell._tc.get_or_add_tcPr()
+            for edge in ("B","T","R","L"):
+                line = OxmlElement("a:ln"+edge)
+                if edge == "B":
+                    line.set("w","6350")
+                    fill = OxmlElement("a:solidFill")
+                    color = OxmlElement("a:srgbClr")
+                    color.set("val","D9D9D9")
+                    fill.append(color)
+                    line.append(fill)
+                else:
+                    line.append(OxmlElement("a:noFill"))
+                props.insert(0,line)
         for c_idx, h_txt in enumerate(headers):
             cell = tbl.cell(0, c_idx)
-            cell.fill.solid()
-            cell.fill.fore_color.rgb = rgb("surface")
             p = cell.text_frame.paragraphs[0]
             r = p.add_run()
             r.text = str(h_txt)
@@ -1130,15 +1128,13 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
         for r_idx, row in enumerate(rows, 1):
             for c_idx, val in enumerate(row[:n_cols]):
                 cell = tbl.cell(r_idx, c_idx)
-                cell.fill.solid()
-                cell.fill.fore_color.rgb = rgb("bg")
                 p = cell.text_frame.paragraphs[0]
                 val_s = str(val)
-                if any(ch in val_s for ch in ("¥", "%", "mm", "g")):
+                if re.match(r"^[¥￥$+−-]*\d", val_s.strip()):
                     p.alignment = PP_ALIGN.RIGHT
                 r = p.add_run()
                 r.text = val_s
-                r.font.size = Pt(10.5)
+                r.font.size = Pt(11)
                 r.font.color.rgb = rgb("textSecondary")
                 set_run_dual_font(r, zh_body, en_body)
 
@@ -1147,9 +1143,12 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
         slide = prs.slides.add_slide(blank_layout)
         bg_fill = slide.background.fill
         bg_fill.solid()
+        pal = dict(presets_cfg["presets"][0]["palette"])
+        if sl["layoutType"] in ("section_divider","full_bleed_hero"):
+            pal.update(bg="#0C0C0C", textPrimary="#FFFFFF", textSecondary="#D9D9D9")
         bg_fill.fore_color.rgb = rgb("bg")
 
-        spec = compute_slide_layout_spec(sl, pal, layout_style, presets_cfg=presets_cfg)
+        spec = compute_slide_layout_spec(sl, plan["style"]["palette"], layout_style, presets_cfg=presets_cfg)
         for p in spec["primitives"]:
             k = p["kind"]
             if k == "rect":
@@ -1229,7 +1228,11 @@ def main() -> int:
         pal = plan["style"]["palette"]
         layout_style = plan["style"].get("layoutStyle", {})
         placements = []
+        locked = (any(s["layoutType"] == "full_bleed_hero" for s in plan["slides"])
+                  and not args.skip_preview_lock and verify_preview_lock(plan, plan_path, args.preview_lock)["passed"])
         for sl in plan.get("slides", []):
+            if sl["layoutType"] == "full_bleed_hero" and not authorized_hero(sl, layout_style, locked):
+                sl = dict(sl, layoutType="hero_image")
             spec = compute_slide_layout_spec(sl, pal, layout_style, presets_cfg=presets_cfg)
             for p in spec["primitives"]:
                 if p["kind"] == "image_slot":
@@ -1241,7 +1244,7 @@ def main() -> int:
         rep = {
             "passed": passed,
             "degraded": bool(missing_imgs) and not strict_img,
-            "deliveryReady": bool(passed and not missing_imgs and plan.get("mode") == "final"),
+            "deliveryReady": False,
             "verifiedChecks": ["image_placement_aspect_guard"],
             "skippedChecks": ["native_pptx_render"],
             "placementCount": len(placements),
@@ -1265,12 +1268,18 @@ def main() -> int:
         layout_style = plan["style"].get("layoutStyle", {})
         slide_specs = []
         all_violations: list[str] = []
+        locked = False
+        if any(sl["layoutType"] == "full_bleed_hero" for sl in plan["slides"]) and not args.skip_preview_lock:
+            locked = verify_preview_lock(plan, plan_path, args.preview_lock)["passed"]
         fallback_cnt = 0
         for sl in plan.get("slides", []):
             spec = compute_slide_layout_spec(sl, pal, layout_style, presets_cfg=presets_cfg)
+            if sl["layoutType"] == "full_bleed_hero" and not locked:
+                all_violations.append(f"[HERO_LOCK_REQUIRED] S{sl['slideNo']} 未锁版，仅预览安全白底")
+                spec = compute_slide_layout_spec(dict(sl, layoutType="hero_image"), pal, layout_style, presets_cfg)
             if spec["rendererBranch"] == "fallback_generic_list":
                 fallback_cnt += 1
-            vios = validate_layout_primitives(spec, presets_cfg=presets_cfg)
+            vios = validate_layout_primitives(spec, presets_cfg, hero=authorized_hero(sl, layout_style, locked))
             all_violations.extend(vios)
             slide_specs.append({
                 "slideNo": spec["slideNo"],
@@ -1336,6 +1345,10 @@ def main() -> int:
 
     # Gate 1: style-preview.lock.json SHA-256 verification (Decision 2A)
     lock_verified = False
+    if plan["style"].get("layoutStyle",{}).get("presentation") != "swiss":
+        errors.append("[PREVIEW_LOCK_STYLE_DRIFT] 请重新规划并签锁")
+    if args.skip_preview_lock and plan.get("mode") == "final":
+        errors.append("[PREVIEW_LOCK_MISSING] 正式版不可跳过锁版")
     if args.skip_preview_lock:
         skipped_checks.append("preview_lock_sha256")
         warnings.append("[PREVIEW_LOCK_SKIPPED_WARN] 已启用 --skip-preview-lock 显式跳过样张锁版校验，本次构建不可作为正式交付（deliveryReady=false）")
@@ -1361,7 +1374,11 @@ def main() -> int:
     # Gate 3 (P0-R03): Hard table/SKU continuation integrity check before rendering
     pal = plan["style"]["palette"]
     layout_style = plan["style"].get("layoutStyle", {})
+    if any("PAGE_REVIEW_REQUIRED" in str(w) for w in plan.get("warnings", [])) and plan.get("mode") == "final":
+        errors.append("[PAGE_REVIEW_REQUIRED] 超出蓝图建议上限，请先提交逐页差额单独审批")
     pre_specs = [compute_slide_layout_spec(sl, pal, layout_style, presets_cfg=presets_cfg) for sl in plan.get("slides", [])]
+    for sl, spec in zip(plan["slides"], pre_specs):
+        errors.extend(validate_layout_primitives(spec, presets_cfg, hero=authorized_hero(sl, layout_style, lock_verified)))
     sku_integrity_errs = verify_table_sku_integrity(plan, pre_specs)
     if sku_integrity_errs:
         errors.extend(sku_integrity_errs)

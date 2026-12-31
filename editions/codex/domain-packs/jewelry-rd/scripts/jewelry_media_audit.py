@@ -3356,56 +3356,18 @@ def _render_review_board_html(
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>{esc(stage_label)} · 老板一屏审阅看板</title>\n"
         "<style>\n"
-        ":root{--bg:#FAF8F4;--card:#FFFFFF;--ink:#1C1C1A;--muted:#66625A;--line:#E6DFD3;"
-        "--gold:#8C6D3F;--gold-bg:#F5EFE4;--ok:#1F6B48;--ok-bg:#EAF5EF;--warn:#B43C2E;--warn-bg:#FDF1EF;}\n"
-        "*{box-sizing:border-box;}body{margin:0;background:var(--bg);color:var(--ink);"
-        'font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;'
-        "line-height:1.65;padding:28px 20px 56px;}\n"
-        ".wrap{max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:22px;}\n"
-        ".hero{background:var(--card);border:1px solid var(--line);border-top:4px solid var(--gold);"
-        "border-radius:14px;padding:24px 28px;}\n"
-        ".stage-pill{display:inline-block;background:var(--gold-bg);color:var(--gold);font-weight:600;"
-        "font-size:13px;padding:4px 12px;border-radius:999px;letter-spacing:.03em;margin-bottom:10px;}\n"
-        "h1{margin:0 0 12px;font-size:26px;line-height:1.3;}\n"
-        "h2{margin:0 0 14px;font-size:19px;display:flex;align-items:center;gap:8px;}\n"
-        "h2 .sec-no{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;"
-        "border-radius:50%;background:var(--gold);color:#fff;font-size:13px;font-weight:700;}\n"
-        "h3{margin:0 0 10px;font-size:16px;}\n"
-        ".panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 26px;}\n"
-        ".summary-list{margin:0;padding-left:20px;}.summary-list li{margin:6px 0;font-size:15px;}\n"
-        ".metrics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:16px;}\n"
-        ".metric-card{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:#FCFBF8;}\n"
-        ".metric-card.metric-warn{border-color:#EBC3BC;background:var(--warn-bg);}\n"
-        ".metric-label{font-size:13px;color:var(--muted);}.metric-value{font-size:22px;font-weight:700;margin:4px 0;}\n"
-        ".metric-note{font-size:13px;color:var(--muted);}\n"
-        ".risk-box{border:1px solid #EBC3BC;background:var(--warn-bg);border-radius:12px;padding:14px 18px;}\n"
-        ".risk-box.risk-clear{border-color:#CBE4D5;background:var(--ok-bg);}\n"
-        ".risk-box ul{margin:0;padding-left:18px;}.risk-box li{margin:5px 0;font-size:14px;}\n"
-        ".risk-tag{display:inline-block;background:var(--warn);color:#fff;font-size:12px;padding:1px 7px;"
-        "border-radius:6px;margin-right:8px;}\n"
-        ".gallery-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;}\n"
-        ".img-card{margin:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#FCFBF8;}\n"
-        ".img-wrap{display:block;background:#F1ECE2;aspect-ratio:4/3;overflow:hidden;}\n"
-        ".img-wrap img{width:100%;height:100%;object-fit:contain;display:block;}\n"
-        ".img-card figcaption{padding:12px 14px;}.item-name{font-weight:600;font-size:15px;word-break:break-word;}\n"
-        ".caption,.file-caption{margin:5px 0 6px;font-size:14px;color:#3A3732;}\n"
-        ".item-meta{font-size:12px;color:var(--muted);}\n"
-        ".file-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:16px;}\n"
-        ".file-card{display:flex;align-items:center;gap:14px;text-decoration:none;color:inherit;"
-        "border:1px solid var(--line);border-radius:12px;padding:16px;background:#FCFBF8;}\n"
-        ".file-card:hover{border-color:var(--gold);background:var(--gold-bg);}\n"
-        ".file-badge{flex:0 0 auto;min-width:56px;height:56px;border-radius:10px;background:var(--gold);color:#fff;"
-        "display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;}\n"
-        ".decision-card{border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:14px;background:#FCFBF8;}\n"
-        ".decision-card:last-child{margin-bottom:0;}\n"
-        ".decision-table{width:100%;border-collapse:collapse;font-size:14px;}\n"
-        ".decision-table th,.decision-table td{border:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top;}\n"
-        ".decision-table th{background:#F3EDE2;font-weight:600;}\n"
-        ".opt-rec td{background:var(--ok-bg);}\n"
-        ".rec-pill{display:inline-block;background:var(--ok);color:#fff;font-size:12px;padding:1px 7px;"
-        "border-radius:999px;margin-left:6px;font-weight:600;}\n"
-        ".muted{color:var(--muted);font-size:14px;margin:0;}\n"
-        ".footer-note{text-align:center;color:var(--muted);font-size:12px;}\n"
+        """*{box-sizing:border-box}body{margin:0;padding:32px;background:white;color:#181818;
+        font:16px/1.5 "Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif}
+        .wrap{max-width:1440px;margin:auto;overflow-wrap:anywhere}
+        .panel,.footer-note{margin-top:32px;padding-top:16px;border-top:1px solid #D9D9D9}
+        .gallery-grid,.file-grid,.metrics-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px}
+        figure{margin:0}.img-wrap img{width:100%;aspect-ratio:4/3;object-fit:contain}
+        a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}
+        .caption,.item-meta,.muted,.metric-note,.file-caption{color:#666}
+        .metric-value,h1{font-size:32px}h2{font-weight:500}.sec-no,.file-badge,.risk-tag{margin-right:12px}
+        .rec-pill,.risk-tag,.metric-warn{font-weight:bold}table{border-collapse:collapse;width:100%;table-layout:fixed}
+        th,td{text-align:left;padding:8px 4px;border-bottom:1px solid #D9D9D9}
+        @media(max-width:760px){body{padding:16px}.gallery-grid,.file-grid,.metrics-grid{grid-template-columns:1fr}}"""
         "</style>\n</head>\n<body>\n<main class=\"wrap\">\n"
         '<section class="hero">\n'
         f'<div class="stage-pill">{esc(stage_label)}</div>\n'
