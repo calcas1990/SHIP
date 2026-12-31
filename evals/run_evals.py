@@ -1085,6 +1085,106 @@ def _make_tiny_png(width: int, height: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
 
 
+def _png_pack_chunk(ctype: bytes, payload: bytes) -> bytes:
+    import struct
+    import zlib
+
+    crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+    return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+
+
+def _mutate_png_ihdr(
+    png_bytes: bytes,
+    *,
+    compression: int | None = None,
+    filter_method: int | None = None,
+    interlace: int | None = None,
+) -> bytes:
+    """Mutate IHDR compression/filter/interlace bytes on a valid PNG and recompute IHDR CRC-32."""
+    import struct
+
+    ihdr_len = struct.unpack(">I", png_bytes[8:12])[0]
+    assert png_bytes[12:16] == b"IHDR" and ihdr_len == 13
+    w, h, bd, ct, cm, fm, im = struct.unpack(">IIBBBBB", png_bytes[16:29])
+    if compression is not None:
+        cm = compression
+    if filter_method is not None:
+        fm = filter_method
+    if interlace is not None:
+        im = interlace
+    new_ihdr = struct.pack(">IIBBBBB", w, h, bd, ct, cm, fm, im)
+    return png_bytes[:8] + _png_pack_chunk(b"IHDR", new_ihdr) + png_bytes[33:]
+
+
+def _make_bad_first_filter_png(width: int, height: int, bad_filter: int = 5) -> bytes:
+    """Create a 320x240-capable 8-bit RGB PNG with an illegal first scanline filter byte, recompressed IDAT & valid CRC-32."""
+    import struct
+    import zlib
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    first_row = bytes([bad_filter]) + (b"\xd8\xcc\xb8" * width)
+    other_row = b"\x00" + (b"\xd8\xcc\xb8" * width)
+    idat = zlib.compress(first_row + (other_row * (height - 1)))
+    return b"\x89PNG\r\n\x1a\n" + _png_pack_chunk(b"IHDR", ihdr) + _png_pack_chunk(b"IDAT", idat) + _png_pack_chunk(b"IEND", b"")
+
+
+def _make_adam7_rgb_png(width: int, height: int) -> bytes:
+    """Create a valid RFC 2083 Adam7 interlaced (interlace_method=1) 8-bit RGB PNG."""
+    import struct
+    import zlib
+
+    adam7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+    raw = bytearray()
+    for x0, y0, dx, dy in adam7:
+        pw = (width - x0 + dx - 1) // dx if width > x0 else 0
+        ph = (height - y0 + dy - 1) // dy if height > y0 else 0
+        if pw <= 0 or ph <= 0:
+            continue
+        for y in range(ph):
+            # Mix valid RFC 2083 filter types (0=None, 2=Up) across rows
+            ftype = 0 if y == 0 else 2
+            raw.append(ftype)
+            raw.extend((b"\xd8\xcc\xb8" if y == 0 else b"\x00\x00\x00") * pw)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 1)
+    return b"\x89PNG\r\n\x1a\n" + _png_pack_chunk(b"IHDR", ihdr) + _png_pack_chunk(b"IDAT", zlib.compress(bytes(raw))) + _png_pack_chunk(b"IEND", b"")
+
+
+def _make_palette_png(width: int, height: int, plte_entries: int = 4, pixel_idx: int = 1, bit_depth: int = 8) -> bytes:
+    """Create a color_type=3 indexed PNG (valid when pixel_idx < plte_entries, invalid index when pixel_idx >= plte_entries)."""
+    import struct
+    import zlib
+
+    ihdr = struct.pack(">IIBBBBB", width, height, bit_depth, 3, 0, 0, 0)
+    plte = b"".join(bytes([(i * 40) & 0xFF, (i * 70) & 0xFF, (i * 90) & 0xFF]) for i in range(plte_entries))
+    row_data = bytes([pixel_idx & 0xFF]) * width if bit_depth == 8 else b"\x00" * ((width * bit_depth + 7) // 8)
+    raw = (b"\x00" + row_data) * height
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_pack_chunk(b"IHDR", ihdr)
+        + _png_pack_chunk(b"PLTE", plte)
+        + _png_pack_chunk(b"IDAT", zlib.compress(raw))
+        + _png_pack_chunk(b"IEND", b"")
+    )
+
+
+def _make_noncontiguous_idat_png(width: int, height: int) -> bytes:
+    """Create an invalid PNG with a valid tEXt chunk inserted between two IDAT chunks (violates RFC 2083 contiguous IDAT)."""
+    import struct
+    import zlib
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    zdata = zlib.compress((b"\x00" + (b"\xd8\xcc\xb8" * width)) * height)
+    mid = max(1, len(zdata) // 2)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_pack_chunk(b"IHDR", ihdr)
+        + _png_pack_chunk(b"IDAT", zdata[:mid])
+        + _png_pack_chunk(b"tEXt", b"Comment\x00split")
+        + _png_pack_chunk(b"IDAT", zdata[mid:])
+        + _png_pack_chunk(b"IEND", b"")
+    )
+
+
 def _write_synthetic_pptx(dest: Path, slide_xml: str, png_bytes: bytes | None = None) -> None:
     import zipfile
 
@@ -1670,6 +1770,36 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
         fp_fake.unlink()
         if r_v2_fk.returncode == 0 or "V2_SAMPLE_PHOTO_INVALID" not in r_v2_fk.stdout or "无损 PNG" not in r_v2_fk.stdout:
             raise AssertionError(f"Patch D (P0-N06) 假 {fake_name} 未被 V2 T08 拒绝或缺少转 PNG 提示: {r_v2_fk.stdout}")
+
+    # Patch E (RFC 2083 strict PNG decode): mutated IHDR (compression=1/filter=1/interlace=2), bad scanline filter=5,
+    # non-contiguous IDAT & out-of-range PLTE index MUST block V2 T08; valid Adam7 & palette PNG MUST pass
+    base_320_v2 = _make_tiny_png(320, 240)
+    sr_file.write_text(json.dumps({
+        "skuCode": "SKU-ER-001", "revision": "R1.0", "measuredWeightG": 3.92,
+        "fitCheckPassed": True, "wearTestSummary": "耳针顺滑佩戴轻盈无压痕",
+        "samplePhotos": ["04-3d-cad/SKU-ER-001/sample_t08.png"],
+    }, ensure_ascii=False), encoding="utf-8")
+    for bad_lbl, bad_png in (
+        ("compression_method=1", _mutate_png_ihdr(base_320_v2, compression=1)),
+        ("filter_method=1", _mutate_png_ihdr(base_320_v2, filter_method=1)),
+        ("interlace_method=2", _mutate_png_ihdr(base_320_v2, interlace=2)),
+        ("row0_filter=5", _make_bad_first_filter_png(320, 240, bad_filter=5)),
+        ("noncontiguous_IDAT", _make_noncontiguous_idat_png(32, 24)),
+        ("plte_index_oob", _make_palette_png(16, 16, plte_entries=4, pixel_idx=4)),
+    ):
+        (pb_proj / "04-3d-cad/SKU-ER-001/sample_t08.png").write_bytes(bad_png)
+        r_v2_pe = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "3d-prototyping", "--prototype-variant", "v2_sample_return", "--tech-pack", str(er_tp_f), "--audit-report", str(real_audit_f), "--mode", "final", "--json", cwd=ctx.sandbox)
+        if r_v2_pe.returncode == 0 or "V2_SAMPLE_PHOTO_INVALID" not in r_v2_pe.stdout:
+            raise AssertionError(f"Patch E RFC 2083 畸形 PNG ({bad_lbl}) 未被 V2 T08 阻断: {r_v2_pe.stdout}")
+    for ok_lbl, ok_png in (
+        ("valid_Adam7_interlace1", _make_adam7_rgb_png(32, 24)),
+        ("valid_palette_ct3", _make_palette_png(32, 24, plte_entries=4, pixel_idx=3)),
+    ):
+        (pb_proj / "04-3d-cad/SKU-ER-001/sample_t08.png").write_bytes(ok_png)
+        r_v2_ok_pe = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "3d-prototyping", "--prototype-variant", "v2_sample_return", "--tech-pack", str(er_tp_f), "--audit-report", str(real_audit_f), "--mode", "final", "--json", cwd=ctx.sandbox)
+        if r_v2_ok_pe.returncode != 0:
+            raise AssertionError(f"Patch E 合法 RFC 2083 PNG ({ok_lbl}) 在 V2 T08 被误杀: {r_v2_ok_pe.stdout}")
+
     (pb_proj / "04-3d-cad/SKU-ER-001/sample_t08.png").write_bytes(orig_sample_t08)
     sr_file.write_text(json.dumps({
         "skuCode": "SKU-ER-001", "revision": "R1.0", "measuredWeightG": 3.92,
@@ -3978,6 +4108,45 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         if r_rsfk.returncode == 0 or "RATIO_SPEC_IMAGE_INVALID" not in r_rsfk.stdout or "无损 PNG" not in r_rsfk.stdout:
             raise AssertionError(f"Patch D (P0-N06) 假 {fk_fname} 绕过 audit_proportion 或缺转 PNG 提示: {r_rsfk.stdout}")
 
+    # Patch E (RFC 2083 strict PNG decode): mutated IHDR, bad first scanline filter=5, non-contiguous IDAT & OOB PLTE
+    # MUST be rejected by audit_proportion; valid Adam7 (interlace=1) & palette (color_type=3) PNG MUST pass
+    base_320_15 = _make_tiny_png(320, 240)
+    patch_e_bad_pngs = (
+        ("comp1.png", _mutate_png_ihdr(base_320_15, compression=1)),
+        ("filt1.png", _mutate_png_ihdr(base_320_15, filter_method=1)),
+        ("inter2.png", _mutate_png_ihdr(base_320_15, interlace=2)),
+        ("row0_filt5.png", _make_bad_first_filter_png(320, 240, bad_filter=5)),
+        ("noncontig_idat.png", _make_noncontiguous_idat_png(320, 240)),
+        ("plte_oob.png", _make_palette_png(320, 240, plte_entries=4, pixel_idx=4)),
+    )
+    for pe_name, pe_bytes in patch_e_bad_pngs:
+        pe_p = ctx.sandbox / f"pe_prop_{pe_name}"
+        pe_p.write_bytes(pe_bytes)
+        rs_pe = ctx.sandbox / f"ratio_pe_{pe_name}.json"
+        rs_pe.write_text(json.dumps({
+            "skuCode": "SKU-RG-001", "anatomyRef": "ring_finger", "projectionAxis": "W",
+            "measuredRatio": 1.32, "measuredProductPx": 264, "measuredRefPx": 200,
+            "imageSha256": hashlib.sha256(pe_bytes).hexdigest(),
+        }), encoding="utf-8")
+        r_pe = run_py(media_cli, "--tech-pack", str(tpl_tp), "--ratio-spec", str(rs_pe), "--ratio-image", str(pe_p), "--json", cwd=ctx.sandbox)
+        if r_pe.returncode == 0 or "RATIO_SPEC_IMAGE_INVALID" not in r_pe.stdout:
+            raise AssertionError(f"Patch E RFC 2083 畸形 PNG ({pe_name}) 绕过 audit_proportion: {r_pe.stdout}")
+    for ok_name, ok_bytes in (
+        ("adam7_ok.png", _make_adam7_rgb_png(320, 240)),
+        ("palette_ok.png", _make_palette_png(320, 240, plte_entries=4, pixel_idx=3)),
+    ):
+        ok_p = ctx.sandbox / f"pe_prop_{ok_name}"
+        ok_p.write_bytes(ok_bytes)
+        rs_ok_pe = ctx.sandbox / f"ratio_pe_{ok_name}.json"
+        rs_ok_pe.write_text(json.dumps({
+            "skuCode": "SKU-RG-001", "anatomyRef": "ring_finger", "projectionAxis": "W",
+            "measuredRatio": 1.32, "measuredProductPx": 264, "measuredRefPx": 200,
+            "imageSha256": hashlib.sha256(ok_bytes).hexdigest(),
+        }), encoding="utf-8")
+        r_ok_pe = run_py(media_cli, "--tech-pack", str(tpl_tp), "--ratio-spec", str(rs_ok_pe), "--ratio-image", str(ok_p), "--json", cwd=ctx.sandbox)
+        if r_ok_pe.returncode != 0:
+            raise AssertionError(f"Patch E 合法 RFC 2083 PNG ({ok_name}) 在 audit_proportion 被误杀: {r_ok_pe.stdout}")
+
     # P0-24: fake deliverable pack blocked under --formal-deliverables; real formal pack passes
     fake_deliv = ctx.sandbox / "fake-deliv"
     for rel in ("03-design/SKU-RG-001", "DELIVERABLES/01-全套汇报PPT", "DELIVERABLES/02-给工厂起版包", "DELIVERABLES/03-给品牌与宣发包", "DELIVERABLES/04-视觉与视频资产包"):
@@ -4173,12 +4342,25 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     if r_qa_conf.returncode == 0 or "DELIVERABLE_PPTX_QA_CONFLICT" not in r_qa_conf.stdout:
         raise AssertionError(f"P0-N02 同目标多份冲突 QA 报告未被阻断: {r_qa_conf.stdout}")
 
-    # Patch D (P0-N02): live L1 static QA blocks (a) swapped bad PPTX with synchronized forged pptxSha256 & passed=true,
-    # and (b) tampered qa-report with passed=true, errorCount=0 but residual errors[]
+    # Patch D & Patch E (P0-N02): live L1 static QA blocks (a) swapped bad PPTX ("[UNKNOWN] 全网第一") with synchronized forged pptxSha256 & passed=true,
+    # and (b) real failed QA report tampered to passed=true, errorCount=0 while keeping its real failure errors[]
+    qa_cli_15 = jwl_dir / "scripts/jewelry_deck_qa.py"
     ppt0_path = real_deliv / "DELIVERABLES/01-全套汇报PPT" / six_formal_names[0]
+    plan0_path = real_deliv / "07-deck/market-research/deck-plan.json"
     qa0_path = real_deliv / "07-deck/market-research/qa-report.json"
     orig_qa0_txt = qa0_path.read_text(encoding="utf-8")
-    _write_synthetic_pptx(ppt0_path, _real_slide_xml("国家级 TBD 偷换违规稿"))
+    _write_synthetic_pptx(ppt0_path, _real_slide_xml("[UNKNOWN] 全网第一"))
+    r_real_fail_qa = run_py(qa_cli_15, "--pptx", str(ppt0_path), "--plan", str(plan0_path), "--json", cwd=ctx.sandbox)
+    real_fail_qa = json.loads(r_real_fail_qa.stdout)
+    if (
+        r_real_fail_qa.returncode == 0
+        or real_fail_qa.get("passed") is not False
+        or not real_fail_qa.get("errors")
+        or not any("PLACEHOLDER_REMAINING" in str(e) for e in real_fail_qa["errors"])
+        or not any("AD_LAW_FORBIDDEN_TERM" in str(e) for e in real_fail_qa["errors"])
+    ):
+        raise AssertionError(f"Patch E 违规 PPTX ([UNKNOWN] 全网第一) 未产出预期真实失败 QA 报告: {real_fail_qa}")
+
     forged_qa0 = json.loads(orig_qa0_txt)
     forged_qa0["pptxSha256"] = hashlib.sha256(ppt0_path.read_bytes()).hexdigest()
     forged_qa0["passed"] = True
@@ -4189,17 +4371,18 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     ppt0_path.write_bytes(orig_ppt0)
     qa0_path.write_text(orig_qa0_txt, encoding="utf-8")
     if r_qa_live.returncode == 0 or "DELIVERABLE_PPTX_QA_LIVE_FAILED" not in r_qa_live.stdout:
-        raise AssertionError(f"Patch D (P0-N02) 同步伪造 pptxSha256 放行违规 PPTX 未被实时 L1 QA 拦下: {r_qa_live.stdout}")
+        raise AssertionError(f"Patch D/E (P0-N02) 换稿 [UNKNOWN] 全网第一 并同步伪造 pptxSha256 未被实时 L1 QA 拦下: {r_qa_live.stdout}")
 
-    residual_qa0 = json.loads(orig_qa0_txt)
-    residual_qa0["passed"] = True
-    residual_qa0["errorCount"] = 0
-    residual_qa0["errors"] = ["[AD_LAW_FORBIDDEN_TERM] 残留违禁词"]
-    qa0_path.write_text(json.dumps(residual_qa0, ensure_ascii=False), encoding="utf-8")
+    # Tamper the REAL failed QA report to passed=true, errorCount=0 (preserving its real failure errors[] list)
+    tampered_real_qa0 = dict(real_fail_qa)
+    tampered_real_qa0["pptxSha256"] = hashlib.sha256(orig_ppt0).hexdigest()
+    tampered_real_qa0["passed"] = True
+    tampered_real_qa0["errorCount"] = 0
+    qa0_path.write_text(json.dumps(tampered_real_qa0, ensure_ascii=False), encoding="utf-8")
     r_qa_res = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
     qa0_path.write_text(orig_qa0_txt, encoding="utf-8")
     if r_qa_res.returncode == 0 or "DELIVERABLE_PPTX_QA_INVALID" not in r_qa_res.stdout:
-        raise AssertionError(f"Patch D (P0-N02) 篡改 passed=true,errorCount=0 但残留 errors[] 未被拦截: {r_qa_res.stdout}")
+        raise AssertionError(f"Patch D/E (P0-N02) 真实失败 QA 报告篡改 passed=true,errorCount=0（保留真实错误列表）未被拦截: {r_qa_res.stdout}")
 
     # Patch C (P0-N08): bare 6 true without evidence reports, forged gate-report on thin-wall/missing-field tech pack & stale techPackSha256 MUST block
     orig_gate_txt = (deliv_cad_dir / "gate-report.json").read_text(encoding="utf-8")
@@ -4554,6 +4737,29 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         or jf_jpg_j["checks"]["scan_jobs"]["statusCounts"]["APPROVED"] != 0
     ):
         raise AssertionError(f"Patch D (P0-N06) 21 字节无扫描假 JPEG 在 --scan-jobs 未被拒审: {r_jf_jpg.stdout}")
+
+    # Patch E (RFC 2083 strict PNG decode): mutated IHDR (compression=1/filter=1/interlace=2) & bad row0 filter=5
+    # MUST be AUDIT_FAILED (never APPROVED) in --scan-jobs even with synchronized SHA-256 & humanReview
+    for pe_jname, pe_jbytes in patch_e_bad_pngs[:4]:
+        (jf1 / "03-人工回传/wear.png").write_bytes(pe_jbytes)
+        sha_pej = hashlib.sha256(pe_jbytes).hexdigest()
+        (jf1 / "ratio-spec.json").write_text(json.dumps({
+            "skuCode": "SKU-RG-001", "anatomyRef": "ring_finger", "projectionAxis": "W",
+            "measuredRatio": 1.32, "measuredProductPx": 264, "measuredRefPx": 200, "imageSha256": sha_pej,
+        }), encoding="utf-8")
+        (jf1 / "job.json").write_text(json.dumps({
+            "jobId": "JOB-FAKE-1B", "skuCode": "SKU-RG-001", "jobType": "wearing_shot", "version": "v1",
+            "techPackPath": "04-3d-cad/SKU-RG-001/stl/FACTORY_TECH_PACK.json",
+            "humanReview": {"approved": True, "reviewer": "王总", "reviewedDate": "2026-12-30", "returnedAssetSha256": sha_pej, "jobVersion": "v1"},
+        }), encoding="utf-8")
+        r_jf_pe = run_py(media_cli, "--scan-jobs", str(j_fakeimg), "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
+        jf_pe_j = json.loads(r_jf_pe.stdout)
+        if (
+            r_jf_pe.returncode == 0
+            or "JOB_RETURNED_IMAGE_INVALID" not in r_jf_pe.stdout
+            or jf_pe_j["checks"]["scan_jobs"]["statusCounts"]["APPROVED"] != 0
+        ):
+            raise AssertionError(f"Patch E RFC 2083 畸形 PNG ({pe_jname}) 在 --scan-jobs 未被拒审: {r_jf_pe.stdout}")
 
     # Decision 3A pixel > image diagonal check (16x16 PNG diagonal ~22.6px < 264px)
     (jf1 / "03-人工回传/wear.png").write_bytes(p_rgok.read_bytes())

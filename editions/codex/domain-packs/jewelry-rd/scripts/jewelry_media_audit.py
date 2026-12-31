@@ -1789,6 +1789,25 @@ def audit_video(
     }
 
 
+_PNG_ALLOWED_BIT_DEPTHS: dict[int, tuple[int, ...]] = {
+    0: (1, 2, 4, 8, 16),
+    2: (8, 16),
+    3: (1, 2, 4, 8),
+    4: (8, 16),
+    6: (8, 16),
+}
+_PNG_CHANNELS: dict[int, int] = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+_PNG_ADAM7_PASSES: tuple[tuple[int, int, int, int], ...] = (
+    (0, 0, 8, 8),
+    (4, 0, 8, 8),
+    (0, 4, 4, 8),
+    (2, 0, 4, 4),
+    (0, 2, 2, 4),
+    (1, 0, 2, 2),
+    (0, 1, 1, 2),
+)
+
+
 def _paeth_predictor(a: int, b: int, c: int) -> int:
     p = a + b - c
     pa = abs(p - a)
@@ -1801,9 +1820,86 @@ def _paeth_predictor(a: int, b: int, c: int) -> int:
     return c
 
 
+def _unfilter_png_scanline(raw_row: bytearray, prev_row: bytearray, filter_bpp: int, path: Path | str) -> bytearray:
+    ftype = raw_row[0]
+    cur = bytearray(raw_row[1:])
+    stride = len(cur)
+    if ftype == 0:
+        return cur
+    if ftype == 1:
+        for i in range(filter_bpp, stride):
+            cur[i] = (cur[i] + cur[i - filter_bpp]) & 0xFF
+        return cur
+    if ftype == 2:
+        for i in range(stride):
+            cur[i] = (cur[i] + prev_row[i]) & 0xFF
+        return cur
+    if ftype == 3:
+        for i in range(stride):
+            left = cur[i - filter_bpp] if i >= filter_bpp else 0
+            cur[i] = (cur[i] + ((left + prev_row[i]) >> 1)) & 0xFF
+        return cur
+    if ftype == 4:
+        for i in range(stride):
+            left = cur[i - filter_bpp] if i >= filter_bpp else 0
+            up = prev_row[i]
+            ul = prev_row[i - filter_bpp] if i >= filter_bpp else 0
+            cur[i] = (cur[i] + _paeth_predictor(left, up, ul)) & 0xFF
+        return cur
+    raise ValueError(f"不支持的 PNG 行滤波器类型 {ftype}：{path}")
+
+
+def _validate_png_palette_indices(row: bytearray, width: int, bit_depth: int, plte_entries: int, path: Path | str) -> None:
+    if bit_depth == 8:
+        for i in range(width):
+            if row[i] >= plte_entries:
+                raise ValueError(f"PNG 调色板像素索引越界（idx={row[i]} >= {plte_entries}）：{path}")
+        return
+    if bit_depth == 4:
+        px = 0
+        for b in row:
+            if px < width:
+                v = (b >> 4) & 0x0F
+                if v >= plte_entries:
+                    raise ValueError(f"PNG 调色板像素索引越界（idx={v} >= {plte_entries}）：{path}")
+                px += 1
+            if px < width:
+                v = b & 0x0F
+                if v >= plte_entries:
+                    raise ValueError(f"PNG 调色板像素索引越界（idx={v} >= {plte_entries}）：{path}")
+                px += 1
+        return
+    if bit_depth == 2:
+        px = 0
+        for b in row:
+            for shift in (6, 4, 2, 0):
+                if px >= width:
+                    return
+                v = (b >> shift) & 0x03
+                if v >= plte_entries:
+                    raise ValueError(f"PNG 调色板像素索引越界（idx={v} >= {plte_entries}）：{path}")
+                px += 1
+        return
+    if bit_depth == 1:
+        px = 0
+        for b in row:
+            for shift in (7, 6, 5, 4, 3, 2, 1, 0):
+                if px >= width:
+                    return
+                v = (b >> shift) & 0x01
+                if v >= plte_entries:
+                    raise ValueError(f"PNG 调色板像素索引越界（idx={v} >= {plte_entries}）：{path}")
+                px += 1
+        return
+    raise ValueError(f"不支持的调色板位深 {bit_depth}：{path}")
+
+
 class PngRgbaStream:
-    """Pure Python stdlib streaming 8-bit PNG row decoder with chunk CRC-32 validation,
-    dimension caps, bounded `zlib.decompressobj()` anti-bomb decoding & full RGBA preservation.
+    """Pure Python stdlib strict RFC 2083 PNG validator & streaming 8-bit RGBA row decoder.
+    `verify_full()` validates every RFC 2083 legal (color_type, bit_depth), PLTE bounds, contiguous IDAT,
+    zero-length IEND with no trailing bytes, bounded streaming zlib EOF, and full scanline unfiltering
+    (interlace=0 and Adam7 interlace=1).
+    `iter_rows_rgba()` preserves the 8-bit non-interlaced grayscale/RGB/RGBA constraint for `audit_hard_mask()`.
     Supports both Path and raw bytes input.
     """
 
@@ -1814,7 +1910,12 @@ class PngRgbaStream:
         self.height = 0
         self.bit_depth = 0
         self.color_type = 0
+        self.compression_method = 0
+        self.filter_method = 0
         self.interlace = 0
+        self.plte_entries = 0
+        self.bits_per_pixel = 0
+        self.filter_bpp = 0
         self.bpp = 0
         self.stride = 0
         self.has_alpha = False
@@ -1837,6 +1938,9 @@ class PngRgbaStream:
             raise ValueError(f"非标准 PNG 文件（长度过短）：{self.path}")
         saw_ihdr = False
         saw_iend = False
+        saw_plte = False
+        idat_state = 0  # 0=before IDAT, 1=in contiguous IDAT run, 2=after IDAT run
+        end_pos = 0
         with self._open_stream() as fh:
             sig = fh.read(8)
             if sig != b"\x89PNG\r\n\x1a\n":
@@ -1854,22 +1958,48 @@ class PngRgbaStream:
                 if data_pos + length + 4 > file_size:
                     raise ValueError(f"PNG chunk 长度越界截断 ({ctype!r}, len={length})：{self.path}")
                 crc_calc = zlib.crc32(ctype)
-                if ctype == b"IHDR":
-                    if saw_ihdr:
-                        raise ValueError(f"PNG 含重复 IHDR：{self.path}")
-                    payload = fh.read(length)
+                if not saw_ihdr:
+                    if ctype != b"IHDR":
+                        raise ValueError(f"PNG 首块必须为 IHDR：{self.path}")
+                    if length != 13:
+                        raise ValueError(f"PNG IHDR 长度必须严格为 13（当前 {length}）：{self.path}")
+                    payload = fh.read(13)
                     crc_calc = zlib.crc32(payload, crc_calc)
-                    if length < 13:
-                        raise ValueError(f"PNG IHDR 长度不足：{self.path}")
-                    self.width, self.height, self.bit_depth, self.color_type, _, _, self.interlace = struct.unpack(
-                        ">IIBBBBB", payload[:13]
-                    )
+                    (
+                        self.width,
+                        self.height,
+                        self.bit_depth,
+                        self.color_type,
+                        self.compression_method,
+                        self.filter_method,
+                        self.interlace,
+                    ) = struct.unpack(">IIBBBBB", payload)
                     saw_ihdr = True
                 else:
-                    if not saw_ihdr:
-                        raise ValueError(f"PNG 首块必须为 IHDR：{self.path}")
+                    if ctype == b"IHDR":
+                        raise ValueError(f"PNG 含重复 IHDR：{self.path}")
                     if ctype == b"IDAT":
+                        if idat_state == 2:
+                            raise ValueError(f"PNG IDAT 块必须连续（禁止中间插入其他块）：{self.path}")
+                        idat_state = 1
                         self._idat_spans.append((data_pos, length))
+                    else:
+                        if idat_state == 1:
+                            idat_state = 2
+                        if ctype == b"PLTE":
+                            if saw_plte:
+                                raise ValueError(f"PNG 含重复 PLTE：{self.path}")
+                            if idat_state != 0:
+                                raise ValueError(f"PNG PLTE 必须位于首个 IDAT 之前：{self.path}")
+                            if self.color_type in (0, 4):
+                                raise ValueError(f"PNG 灰度类型 color_type={self.color_type} 禁止包含 PLTE：{self.path}")
+                            if length < 3 or length > 768 or (length % 3) != 0:
+                                raise ValueError(f"PNG PLTE 长度非法（须为 3..768 且为 3 的倍数，当前 {length}）：{self.path}")
+                            self.plte_entries = length // 3
+                            saw_plte = True
+                        elif ctype == b"IEND":
+                            if length != 0:
+                                raise ValueError(f"PNG IEND 长度必须为 0（当前 {length}）：{self.path}")
                     rem = length
                     while rem > 0:
                         blk = fh.read(min(rem, 65536))
@@ -1881,32 +2011,156 @@ class PngRgbaStream:
                 expected_crc = struct.unpack(">I", crc_raw)[0]
                 if (crc_calc & 0xFFFFFFFF) != expected_crc:
                     raise ValueError(f"PNG chunk {ctype.decode('ascii', errors='replace')} CRC-32 校验失败：{self.path}")
+                end_pos = fh.tell()
                 if ctype == b"IEND":
                     saw_iend = True
+                    if end_pos != file_size:
+                        raise ValueError(f"PNG IEND 后存在 {file_size - end_pos} 字节多余尾数据：{self.path}")
                     break
 
         if not saw_ihdr or not saw_iend or not self._idat_spans:
             raise ValueError(f"PNG 缺少必要块（IHDR/IDAT/IEND）：{self.path}")
+        if end_pos != file_size:
+            raise ValueError(f"PNG 文件尾存在未消费多余字节：{self.path}")
         if self.width <= 0 or self.height <= 0 or self.width > MAX_PNG_DIM or self.height > MAX_PNG_DIM:
             raise ValueError(f"PNG 尺寸非法或超上限 ({self.width}x{self.height})：{self.path}")
         if self.width * self.height > MAX_PNG_PIXELS:
             raise ValueError(f"PNG 总像素超上限 ({self.width}x{self.height})：{self.path}")
-        if self.bit_depth != 8 or self.interlace != 0:
-            raise ValueError(f"仅支持 8-bit 非隔行 PNG（当前 bit_depth={self.bit_depth}, interlace={self.interlace}）：{self.path}")
-        bpp_map = {0: 1, 2: 3, 4: 2, 6: 4}
-        if self.color_type not in bpp_map:
-            raise ValueError(f"仅支持灰度/灰+透明/RGB/RGBA PNG（当前 color_type={self.color_type}）：{self.path}")
-        self.bpp = bpp_map[self.color_type]
-        self.stride = self.width * self.bpp
+        if self.compression_method != 0:
+            raise ValueError(f"PNG IHDR compression_method 非法（须为 0，当前 {self.compression_method}）：{self.path}")
+        if self.filter_method != 0:
+            raise ValueError(f"PNG IHDR filter_method 非法（须为 0，当前 {self.filter_method}）：{self.path}")
+        if self.interlace not in (0, 1):
+            raise ValueError(f"PNG IHDR interlace_method 非法（须为 0 或 1，当前 {self.interlace}）：{self.path}")
+        if self.color_type not in _PNG_ALLOWED_BIT_DEPTHS or self.bit_depth not in _PNG_ALLOWED_BIT_DEPTHS[self.color_type]:
+            raise ValueError(
+                f"PNG IHDR (color_type={self.color_type}, bit_depth={self.bit_depth}) 不符合 RFC 2083 规范：{self.path}"
+            )
+        if self.color_type == 3:
+            if not saw_plte:
+                raise ValueError(f"PNG 索引色图像（color_type=3）缺少必需的 PLTE 调色板块：{self.path}")
+            if self.plte_entries > (1 << self.bit_depth):
+                raise ValueError(
+                    f"PNG PLTE 条目数 {self.plte_entries} 超过位深 {self.bit_depth} 上限：{self.path}"
+                )
+
+        self.bits_per_pixel = _PNG_CHANNELS[self.color_type] * self.bit_depth
+        self.filter_bpp = max(1, (self.bits_per_pixel + 7) // 8)
         self.has_alpha = self.color_type in (4, 6)
+        if self.bit_depth == 8 and self.interlace == 0 and self.color_type in (0, 2, 4, 6):
+            self.bpp = _PNG_CHANNELS[self.color_type]
+            self.stride = self.width * self.bpp
 
     def verify_full(self) -> None:
-        """Consume every scanline and force full zlib EOF + trailing-byte integrity validation."""
-        for _ in self.iter_rows_rgba():
-            pass
+        """Strictly decode every RFC 2083 scanline (interlace=0 or Adam7 interlace=1),
+        unfilter every row, validate palette indices for color_type=3, and enforce zlib EOF integrity.
+        """
+        if self.interlace == 0:
+            passes = [(self.width, self.height)]
+        else:
+            passes = []
+            for x0, y0, dx, dy in _PNG_ADAM7_PASSES:
+                pw = (self.width - x0 + dx - 1) // dx if self.width > x0 else 0
+                ph = (self.height - y0 + dy - 1) // dy if self.height > y0 else 0
+                if pw > 0 and ph > 0:
+                    passes.append((pw, ph))
+
+        pass_idx = 0
+        row_in_pass = 0
+        cur_pw, cur_ph = passes[0]
+        cur_row_data_len = (cur_pw * self.bits_per_pixel + 7) // 8
+        cur_scanline_len = 1 + cur_row_data_len
+        prev_row = bytearray(cur_row_data_len)
+        done_passes = False
+        filter_bpp = self.filter_bpp
+
+        def _consume_buf(buf: bytearray) -> None:
+            nonlocal pass_idx, row_in_pass, cur_pw, cur_ph, cur_row_data_len, cur_scanline_len, prev_row, done_passes
+            while not done_passes and len(buf) >= cur_scanline_len:
+                raw_row = buf[:cur_scanline_len]
+                del buf[:cur_scanline_len]
+                unfiltered = _unfilter_png_scanline(raw_row, prev_row, filter_bpp, self.path)
+                if self.color_type == 3:
+                    _validate_png_palette_indices(unfiltered, cur_pw, self.bit_depth, self.plte_entries, self.path)
+                prev_row = unfiltered
+                row_in_pass += 1
+                if row_in_pass == cur_ph:
+                    pass_idx += 1
+                    row_in_pass = 0
+                    if pass_idx == len(passes):
+                        done_passes = True
+                        break
+                    cur_pw, cur_ph = passes[pass_idx]
+                    cur_row_data_len = (cur_pw * self.bits_per_pixel + 7) // 8
+                    cur_scanline_len = 1 + cur_row_data_len
+                    prev_row = bytearray(cur_row_data_len)
+            if done_passes and len(buf) > 0:
+                raise ValueError(f"PNG IDAT 解压字节超出预期（多出像素数据）：{self.path}")
+
+        decomp = zlib.decompressobj()
+        buf = bytearray()
+        with self._open_stream() as fh:
+            for span_idx, (offset, length) in enumerate(self._idat_spans):
+                if decomp.eof and length > 0:
+                    raise ValueError(f"PNG IDAT 在 zlib 结束标记后含多余压缩块：{self.path}")
+                fh.seek(offset)
+                rem = length
+                while rem > 0 or decomp.unconsumed_tail:
+                    if decomp.eof:
+                        raise ValueError(f"PNG IDAT 在 zlib 结束标记后含多余压缩尾数据：{self.path}")
+                    if decomp.unconsumed_tail:
+                        chunk_in = decomp.unconsumed_tail
+                    else:
+                        chunk_in = fh.read(min(rem, 16384))
+                        rem -= len(chunk_in)
+                    need = 1 if done_passes else max(1, cur_scanline_len - len(buf))
+                    try:
+                        piece = decomp.decompress(chunk_in, need)
+                    except zlib.error as exc:
+                        raise ValueError(f"PNG IDAT zlib 解压失败：{exc} ({self.path})") from exc
+                    if piece:
+                        if done_passes:
+                            raise ValueError(f"PNG IDAT 解压字节超出预期（多出像素行）：{self.path}")
+                        buf.extend(piece)
+                        _consume_buf(buf)
+                    if decomp.eof:
+                        if decomp.unused_data or decomp.unconsumed_tail or rem > 0:
+                            raise ValueError(f"PNG IDAT zlib 流结束后存在多余尾数据：{self.path}")
+                        for _, next_len in self._idat_spans[span_idx + 1 :]:
+                            if next_len > 0:
+                                raise ValueError(f"PNG IDAT zlib 流结束后存在多余 IDAT 尾块：{self.path}")
+                        break
+            try:
+                while not decomp.eof:
+                    need = 1 if done_passes else max(1, cur_scanline_len - len(buf))
+                    tail = decomp.flush(need)
+                    if not tail:
+                        break
+                    if done_passes:
+                        raise ValueError(f"PNG IDAT 解压尾部超出预期：{self.path}")
+                    buf.extend(tail)
+                    _consume_buf(buf)
+                extra_tail = decomp.flush(1)
+                if extra_tail:
+                    raise ValueError(f"PNG IDAT 解压尾部超出预期：{self.path}")
+            except zlib.error as exc:
+                raise ValueError(f"PNG IDAT zlib 尾部 flush 失败：{exc} ({self.path})") from exc
+
+        if not done_passes or len(buf) != 0 or not decomp.eof or bool(decomp.unconsumed_tail) or bool(decomp.unused_data):
+            raise ValueError(
+                f"PNG IDAT 解压完整性校验失败（done_passes={done_passes}, 残留 {len(buf)}B, "
+                f"eof={decomp.eof}, unused={len(decomp.unused_data)}B）：{self.path}"
+            )
 
     def iter_rows_rgba(self):
-        """Yield one decoded RGBA bytearray(width * 4) per scanline using bounded streaming zlib."""
+        """Yield one decoded RGBA bytearray(width * 4) per scanline using bounded streaming zlib.
+        Strictly enforces 8-bit non-interlaced grayscale/RGB/RGBA for `audit_hard_mask()` pixel comparison.
+        """
+        if self.bit_depth != 8 or self.interlace != 0 or self.color_type not in (0, 2, 4, 6):
+            raise ValueError(
+                f"仅支持 8-bit 非隔行灰度/灰+透明/RGB/RGBA PNG 进行逐像素 Hard Mask 对比"
+                f"（当前 color_type={self.color_type}, bit_depth={self.bit_depth}, interlace={self.interlace}）：{self.path}"
+            )
         row_bytes_need = 1 + self.stride
         decomp = zlib.decompressobj()
         buf = bytearray()
@@ -1918,28 +2172,7 @@ class PngRgbaStream:
 
         def _unfilter_and_to_rgba(raw_row: bytearray) -> bytearray:
             nonlocal prev_row
-            ftype = raw_row[0]
-            cur = bytearray(raw_row[1:])
-            if ftype == 0:
-                pass
-            elif ftype == 1:
-                for i in range(bpp, stride):
-                    cur[i] = (cur[i] + cur[i - bpp]) & 0xFF
-            elif ftype == 2:
-                for i in range(stride):
-                    cur[i] = (cur[i] + prev_row[i]) & 0xFF
-            elif ftype == 3:
-                for i in range(stride):
-                    left = cur[i - bpp] if i >= bpp else 0
-                    cur[i] = (cur[i] + ((left + prev_row[i]) >> 1)) & 0xFF
-            elif ftype == 4:
-                for i in range(stride):
-                    left = cur[i - bpp] if i >= bpp else 0
-                    up = prev_row[i]
-                    ul = prev_row[i - bpp] if i >= bpp else 0
-                    cur[i] = (cur[i] + _paeth_predictor(left, up, ul)) & 0xFF
-            else:
-                raise ValueError(f"不支持的 PNG 行滤波器类型 {ftype}：{self.path}")
+            cur = _unfilter_png_scanline(raw_row, prev_row, bpp, self.path)
             prev_row = cur
             if ctype == 6:
                 return cur
@@ -1978,43 +2211,44 @@ class PngRgbaStream:
                     raise ValueError(f"PNG IDAT 在 zlib 结束标记后含多余压缩块：{self.path}")
                 fh.seek(offset)
                 rem = length
-                while rem > 0:
+                while rem > 0 or decomp.unconsumed_tail:
                     if decomp.eof:
                         raise ValueError(f"PNG IDAT 在 zlib 结束标记后含多余压缩尾数据：{self.path}")
-                    compressed = fh.read(min(rem, 16384))
-                    rem -= len(compressed)
-                    pending = compressed
-                    while pending or decomp.unconsumed_tail:
-                        need = max(1, row_bytes_need - len(buf))
-                        try:
-                            chunk_in = pending if pending else decomp.unconsumed_tail
-                            pending = b""
-                            piece = decomp.decompress(chunk_in, need)
-                        except zlib.error as exc:
-                            raise ValueError(f"PNG IDAT zlib 解压失败：{exc} ({self.path})") from exc
-                        if piece:
-                            buf.extend(piece)
-                        while len(buf) >= row_bytes_need:
-                            if rows_yielded >= self.height:
-                                raise ValueError(f"PNG IDAT 解压字节超出预期（多出像素行）：{self.path}")
-                            raw_r = buf[:row_bytes_need]
-                            del buf[:row_bytes_need]
-                            rows_yielded += 1
-                            yield _unfilter_and_to_rgba(raw_r)
-                        if decomp.eof:
-                            if decomp.unused_data or decomp.unconsumed_tail or rem > 0:
-                                raise ValueError(f"PNG IDAT zlib 流结束后存在多余尾数据：{self.path}")
-                            for _, next_len in self._idat_spans[span_idx + 1 :]:
-                                if next_len > 0:
-                                    raise ValueError(f"PNG IDAT zlib 流结束后存在多余 IDAT 尾块：{self.path}")
-                            break
-                        if not decomp.unconsumed_tail:
-                            break
+                    if decomp.unconsumed_tail:
+                        chunk_in = decomp.unconsumed_tail
+                    else:
+                        chunk_in = fh.read(min(rem, 16384))
+                        rem -= len(chunk_in)
+                    need = 1 if rows_yielded >= self.height else max(1, row_bytes_need - len(buf))
+                    try:
+                        piece = decomp.decompress(chunk_in, need)
+                    except zlib.error as exc:
+                        raise ValueError(f"PNG IDAT zlib 解压失败：{exc} ({self.path})") from exc
+                    if piece:
+                        if rows_yielded >= self.height:
+                            raise ValueError(f"PNG IDAT 解压字节超出预期（多出像素行）：{self.path}")
+                        buf.extend(piece)
+                    while len(buf) >= row_bytes_need:
+                        if rows_yielded >= self.height:
+                            raise ValueError(f"PNG IDAT 解压字节超出预期（多出像素行）：{self.path}")
+                        raw_r = buf[:row_bytes_need]
+                        del buf[:row_bytes_need]
+                        rows_yielded += 1
+                        yield _unfilter_and_to_rgba(raw_r)
+                    if decomp.eof:
+                        if decomp.unused_data or decomp.unconsumed_tail or rem > 0:
+                            raise ValueError(f"PNG IDAT zlib 流结束后存在多余尾数据：{self.path}")
+                        for _, next_len in self._idat_spans[span_idx + 1 :]:
+                            if next_len > 0:
+                                raise ValueError(f"PNG IDAT zlib 流结束后存在多余 IDAT 尾块：{self.path}")
+                        break
             try:
-                tail = decomp.flush(row_bytes_need + 1)
+                tail = decomp.flush(1 if rows_yielded >= self.height else row_bytes_need + 1)
             except zlib.error as exc:
                 raise ValueError(f"PNG IDAT zlib 尾部 flush 失败：{exc} ({self.path})") from exc
             if tail:
+                if rows_yielded >= self.height:
+                    raise ValueError(f"PNG IDAT 解压尾部超出预期：{self.path}")
                 buf.extend(tail)
                 while len(buf) >= row_bytes_need:
                     if rows_yielded >= self.height:

@@ -528,15 +528,123 @@ def route_style(brief_text: str, deck_type: str, style_override: str | None = No
     }
 
 
+_PNG_ALLOWED_BIT_DEPTHS: dict[int, tuple[int, ...]] = {
+    0: (1, 2, 4, 8, 16),
+    2: (8, 16),
+    3: (1, 2, 4, 8),
+    4: (8, 16),
+    6: (8, 16),
+}
+_PNG_CHANNELS: dict[int, int] = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+_PNG_ADAM7_PASSES: tuple[tuple[int, int, int, int], ...] = (
+    (0, 0, 8, 8),
+    (4, 0, 8, 8),
+    (0, 4, 4, 8),
+    (2, 0, 4, 4),
+    (0, 2, 2, 4),
+    (1, 0, 2, 2),
+    (0, 1, 1, 2),
+)
+
+
+def _png_paeth_predictor(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def _png_unfilter_scanline(raw_row: bytearray, prev_row: bytearray, filter_bpp: int) -> bytearray | None:
+    ftype = raw_row[0]
+    cur = bytearray(raw_row[1:])
+    stride = len(cur)
+    if ftype == 0:
+        return cur
+    if ftype == 1:
+        for i in range(filter_bpp, stride):
+            cur[i] = (cur[i] + cur[i - filter_bpp]) & 0xFF
+        return cur
+    if ftype == 2:
+        for i in range(stride):
+            cur[i] = (cur[i] + prev_row[i]) & 0xFF
+        return cur
+    if ftype == 3:
+        for i in range(stride):
+            left = cur[i - filter_bpp] if i >= filter_bpp else 0
+            cur[i] = (cur[i] + ((left + prev_row[i]) >> 1)) & 0xFF
+        return cur
+    if ftype == 4:
+        for i in range(stride):
+            left = cur[i - filter_bpp] if i >= filter_bpp else 0
+            up = prev_row[i]
+            ul = prev_row[i - filter_bpp] if i >= filter_bpp else 0
+            cur[i] = (cur[i] + _png_paeth_predictor(left, up, ul)) & 0xFF
+        return cur
+    return None
+
+
+def _png_check_palette_indices(row: bytearray, width: int, bit_depth: int, plte_entries: int) -> bool:
+    if bit_depth == 8:
+        for i in range(width):
+            if row[i] >= plte_entries:
+                return False
+        return True
+    if bit_depth == 4:
+        px = 0
+        for b in row:
+            if px < width:
+                if ((b >> 4) & 0x0F) >= plte_entries:
+                    return False
+                px += 1
+            if px < width:
+                if (b & 0x0F) >= plte_entries:
+                    return False
+                px += 1
+        return True
+    if bit_depth == 2:
+        px = 0
+        for b in row:
+            for shift in (6, 4, 2, 0):
+                if px >= width:
+                    return True
+                if ((b >> shift) & 0x03) >= plte_entries:
+                    return False
+                px += 1
+        return True
+    if bit_depth == 1:
+        px = 0
+        for b in row:
+            for shift in (7, 6, 5, 4, 3, 2, 1, 0):
+                if px >= width:
+                    return True
+                if ((b >> shift) & 0x01) >= plte_entries:
+                    return False
+                px += 1
+        return True
+    return False
+
+
 def _decode_png_verified_wh(data: bytes) -> tuple[int, int] | None:
-    """Pure-stdlib full PNG verification: chunk CRC-32 + IHDR + full zlib scanline EOF + IEND."""
+    """Pure-stdlib strict RFC 2083 PNG verification:
+    8B signature, sole first 13B IHDR (compression=0, filter=0, interlace in 0/1, legal color_type/bit_depth),
+    all chunk CRC-32, contiguous IDAT, PLTE ordering/length/index bounds, zero-length IEND with no trailing bytes,
+    bounded streaming zlib EOF, and full scanline unfiltering (including Adam7 7-pass).
+    """
     n = len(data)
     if n < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
         return None
     pos = 8
     saw_ihdr = False
     saw_iend = False
-    w = h = bit_depth = color_type = interlace = 0
+    saw_plte = False
+    plte_entries = 0
+    idat_state = 0  # 0=before IDAT, 1=in contiguous IDAT run, 2=after IDAT run
+    w = h = bit_depth = color_type = comp_method = filter_method = interlace = 0
     idat_chunks: list[bytes] = []
     while pos < n:
         if pos + 8 > n:
@@ -551,56 +659,140 @@ def _decode_png_verified_wh(data: bytes) -> tuple[int, int] | None:
         pos += 4
         if (zlib.crc32(ctype + payload) & 0xFFFFFFFF) != expected_crc:
             return None
-        if ctype == b"IHDR":
-            if saw_ihdr or length < 13:
+        if not saw_ihdr:
+            if ctype != b"IHDR" or length != 13:
                 return None
-            w, h, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", payload[:13])
+            w, h, bit_depth, color_type, comp_method, filter_method, interlace = struct.unpack(">IIBBBBB", payload)
+            if w <= 0 or h <= 0 or w > 16384 or h > 16384 or (w * h) > 64_000_000:
+                return None
+            if comp_method != 0 or filter_method != 0 or interlace not in (0, 1):
+                return None
+            if color_type not in _PNG_ALLOWED_BIT_DEPTHS or bit_depth not in _PNG_ALLOWED_BIT_DEPTHS[color_type]:
+                return None
             saw_ihdr = True
-        else:
-            if not saw_ihdr:
+            continue
+        if ctype == b"IHDR":
+            return None
+        if ctype == b"IDAT":
+            if idat_state == 2:
                 return None
-            if ctype == b"IDAT":
-                idat_chunks.append(payload)
-            elif ctype == b"IEND":
-                saw_iend = True
-                break
-    if not (saw_ihdr and saw_iend and idat_chunks):
+            idat_state = 1
+            idat_chunks.append(payload)
+            continue
+        if idat_state == 1:
+            idat_state = 2
+        if ctype == b"PLTE":
+            if saw_plte or idat_state != 0 or color_type in (0, 4):
+                return None
+            if length < 3 or length > 768 or (length % 3) != 0:
+                return None
+            plte_entries = length // 3
+            if color_type == 3 and plte_entries > (1 << bit_depth):
+                return None
+            saw_plte = True
+        elif ctype == b"IEND":
+            if length != 0 or pos != n:
+                return None
+            saw_iend = True
+            break
+
+    if not (saw_ihdr and saw_iend and idat_chunks) or pos != n:
         return None
-    if w <= 0 or h <= 0 or w > 16384 or h > 16384 or (w * h) > 64_000_000:
+    if color_type == 3 and not saw_plte:
         return None
-    if bit_depth != 8 or interlace != 0:
-        return None
-    bpp_map = {0: 1, 2: 3, 4: 2, 6: 4}
-    if color_type not in bpp_map:
-        return None
-    expected_raw_bytes = (1 + w * bpp_map[color_type]) * h
+
+    bits_per_pixel = _PNG_CHANNELS[color_type] * bit_depth
+    filter_bpp = max(1, (bits_per_pixel + 7) // 8)
+    if interlace == 0:
+        passes = [(w, h)]
+    else:
+        passes = []
+        for x0, y0, dx, dy in _PNG_ADAM7_PASSES:
+            pw = (w - x0 + dx - 1) // dx if w > x0 else 0
+            ph = (h - y0 + dy - 1) // dy if h > y0 else 0
+            if pw > 0 and ph > 0:
+                passes.append((pw, ph))
+
+    pass_idx = 0
+    row_in_pass = 0
+    cur_pw, cur_ph = passes[0]
+    cur_row_data_len = (cur_pw * bits_per_pixel + 7) // 8
+    cur_scanline_len = 1 + cur_row_data_len
+    prev_row = bytearray(cur_row_data_len)
+    done_passes = False
+
+    def _consume_buf(buf: bytearray) -> bool:
+        nonlocal pass_idx, row_in_pass, cur_pw, cur_ph, cur_row_data_len, cur_scanline_len, prev_row, done_passes
+        while not done_passes and len(buf) >= cur_scanline_len:
+            raw_row = buf[:cur_scanline_len]
+            del buf[:cur_scanline_len]
+            unfiltered = _png_unfilter_scanline(raw_row, prev_row, filter_bpp)
+            if unfiltered is None:
+                return False
+            if color_type == 3 and not _png_check_palette_indices(unfiltered, cur_pw, bit_depth, plte_entries):
+                return False
+            prev_row = unfiltered
+            row_in_pass += 1
+            if row_in_pass == cur_ph:
+                pass_idx += 1
+                row_in_pass = 0
+                if pass_idx == len(passes):
+                    done_passes = True
+                    break
+                cur_pw, cur_ph = passes[pass_idx]
+                cur_row_data_len = (cur_pw * bits_per_pixel + 7) // 8
+                cur_scanline_len = 1 + cur_row_data_len
+                prev_row = bytearray(cur_row_data_len)
+        if done_passes and len(buf) > 0:
+            return False
+        return True
+
     decomp = zlib.decompressobj()
-    total_out = 0
+    buf = bytearray()
     try:
         for idx_c, chunk in enumerate(idat_chunks):
             if decomp.eof and len(chunk) > 0:
                 return None
-            pending = chunk
-            while pending or decomp.unconsumed_tail:
-                src_b = pending if pending else decomp.unconsumed_tail
-                pending = b""
-                piece = decomp.decompress(src_b, 65536)
-                total_out += len(piece)
-                if total_out > expected_raw_bytes:
-                    return None
+            off = 0
+            clen = len(chunk)
+            while off < clen or decomp.unconsumed_tail:
                 if decomp.eof:
-                    if decomp.unused_data or decomp.unconsumed_tail:
+                    return None
+                if decomp.unconsumed_tail:
+                    src_b = decomp.unconsumed_tail
+                else:
+                    src_b = chunk[off : off + 16384]
+                    off += len(src_b)
+                need = 1 if done_passes else max(1, cur_scanline_len - len(buf))
+                piece = decomp.decompress(src_b, need)
+                if piece:
+                    if done_passes:
+                        return None
+                    buf.extend(piece)
+                    if not _consume_buf(buf):
+                        return None
+                if decomp.eof:
+                    if decomp.unused_data or decomp.unconsumed_tail or off < clen:
                         return None
                     if any(len(c) > 0 for c in idat_chunks[idx_c + 1 :]):
                         return None
                     break
-                if not decomp.unconsumed_tail:
-                    break
-        tail = decomp.flush(65536)
-        total_out += len(tail)
+        while not decomp.eof:
+            need = 1 if done_passes else max(1, cur_scanline_len - len(buf))
+            tail = decomp.flush(need)
+            if not tail:
+                break
+            if done_passes:
+                return None
+            buf.extend(tail)
+            if not _consume_buf(buf):
+                return None
+        extra_tail = decomp.flush(1)
+        if extra_tail:
+            return None
     except zlib.error:
         return None
-    if not decomp.eof or decomp.unused_data or decomp.unconsumed_tail or total_out != expected_raw_bytes:
+    if not done_passes or len(buf) != 0 or not decomp.eof or decomp.unused_data or decomp.unconsumed_tail:
         return None
     return (w, h)
 
