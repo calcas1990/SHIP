@@ -1619,7 +1619,25 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
     if r_er_v1.returncode != 0 or json.loads(r_er_v1.stdout).get("buildState") != "FORMAL_PROPOSAL":
         raise AssertionError(f"P0-R01 非戒指品类 earring 04 V1 final 应通过: {r_er_v1.stdout}")
 
-    # 2A + P0-N06: V2 without sample-return blocked; 1-byte fake sample photo rejected; valid sample-return passes
+    # Patch D (P0-N01): independent dual-source BOM recalculation blocks losing or drifted tech pack even when bom-budget.json passes
+    for mut_label, mut_field, mut_val, expect_code in (
+        ("craftCost=1000亏损", "craftCost", 1000.0, "FINAL_TP_BOM_FAILED"),
+        ("retailCraftFeePerG=10亏损", "retailCraftFeePerG", 10.0, "FINAL_TP_BOM_FAILED"),
+        ("craftCost=155盈利漂移", "craftCost", 155.0, "FINANCIAL_RECONCILIATION_MISMATCH"),
+    ):
+        bad_er_tp = json.loads(json.dumps(earring_tp))
+        bad_er_tp["bomEconomics"][mut_field] = mut_val
+        bad_er_tp_f = ctx.sandbox / f"bad-tp-bom-{mut_field}-{int(mut_val)}.json"
+        bad_er_tp_f.write_text(json.dumps(bad_er_tp, ensure_ascii=False), encoding="utf-8")
+        r_tp_bom = run_py(
+            plan_cli, "--brief", str(pb_brief), "--deck-type", "3d-prototyping",
+            "--tech-pack", str(bad_er_tp_f), "--audit-report", str(real_audit_f),
+            "--mode", "final", "--json", cwd=ctx.sandbox,
+        )
+        if r_tp_bom.returncode == 0 or expect_code not in r_tp_bom.stdout:
+            raise AssertionError(f"Patch D (P0-N01) 起版单单边篡改 {mut_label} 未被独立双源 BOM 拦下: {r_tp_bom.stdout}")
+
+    # 2A + P0-N06: V2 without sample-return blocked; 1-byte fake & 21-byte fake JPEG / header-only WebP rejected; valid PNG passes
     r_v2_miss = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "3d-prototyping", "--prototype-variant", "v2_sample_return", "--tech-pack", str(er_tp_f), "--audit-report", str(real_audit_f), "--mode", "final", "--json", cwd=ctx.sandbox)
     if r_v2_miss.returncode == 0 or "FINAL_V2_SAMPLE_EVIDENCE_MISSING" not in r_v2_miss.stdout:
         raise AssertionError(f"2A 04 V2 缺样品实测未阻断: {r_v2_miss.stdout}")
@@ -1634,12 +1652,36 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
     r_v2_1b = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "3d-prototyping", "--prototype-variant", "v2_sample_return", "--tech-pack", str(er_tp_f), "--audit-report", str(real_audit_f), "--mode", "final", "--json", cwd=ctx.sandbox)
     if r_v2_1b.returncode == 0 or "V2_SAMPLE_PHOTO_INVALID" not in r_v2_1b.stdout:
         raise AssertionError(f"P0-N06 1 字节假样品实拍图未被 V2 拒发 T08 资格: {r_v2_1b.stdout}")
+
+    # Patch D (P0-N06): 21-byte scanless fake JPEG & header-only WebP MUST be rejected for formal V2 T08 qualification
+    import struct as _st_p6
+    fake_21b_jpg = bytes.fromhex("ffd8ffc0000b0800f0014001011100ffda0002ffd9")
+    fake_hdr_webp = b"RIFF" + _st_p6.pack("<I", 22) + b"WEBP" + b"VP8 " + _st_p6.pack("<I", 10) + b"\x00\x00\x00\x9d\x01\x2a" + _st_p6.pack("<HH", 320, 240)
+    (pb_proj / "04-3d-cad/SKU-ER-001/sample_t08.png").unlink()
+    for fake_name, fake_bytes in (("sample_t08.jpg", fake_21b_jpg), ("sample_t08.webp", fake_hdr_webp)):
+        fp_fake = pb_proj / "04-3d-cad/SKU-ER-001" / fake_name
+        fp_fake.write_bytes(fake_bytes)
+        sr_file.write_text(json.dumps({
+            "skuCode": "SKU-ER-001", "revision": "R1.0", "measuredWeightG": 3.92,
+            "fitCheckPassed": True, "wearTestSummary": "耳针顺滑佩戴轻盈无压痕",
+            "samplePhotos": [f"04-3d-cad/SKU-ER-001/{fake_name}"],
+        }, ensure_ascii=False), encoding="utf-8")
+        r_v2_fk = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "3d-prototyping", "--prototype-variant", "v2_sample_return", "--tech-pack", str(er_tp_f), "--audit-report", str(real_audit_f), "--mode", "final", "--json", cwd=ctx.sandbox)
+        fp_fake.unlink()
+        if r_v2_fk.returncode == 0 or "V2_SAMPLE_PHOTO_INVALID" not in r_v2_fk.stdout or "无损 PNG" not in r_v2_fk.stdout:
+            raise AssertionError(f"Patch D (P0-N06) 假 {fake_name} 未被 V2 T08 拒绝或缺少转 PNG 提示: {r_v2_fk.stdout}")
     (pb_proj / "04-3d-cad/SKU-ER-001/sample_t08.png").write_bytes(orig_sample_t08)
+    sr_file.write_text(json.dumps({
+        "skuCode": "SKU-ER-001", "revision": "R1.0", "measuredWeightG": 3.92,
+        "fitCheckPassed": True, "wearTestSummary": "耳针顺滑佩戴轻盈无压痕",
+        "samplePhotos": ["04-3d-cad/SKU-ER-001/sample_t08.png"],
+    }, ensure_ascii=False), encoding="utf-8")
+
     r_v2_ok = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "3d-prototyping", "--prototype-variant", "v2_sample_return", "--tech-pack", str(er_tp_f), "--audit-report", str(real_audit_f), "--mode", "final", "--json", cwd=ctx.sandbox)
     if r_v2_ok.returncode != 0 or "3.92g" not in r_v2_ok.stdout:
         raise AssertionError(f"2A 04 V2 完整样品实测未通过: {r_v2_ok.stdout}")
 
-    # P0-N04 Negative 2: packaging-spec with insertClearanceMm=[] MUST block vi-packaging-marketing final
+    # P0-N04 Negative 2 + Patch D cross-stage veto: insertClearanceMm=[] blocks BOTH PPT 05 AND PPT 04 final
     pkg_spec_f = pb_proj / "05-vi-packaging/packaging/packaging-spec.json"
     pkg_spec_f.write_text(json.dumps({
         "alloy": "Au999", "insertClearanceMm": [], "lidInnerHeadroomMm": 10.0,
@@ -1649,6 +1691,9 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
     r_pkg_bad = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "vi-packaging-marketing", "--tech-pack", str(er_tp_f), "--as-of-date", "2026-12-31", "--mode", "final", "--json", cwd=ctx.sandbox)
     if r_pkg_bad.returncode == 0 or ("FINAL_GATE_UNVERIFIED" not in r_pkg_bad.stdout and "FINAL_DOMAIN_GATE_FAILED" not in r_pkg_bad.stdout):
         raise AssertionError(f"P0-N04 insertClearanceMm=[] 未阻断 vi-packaging-marketing final: {r_pkg_bad.stdout}")
+    r_p04_pkg_veto = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "3d-prototyping", "--tech-pack", str(er_tp_f), "--audit-report", str(real_audit_f), "--as-of-date", "2026-12-31", "--mode", "final", "--json", cwd=ctx.sandbox)
+    if r_p04_pkg_veto.returncode == 0 or "FINAL_CROSS_STAGE_PACKAGING_FAILED" not in r_p04_pkg_veto.stdout:
+        raise AssertionError(f"Patch D (P0-N04) 已提供坏包装 insertClearanceMm=[] 未在 PPT 04 final 跨阶段一票否决: {r_p04_pkg_veto.stdout}")
 
     # 1A + P1-R06 + P0-N03: real packaging gate-report + master-proposal LOCKED-S6 stays FORMAL_PROPOSAL without approval; FINAL_APPROVED requires full scope+hash receipt
     pkg_spec_f.write_text(json.dumps({
@@ -1665,6 +1710,20 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
     if r_pkg_gate.returncode != 0:
         raise AssertionError(f"合法包装与国标阶段 05 门禁未通过: {r_pkg_gate.stdout}")
     (pb_proj / "05-vi-packaging/packaging/gate-report.json").write_text(r_pkg_gate.stdout, encoding="utf-8")
+
+    # Patch D (P0-N04): thin-wall 0.01mm / pavilion 0.10mm audit MUST veto PPT 05 vi-packaging-marketing final even when packaging passes
+    r_p05_aud_veto = run_py(
+        plan_cli, "--brief", str(pb_brief), "--deck-type", "vi-packaging-marketing",
+        "--tech-pack", str(er_tp_f), "--audit-report", str(thin_audit_f),
+        "--as-of-date", "2026-12-31", "--mode", "final", "--json", cwd=ctx.sandbox,
+    )
+    if (
+        r_p05_aud_veto.returncode == 0
+        or "FINAL_CROSS_STAGE_AUDIT_FAILED" not in r_p05_aud_veto.stdout
+        or "WALL_TOO_THIN" not in r_p05_aud_veto.stdout
+        or "GEM_CLEARANCE_TOO_TIGHT" not in r_p05_aud_veto.stdout
+    ):
+        raise AssertionError(f"Patch D (P0-N04) 0.01mm 壁厚/0.1mm 亭部未在 PPT 05 final 跨阶段一票否决: {r_p05_aud_veto.stdout}")
 
     r_m_noapp = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "master-proposal", "--tech-pack", str(er_tp_f), "--audit-report", str(real_audit_f), "--as-of-date", "2026-12-31", "--mode", "final", "--json", cwd=ctx.sandbox)
     if r_m_noapp.returncode != 0:
@@ -3903,6 +3962,22 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     if r_rs1b.returncode == 0 or "RATIO_SPEC_IMAGE_INVALID" not in r_rs1b.stdout:
         raise AssertionError(f"P0-N06 1 字节假图即使 SHA-256 匹配仍绕过 audit_proportion: {r_rs1b.stdout}")
 
+    # Patch D (P0-N06): 21-byte scanless fake JPEG & header-only WebP MUST be rejected by audit_proportion
+    fake_21b_jpg_15 = bytes.fromhex("ffd8ffc0000b0800f0014001011100ffda0002ffd9")
+    fake_webp_15 = b"RIFF" + struct.pack("<I", 22) + b"WEBP" + b"VP8 " + struct.pack("<I", 10) + b"\x00\x00\x00\x9d\x01\x2a" + struct.pack("<HH", 320, 240)
+    for fk_fname, fk_bytes in (("fake_21b.jpg", fake_21b_jpg_15), ("fake_hdr.webp", fake_webp_15)):
+        fk_p = ctx.sandbox / fk_fname
+        fk_p.write_bytes(fk_bytes)
+        rs_fk = ctx.sandbox / f"ratio-{fk_fname}.json"
+        rs_fk.write_text(json.dumps({
+            "skuCode": "SKU-RG-001", "anatomyRef": "ring_finger", "projectionAxis": "W",
+            "measuredRatio": 1.32, "measuredProductPx": 264, "measuredRefPx": 200,
+            "imageSha256": hashlib.sha256(fk_bytes).hexdigest(),
+        }), encoding="utf-8")
+        r_rsfk = run_py(media_cli, "--tech-pack", str(tpl_tp), "--ratio-spec", str(rs_fk), "--ratio-image", str(fk_p), "--json", cwd=ctx.sandbox)
+        if r_rsfk.returncode == 0 or "RATIO_SPEC_IMAGE_INVALID" not in r_rsfk.stdout or "无损 PNG" not in r_rsfk.stdout:
+            raise AssertionError(f"Patch D (P0-N06) 假 {fk_fname} 绕过 audit_proportion 或缺转 PNG 提示: {r_rsfk.stdout}")
+
     # P0-24: fake deliverable pack blocked under --formal-deliverables; real formal pack passes
     fake_deliv = ctx.sandbox / "fake-deliv"
     for rel in ("03-design/SKU-RG-001", "DELIVERABLES/01-全套汇报PPT", "DELIVERABLES/02-给工厂起版包", "DELIVERABLES/03-给品牌与宣发包", "DELIVERABLES/04-视觉与视频资产包"):
@@ -4098,6 +4173,34 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     if r_qa_conf.returncode == 0 or "DELIVERABLE_PPTX_QA_CONFLICT" not in r_qa_conf.stdout:
         raise AssertionError(f"P0-N02 同目标多份冲突 QA 报告未被阻断: {r_qa_conf.stdout}")
 
+    # Patch D (P0-N02): live L1 static QA blocks (a) swapped bad PPTX with synchronized forged pptxSha256 & passed=true,
+    # and (b) tampered qa-report with passed=true, errorCount=0 but residual errors[]
+    ppt0_path = real_deliv / "DELIVERABLES/01-全套汇报PPT" / six_formal_names[0]
+    qa0_path = real_deliv / "07-deck/market-research/qa-report.json"
+    orig_qa0_txt = qa0_path.read_text(encoding="utf-8")
+    _write_synthetic_pptx(ppt0_path, _real_slide_xml("国家级 TBD 偷换违规稿"))
+    forged_qa0 = json.loads(orig_qa0_txt)
+    forged_qa0["pptxSha256"] = hashlib.sha256(ppt0_path.read_bytes()).hexdigest()
+    forged_qa0["passed"] = True
+    forged_qa0["errorCount"] = 0
+    forged_qa0["errors"] = []
+    qa0_path.write_text(json.dumps(forged_qa0, ensure_ascii=False), encoding="utf-8")
+    r_qa_live = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    ppt0_path.write_bytes(orig_ppt0)
+    qa0_path.write_text(orig_qa0_txt, encoding="utf-8")
+    if r_qa_live.returncode == 0 or "DELIVERABLE_PPTX_QA_LIVE_FAILED" not in r_qa_live.stdout:
+        raise AssertionError(f"Patch D (P0-N02) 同步伪造 pptxSha256 放行违规 PPTX 未被实时 L1 QA 拦下: {r_qa_live.stdout}")
+
+    residual_qa0 = json.loads(orig_qa0_txt)
+    residual_qa0["passed"] = True
+    residual_qa0["errorCount"] = 0
+    residual_qa0["errors"] = ["[AD_LAW_FORBIDDEN_TERM] 残留违禁词"]
+    qa0_path.write_text(json.dumps(residual_qa0, ensure_ascii=False), encoding="utf-8")
+    r_qa_res = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    qa0_path.write_text(orig_qa0_txt, encoding="utf-8")
+    if r_qa_res.returncode == 0 or "DELIVERABLE_PPTX_QA_INVALID" not in r_qa_res.stdout:
+        raise AssertionError(f"Patch D (P0-N02) 篡改 passed=true,errorCount=0 但残留 errors[] 未被拦截: {r_qa_res.stdout}")
+
     # Patch C (P0-N08): bare 6 true without evidence reports, forged gate-report on thin-wall/missing-field tech pack & stale techPackSha256 MUST block
     orig_gate_txt = (deliv_cad_dir / "gate-report.json").read_text(encoding="utf-8")
     orig_tp_txt = tp_real_path.read_text(encoding="utf-8")
@@ -4125,6 +4228,43 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     (deliv_cad_dir / "gate-report.json").write_text(orig_gate_txt, encoding="utf-8")
     if r_forg_tp.returncode == 0 or "DELIVERABLE_GATE_LIVE_FAILED" not in r_forg_tp.stdout:
         raise AssertionError(f"P0-N08 伪造 gate-report.json passed=true 放行 0.01mm 坏起版单未被 live 复算拦下: {r_forg_tp.stdout}")
+
+    # Patch D (P0-N08): factory exit dual-source live BOM recalculation & cross-source reconciliation
+    orig_bom_rep_txt = (deliv_cad_dir / "bom-report.json").read_text(encoding="utf-8")
+    deliv_plan_dir = real_deliv / "02-product-planning"
+    deliv_plan_dir.mkdir(parents=True, exist_ok=True)
+    deliv_bb_path = deliv_plan_dir / "bom-budget.json"
+    loss_bb = json.loads(orig_tp_txt)
+    loss_bb["bomEconomics"]["craftCost"] = 2000.0
+    deliv_bb_path.write_text(json.dumps({"skus": [loss_bb]}, ensure_ascii=False), encoding="utf-8")
+    forged_bb_rep = {
+        "schemaVersion": "1.0.0",
+        "docType": "jewelry-bom-report",
+        "mode": "batch",
+        "bomSourcePath": str(deliv_bb_path),
+        "bomSourceSha256": hashlib.sha256(deliv_bb_path.read_bytes()).hexdigest(),
+        "passed": True,
+        "count": 1,
+        "results": [{"skuCode": "SKU-RG-001", "revision": "R1.0", "passed": True, "violations": []}],
+        "violations": [],
+    }
+    (deliv_cad_dir / "bom-report.json").write_text(json.dumps(forged_bb_rep, ensure_ascii=False), encoding="utf-8")
+    r_bb_loss = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    if r_bb_loss.returncode == 0 or "DELIVERABLE_BOM_SOURCE_LIVE_FAILED" not in r_bb_loss.stdout:
+        raise AssertionError(f"Patch D (P0-N08) 绑定 craftCost=2000 亏损预算的伪造 BOM 报告未被独立复算拦下: {r_bb_loss.stdout}")
+
+    drift_bb = json.loads(orig_tp_txt)
+    drift_bb["bomEconomics"]["retailPrice"] = 8600.0
+    deliv_bb_path.write_text(json.dumps({"skus": [drift_bb]}, ensure_ascii=False), encoding="utf-8")
+    r_drift_calc = run_py(bom_cli_15, "--input", str(deliv_bb_path), "--json", cwd=ctx.sandbox)
+    if r_drift_calc.returncode != 0:
+        raise AssertionError(f"双源漂移测试预算应本身盈利通过: {r_drift_calc.stdout}")
+    (deliv_cad_dir / "bom-report.json").write_text(r_drift_calc.stdout, encoding="utf-8")
+    r_bb_drift = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    shutil.rmtree(deliv_plan_dir)
+    (deliv_cad_dir / "bom-report.json").write_text(orig_bom_rep_txt, encoding="utf-8")
+    if r_bb_drift.returncode == 0 or "DELIVERABLE_BOM_CROSS_SOURCE_MISMATCH" not in r_bb_drift.stdout:
+        raise AssertionError(f"Patch D (P0-N08) 预算与起版单双源零售价漂移未被交叉对账拦截: {r_bb_drift.stdout}")
 
     # Decision 1A degraded QA: L1 passed (errorCount=0) with degraded=true -> exit 0, degraded=true, deliveryReady=false
     _write_deck_plan_and_qa(real_deliv / "07-deck", "market-research", six_formal_names[0], slide_cnt=1, mode="final", qa_degraded=True)
@@ -4390,6 +4530,30 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         or jf1_j["checks"]["scan_jobs"]["statusCounts"]["APPROVED"] != 0
     ):
         raise AssertionError(f"P0-N06 1 字节假佩戴图即使哈希与人审全匹配仍拿 APPROVED: {r_jf1.stdout}")
+
+    # Patch D (P0-N06): 21-byte scanless fake JPEG in --scan-jobs MUST be AUDIT_FAILED (never APPROVED)
+    (jf1 / "03-人工回传/wear.png").unlink()
+    (jf1 / "03-人工回传/wear.jpg").write_bytes(fake_21b_jpg_15)
+    sha_21j = hashlib.sha256(fake_21b_jpg_15).hexdigest()
+    (jf1 / "ratio-spec.json").write_text(json.dumps({
+        "skuCode": "SKU-RG-001", "anatomyRef": "ring_finger", "projectionAxis": "W",
+        "measuredRatio": 1.32, "measuredProductPx": 264, "measuredRefPx": 200, "imageSha256": sha_21j,
+    }), encoding="utf-8")
+    (jf1 / "job.json").write_text(json.dumps({
+        "jobId": "JOB-FAKE-1B", "skuCode": "SKU-RG-001", "jobType": "wearing_shot", "version": "v1",
+        "techPackPath": "04-3d-cad/SKU-RG-001/stl/FACTORY_TECH_PACK.json",
+        "humanReview": {"approved": True, "reviewer": "王总", "reviewedDate": "2026-12-30", "returnedAssetSha256": sha_21j, "jobVersion": "v1"},
+    }), encoding="utf-8")
+    r_jf_jpg = run_py(media_cli, "--scan-jobs", str(j_fakeimg), "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
+    jf_jpg_j = json.loads(r_jf_jpg.stdout)
+    (jf1 / "03-人工回传/wear.jpg").unlink()
+    if (
+        r_jf_jpg.returncode == 0
+        or "JOB_RETURNED_IMAGE_INVALID" not in r_jf_jpg.stdout
+        or "无损 PNG" not in r_jf_jpg.stdout
+        or jf_jpg_j["checks"]["scan_jobs"]["statusCounts"]["APPROVED"] != 0
+    ):
+        raise AssertionError(f"Patch D (P0-N06) 21 字节无扫描假 JPEG 在 --scan-jobs 未被拒审: {r_jf_jpg.stdout}")
 
     # Decision 3A pixel > image diagonal check (16x16 PNG diagonal ~22.6px < 264px)
     (jf1 / "03-人工回传/wear.png").write_bytes(p_rgok.read_bytes())

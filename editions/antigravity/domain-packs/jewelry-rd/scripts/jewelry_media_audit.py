@@ -45,6 +45,7 @@ BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
 BOM_SCRIPT = PACK_DIR / "scripts/jewelry_weight_bom.py"
 AUDIT_SCRIPT = PACK_DIR / "scripts/blender_jewelry_audit.py"
 GATE_SCRIPT = PACK_DIR / "scripts/jewelry_gate_check.py"
+QA_SCRIPT = PACK_DIR / "scripts/jewelry_deck_qa.py"
 
 
 def _sha256_file(path: Path) -> str:
@@ -206,118 +207,11 @@ def _resolve_zip_rel_target(base_part: str, target: str) -> str | None:
     return norm
 
 
-def _parse_jpeg_wh(raw: bytes) -> tuple[int, int] | None:
-    if len(raw) < 20 or raw[:2] != b"\xff\xd8":
-        return None
-    idx = 2
-    n = len(raw)
-    dims: tuple[int, int] | None = None
-    saw_sos = False
-    sof_markers = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
-    while idx < n:
-        if raw[idx] != 0xFF:
-            return None
-        while idx < n and raw[idx] == 0xFF:
-            idx += 1
-        if idx >= n:
-            break
-        marker = raw[idx]
-        idx += 1
-        if marker == 0xD9:  # EOI before SOS
-            return None
-        if marker == 0x00 or (0xD0 <= marker <= 0xD7) or marker == 0x01:
-            continue
-        if idx + 2 > n:
-            return None
-        seg_len = struct.unpack(">H", raw[idx : idx + 2])[0]
-        if seg_len < 2 or idx + seg_len > n:
-            return None
-        if marker in sof_markers:
-            if seg_len < 8:
-                return None
-            h, w = struct.unpack(">HH", raw[idx + 3 : idx + 7])
-            if w <= 0 or h <= 0:
-                return None
-            dims = (w, h)
-        elif marker == 0xDA:  # SOS
-            saw_sos = True
-            idx += seg_len
-            break
-        idx += seg_len
-    if not (dims and saw_sos):
-        return None
-    # Scan entropy-coded stream after SOS for an authentic EOI (0xFF 0xD9) marker
-    saw_eoi = False
-    while idx < n - 1:
-        pos = raw.find(b"\xff", idx)
-        if pos < 0 or pos >= n - 1:
-            break
-        j = pos + 1
-        while j < n and raw[j] == 0xFF:
-            j += 1
-        if j >= n:
-            break
-        m = raw[j]
-        if m == 0xD9:
-            saw_eoi = True
-            break
-        if m == 0x00 or (0xD0 <= m <= 0xD7) or m == 0x01:
-            idx = j + 1
-            continue
-        if j + 3 > n:
-            break
-        sl = struct.unpack(">H", raw[j + 1 : j + 3])[0]
-        if sl < 2 or j + 1 + sl > n:
-            break
-        idx = j + 1 + sl
-    return dims if saw_eoi else None
-
-
-def _is_valid_jpeg_bytes(raw: bytes) -> bool:
-    return _parse_jpeg_wh(raw) is not None
-
-
-def _parse_webp_wh(raw: bytes) -> tuple[int, int] | None:
-    if len(raw) < 20 or raw[:4] != b"RIFF" or raw[8:12] != b"WEBP":
-        return None
-    riff_size = struct.unpack("<I", raw[4:8])[0]
-    if riff_size < 12 or riff_size + 8 > len(raw):
-        return None
-    chunk_tag = raw[12:16]
-    chunk_size = struct.unpack("<I", raw[16:20])[0]
-    if chunk_tag not in (b"VP8 ", b"VP8L", b"VP8X"):
-        return None
-    if chunk_size <= 0 or 20 + chunk_size > riff_size + 8:
-        return None
-    if chunk_tag == b"VP8 ":
-        if chunk_size < 10 or len(raw) < 30:
-            return None
-        if (raw[20] & 0x01) != 0 or raw[23:26] != b"\x9d\x01\x2a":
-            return None
-        w = struct.unpack("<H", raw[26:28])[0] & 0x3FFF
-        h = struct.unpack("<H", raw[28:30])[0] & 0x3FFF
-    elif chunk_tag == b"VP8L":
-        if chunk_size < 5 or len(raw) < 25 or raw[20] != 0x2F:
-            return None
-        bits = struct.unpack("<I", raw[21:25])[0]
-        w = (bits & 0x3FFF) + 1
-        h = ((bits >> 14) & 0x3FFF) + 1
-    else:  # VP8X
-        if chunk_size < 10 or len(raw) < 30:
-            return None
-        w = 1 + int.from_bytes(raw[24:27], "little")
-        h = 1 + int.from_bytes(raw[27:30], "little")
-    if w <= 0 or h <= 0:
-        return None
-    return (w, h)
-
-
-def _is_valid_webp_bytes(raw: bytes) -> bool:
-    return _parse_webp_wh(raw) is not None
-
-
 def _validate_image_file_and_wh(path: Path) -> tuple[bool, tuple[int, int] | None, str]:
-    """Pure-stdlib true image format decode & dimension extractor (blocks 1-byte / truncated / forged files)."""
+    """P0-N06: Pure-stdlib full-stream pixel-verified PNG validator.
+    Formal evidence (audit_proportion, --scan-jobs, --formal-deliverables) strictly requires
+    full-decoded PNG; header-only JPEG/WebP (including 21-byte fake JPEG) are rejected.
+    """
     if path.is_symlink():
         return False, None, "图像路径为符号链接"
     if not path.is_file():
@@ -343,25 +237,11 @@ def _validate_image_file_and_wh(path: Path) -> tuple[bool, tuple[int, int] | Non
             return True, (stream.width, stream.height), ""
         except ValueError as exc:
             return False, None, f"PNG 解码校验失败：{exc}"
-    if head[:3] == b"\xff\xd8\xff" or ext in (".jpg", ".jpeg"):
-        try:
-            raw = path.read_bytes()
-        except OSError as exc:
-            return False, None, f"读取 JPEG 失败：{exc}"
-        wh = _parse_jpeg_wh(raw)
-        if wh is None:
-            return False, None, "JPEG 帧结构或 EOI 结尾校验失败"
-        return True, wh, ""
+    if head[:2] == b"\xff\xd8" or ext in (".jpg", ".jpeg"):
+        return False, None, "纯标准库环境无法完成 JPEG 像素级真解码，正式证据禁止凭 JPEG 文件头获取资格，请转无损 PNG 提交"
     if (head[:4] == b"RIFF" and head[8:12] == b"WEBP") or ext == ".webp":
-        try:
-            raw = path.read_bytes()
-        except OSError as exc:
-            return False, None, f"读取 WebP 失败：{exc}"
-        wh = _parse_webp_wh(raw)
-        if wh is None:
-            return False, None, "WebP 块结构或分辨率解析失败"
-        return True, wh, ""
-    return False, None, f"不支持或无法解码的图像格式（后缀={ext or '无'}）"
+        return False, None, "纯标准库环境无法完成 WebP 像素级真解码，正式证据禁止凭 WebP 文件头获取资格，请转无损 PNG 提交"
+    return False, None, f"不支持或无法完成像素解码的图像格式（后缀={ext or '无'}），请转无损 PNG 提交"
 
 
 def _is_valid_image_bytes(raw: bytes, ext_hint: str = "") -> bool:
@@ -374,10 +254,6 @@ def _is_valid_image_bytes(raw: bytes, ext_hint: str = "") -> bool:
             return True
         except ValueError:
             return False
-    if raw[:3] == b"\xff\xd8\xff" or ext in (".jpg", ".jpeg"):
-        return _is_valid_jpeg_bytes(raw)
-    if (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP") or ext == ".webp":
-        return _is_valid_webp_bytes(raw)
     return False
 
 
@@ -663,20 +539,70 @@ def _is_valid_stl(path: Path) -> bool:
 
 
 def _is_valid_image_magic(path: Path) -> bool:
-    if not path.is_file() or path.stat().st_size < 12:
+    ok, _, _ = _validate_image_file_and_wh(path)
+    return ok
+
+
+def _extract_bom_sku_item(report: dict | None, sku: str) -> dict | None:
+    if not isinstance(report, dict):
+        return None
+    if isinstance(report.get("results"), list):
+        for item in report["results"]:
+            if isinstance(item, dict) and str(item.get("skuCode") or "").strip() == sku:
+                return item
+        return None
+    if str(report.get("skuCode") or "").strip() == sku:
+        return report
+    return None
+
+
+def _bom_money_diverges(a: float, b: float) -> bool:
+    diff = abs(a - b)
+    if diff <= 0.05:
         return False
-    ext = path.suffix.lower()
-    if ext == ".png":
-        try:
-            PngRgbaStream(path).verify_full()
-            return True
-        except ValueError:
-            return False
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return False
-    return _is_valid_image_bytes(raw, ext)
+    return (diff / max(abs(a), abs(b), 1e-9)) > 0.005
+
+
+def _reconcile_live_bom_items(sku: str, tp_item: dict, src_item: dict, src_label: str) -> list[str]:
+    errs: list[str] = []
+    tp_rev = str(tp_item.get("revision") or "").strip()
+    src_rev = str(src_item.get("revision") or "").strip()
+    if tp_rev and src_rev and tp_rev != src_rev:
+        errs.append(
+            f"[DELIVERABLE_BOM_CROSS_SOURCE_MISMATCH] 款号 {sku} 修订号在起版单 ({tp_rev}) 与 {src_label} ({src_rev}) 不一致"
+        )
+    tp_bom = tp_item.get("bom") if isinstance(tp_item.get("bom"), dict) else {}
+    src_bom = src_item.get("bom") if isinstance(src_item.get("bom"), dict) else {}
+    tp_mode = str(tp_bom.get("pricingMode") or "fixed_price").strip()
+    src_mode = str(src_bom.get("pricingMode") or "fixed_price").strip()
+    if tp_mode != src_mode:
+        errs.append(
+            f"[DELIVERABLE_BOM_CROSS_SOURCE_MISMATCH] 款号 {sku} 计价模式在起版单 ({tp_mode}) 与 {src_label} ({src_mode}) 不一致"
+        )
+    for wfld, wlabel in (("estimatedNetWeightG", "预估净重"), ("targetWeightBudgetMaxG", "净重上限")):
+        tv = tp_item.get(wfld)
+        sv = src_item.get(wfld)
+        if isinstance(tv, (int, float)) and isinstance(sv, (int, float)):
+            if abs(float(tv) - float(sv)) > 0.02:
+                errs.append(
+                    f"[DELIVERABLE_BOM_CROSS_SOURCE_MISMATCH] 款号 {sku} 实时 {wlabel} 在起版单 ({tv}g) 与 {src_label} ({sv}g) 不一致"
+                )
+    for mfld, mlabel in (("bomTotal", "BOM总成本"), ("retailPrice", "零售价"), ("unitNetProfit", "单件净利")):
+        tv = tp_bom.get(mfld)
+        sv = src_bom.get(mfld)
+        if isinstance(tv, (int, float)) and isinstance(sv, (int, float)):
+            if _bom_money_diverges(float(tv), float(sv)):
+                errs.append(
+                    f"[DELIVERABLE_BOM_CROSS_SOURCE_MISMATCH] 款号 {sku} 实时 {mlabel} 在起版单 (¥{tv}) 与 {src_label} (¥{sv}) 不一致"
+                )
+    tp_gm = tp_bom.get("grossMargin")
+    src_gm = src_bom.get("grossMargin")
+    if isinstance(tp_gm, (int, float)) and isinstance(src_gm, (int, float)):
+        if abs(float(tp_gm) - float(src_gm)) > 0.005:
+            errs.append(
+                f"[DELIVERABLE_BOM_CROSS_SOURCE_MISMATCH] 款号 {sku} 实时毛利率在起版单 ({tp_gm:.4f}) 与 {src_label} ({src_gm:.4f}) 不一致"
+            )
+    return errs
 
 
 def _path_matches_sku(rel_path: Path, sku: str, all_skus: list[str]) -> bool:
@@ -1162,9 +1088,12 @@ def audit_deliverables(
                     q_slides = int(qobj.get("slideCount", -1))
                 except (TypeError, ValueError):
                     q_slides = -1
-                if not q_passed or q_err_cnt != 0:
+                q_errs_raw = qobj.get("errors")
+                q_has_err_list = (q_errs_raw is not None) and (not isinstance(q_errs_raw, list) or len(q_errs_raw) > 0)
+                if not q_passed or q_err_cnt != 0 or q_has_err_list:
                     errors.append(
-                        f"[DELIVERABLE_PPTX_QA_INVALID] 正式 PPT {fname} 关联 QA 报告 {qp.name} 未通过（passed={q_passed}, errorCount={q_err_cnt}）"
+                        f"[DELIVERABLE_PPTX_QA_INVALID] 正式 PPT {fname} 关联 QA 报告 {qp.name} 未通过或残留错误列表"
+                        f"（passed={q_passed}, errorCount={q_err_cnt}, errors={len(q_errs_raw) if isinstance(q_errs_raw, list) else 'invalid'}）"
                     )
                 if q_slides != actual_slides:
                     errors.append(
@@ -1181,8 +1110,8 @@ def audit_deliverables(
                         f"[DELIVERABLE_PPTX_QA_HASH_MISMATCH] 正式 PPT {fname} 磁盘文件 SHA-256（{actual_ppt_sha[:12]}...）与 QA 报告 {qp.name} 记录（{q_sha[:12]}...）不一致"
                     )
                 q_dt_raw = str(qobj.get("deckType") or "").strip()
+                q_dt_norm = deck_aliases.get(q_dt_raw, q_dt_raw) if q_dt_raw else ""
                 if q_dt_raw:
-                    q_dt_norm = deck_aliases.get(q_dt_raw, q_dt_raw)
                     if q_dt_norm not in expected_ids:
                         errors.append(
                             f"[DELIVERABLE_PPTX_QA_INVALID] 正式 PPT {fname} 关联 QA 报告 {qp.name} 的 deckType={q_dt_raw!r} 与蓝图 {'/'.join(expected_ids)} 不一致"
@@ -1194,11 +1123,63 @@ def audit_deliverables(
                         errors.append(
                             f"[DELIVERABLE_PPTX_QA_PLAN_MISMATCH] 正式 PPT {fname} 关联 QA 报告 {qp.name} 的 planSha256 与规划 {matched_plan[0].name} 不一致"
                         )
-                if qobj.get("degraded") is True and q_passed and q_err_cnt == 0:
+                if qobj.get("degraded") is True and q_passed and q_err_cnt == 0 and not q_has_err_list:
                     degraded_reasons.append(f"ppt_qa_degraded:{fname}")
                     warnings.append(
                         f"[DELIVERABLE_PPTX_QA_DEGRADED_WARN] 正式 PPT {fname} 的 QA 报告（{qp.name}）为离线降级态"
                         f"（visualQaStatus={qobj.get('visualQaStatus')}），已按 1A 放行但透传 degraded=true, deliveryReady=false"
+                    )
+
+            # P0-N02: Mandatory live L1 static QA re-execution via python3 -B jewelry_deck_qa.py (anti-forgery)
+            qa_cmd = ["--pptx", str(pf), "--json"]
+            if matched_plan is not None:
+                qa_cmd.extend(["--plan", str(matched_plan[0])])
+            live_qa_rc, live_qa, live_qa_err = _run_sibling_json(QA_SCRIPT, qa_cmd)
+            live_qa_errs = (live_qa.get("errors") if isinstance(live_qa, dict) else None) or []
+            try:
+                live_qa_err_cnt = int(live_qa.get("errorCount", 1)) if isinstance(live_qa, dict) else 1
+            except (TypeError, ValueError):
+                live_qa_err_cnt = 1
+            live_qa_ok = (
+                live_qa_rc == 0
+                and isinstance(live_qa, dict)
+                and live_qa.get("passed") is True
+                and live_qa_err_cnt == 0
+                and len(live_qa_errs) == 0
+            )
+            if not live_qa_ok:
+                detail = "; ".join(str(x) for x in live_qa_errs[:3]) or live_qa_err or f"rc={live_qa_rc}"
+                errors.append(
+                    f"[DELIVERABLE_PPTX_QA_LIVE_FAILED] 正式 PPT {fname} 实时 L1 静态 QA 复算未通过（禁止伪造通过报告或同步换哈希绕过）：{detail}"
+                )
+            elif matched_qa is not None and isinstance(live_qa, dict):
+                qp, qobj = matched_qa
+                live_sha = str(live_qa.get("pptxSha256") or "").strip().lower()
+                if live_sha != actual_ppt_sha or (qa_sha_recorded and live_sha != qa_sha_recorded):
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_QA_LIVE_MISMATCH] 正式 PPT {fname} 实时 L1 QA 的 pptxSha256 与存储报告 {qp.name} 不一致"
+                    )
+                try:
+                    live_slides = int(live_qa.get("slideCount", -1))
+                except (TypeError, ValueError):
+                    live_slides = -1
+                if live_slides != actual_slides:
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_QA_LIVE_MISMATCH] 正式 PPT {fname} 实时 L1 QA 页数 {live_slides} 与磁盘页数 {actual_slides} 不一致"
+                    )
+                live_dt_raw = str(live_qa.get("deckType") or "").strip()
+                live_dt_norm = deck_aliases.get(live_dt_raw, live_dt_raw) if live_dt_raw else ""
+                q_dt_raw_chk = str(qobj.get("deckType") or "").strip()
+                q_dt_norm_chk = deck_aliases.get(q_dt_raw_chk, q_dt_raw_chk) if q_dt_raw_chk else ""
+                if q_dt_norm_chk and live_dt_norm and q_dt_norm_chk != live_dt_norm:
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_QA_LIVE_MISMATCH] 正式 PPT {fname} 实时 L1 QA 的 deckType={live_dt_norm!r} 与存储报告 {qp.name} ({q_dt_norm_chk!r}) 不一致"
+                    )
+                live_plan_sha = str(live_qa.get("planSha256") or "").strip().lower()
+                q_plan_sha_chk = str(qobj.get("planSha256") or "").strip().lower()
+                if matched_plan is not None and q_plan_sha_chk and live_plan_sha and q_plan_sha_chk != live_plan_sha:
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_QA_LIVE_MISMATCH] 正式 PPT {fname} 实时 L1 QA 的 planSha256 与存储报告 {qp.name} 不一致"
                     )
 
             ppt_trace_summary[fname] = {
@@ -1209,6 +1190,7 @@ def audit_deliverables(
                 "planMatched": matched_plan[0].relative_to(project_root).as_posix() if matched_plan else None,
                 "qaMatched": matched_qa[0].relative_to(project_root).as_posix() if matched_qa else None,
                 "qaDegraded": bool(matched_qa[1].get("degraded")) if matched_qa else False,
+                "liveL1QaPassed": live_qa_ok,
             }
 
     # 2. 02-给工厂起版包: per-SKU cryptographic evidence chain (P0-N08, Decision 1A) + valid .stl + 6 renders
@@ -1381,8 +1363,10 @@ def audit_deliverables(
                             f"[DELIVERABLE_AUDIT_REPORT_FAILED] 款号 {sku} 几何验证报告 {vp.name} 的 revision={v_rev!r} 与起版单 {tp_rev!r} 不一致"
                         )
 
-            # 2c. Official BOM report (jewelry-bom-report)
+            # 2c. Official BOM report (jewelry-bom-report) with safe bomSourcePath resolution
             matched_bom_path: Path | None = None
+            matched_bom_src_path: Path | None = None
+            matched_bom_item: dict | None = None
             bom_item_cands: list[tuple[Path, dict, dict]] = []
             for bp, bo in evidence_buckets["bom_reports"]:
                 if isinstance(bo.get("results"), list):
@@ -1397,30 +1381,54 @@ def audit_deliverables(
                     f"[DELIVERABLE_BOM_REPORT_MISSING] 款号 {sku} 缺少正式 BOM 核算报告（docType=jewelry-bom-report，须由 jewelry_weight_bom.py 产出）"
                 )
             else:
+                proj_resolved = project_root.resolve()
                 valid_source_shas = {tp_sha}
                 if bom_budget_sha:
                     valid_source_shas.add(bom_budget_sha)
-                fresh_bom: list[tuple[Path, dict, dict]] = []
+                fresh_bom: list[tuple[Path, dict, dict, Path]] = []
                 for bp, bo, bitem in bom_item_cands:
                     b_sha = str(bo.get("bomSourceSha256") or "").strip().lower()
                     if not b_sha or not SHA256_HEX_RE.match(b_sha) or b_sha not in valid_source_shas:
                         continue
+                    resolved_src: Path | None = None
                     src_p_raw = str(bo.get("bomSourcePath") or "").strip()
                     if src_p_raw:
-                        src_p = Path(src_p_raw)
-                        if not src_p.is_absolute():
-                            src_p = (project_root / src_p).resolve()
-                        if src_p.is_file() and _sha256_file(src_p) != b_sha:
+                        src_p_cand = Path(src_p_raw)
+                        if not src_p_cand.is_absolute():
+                            src_p_cand = project_root / src_p_cand
+                        if src_p_cand.is_symlink():
                             continue
-                    fresh_bom.append((bp, bo, bitem))
+                        try:
+                            src_p_res = src_p_cand.resolve()
+                        except OSError:
+                            continue
+                        in_proj = (src_p_res == proj_resolved or proj_resolved in src_p_res.parents)
+                        if src_p_res.is_file():
+                            if not in_proj or _sha256_file(src_p_res) != b_sha:
+                                continue
+                            resolved_src = src_p_res
+                        else:
+                            # Fallback only to exact SHA-matched canonical in-project source
+                            if b_sha == tp_sha:
+                                resolved_src = tp_path.resolve()
+                            elif bom_budget_sha and b_sha == bom_budget_sha:
+                                resolved_src = bom_budget_path.resolve()
+                    else:
+                        resolved_src = tp_path.resolve() if b_sha == tp_sha else (bom_budget_path.resolve() if (bom_budget_sha and b_sha == bom_budget_sha) else None)
+                    if resolved_src is None or not resolved_src.is_file():
+                        continue
+                    fresh_bom.append((bp, bo, bitem, resolved_src))
                 if not fresh_bom:
                     errors.append(
-                        f"[DELIVERABLE_BOM_REPORT_STALE] 款号 {sku} 的 BOM 核算报告 bomSourceSha256 与当前起版单或 02-product-planning/bom-budget.json 不匹配或已过期"
+                        f"[DELIVERABLE_BOM_REPORT_STALE] 款号 {sku} 的 BOM 核算报告 bomSourceSha256/bomSourcePath 与当前起版单或 02-product-planning/bom-budget.json 不匹配、越界或已过期"
                     )
                 else:
-                    bp, bo, bitem = fresh_bom[0]
+                    bp, bo, bitem, resolved_src = fresh_bom[0]
                     matched_bom_path = bp
+                    matched_bom_src_path = resolved_src
+                    matched_bom_item = bitem
                     sku_trace["bomReport"] = bp.relative_to(project_root).as_posix()
+                    sku_trace["bomSourcePath"] = resolved_src.relative_to(proj_resolved).as_posix()
                     b_rev = str(bitem.get("revision") or bo.get("revision") or "").strip()
                     if bo.get("passed") is not True or bitem.get("passed") is not True or bool(bitem.get("violations")):
                         errors.append(
@@ -1431,7 +1439,7 @@ def audit_deliverables(
                             f"[DELIVERABLE_BOM_REPORT_FAILED] 款号 {sku} 的 BOM 核算报告 {bp.name} 修订号 {b_rev!r} 与起版单 {tp_rev!r} 不一致"
                         )
 
-            # 2d. Decision 1A live read-only sibling CLI re-verification (anti-forgery)
+            # 2d. Decision 1A + P0-N08 live read-only sibling CLI re-verification (anti-forgery & dual-source BOM reconciliation)
             gate_cmd = ["--tech-pack", str(tp_path), "--production-approval", "--json"]
             if raw_audit_path is not None:
                 gate_cmd.extend(["--audit-report", str(raw_audit_path)])
@@ -1460,12 +1468,93 @@ def audit_deliverables(
                         f"[DELIVERABLE_AUDIT_LIVE_FAILED] 款号 {sku} 起版单实时严格几何/审计复算未通过：{a_detail}"
                     )
 
+            # Live Source 1: FACTORY_TECH_PACK.json independent BOM recalculation
             b_rc, b_live, b_raw_err = _run_sibling_json(BOM_SCRIPT, ["--input", str(tp_path), "--json"])
-            if b_rc != 0 or not isinstance(b_live, dict) or b_live.get("passed") is not True:
+            tp_b_item = _extract_bom_sku_item(b_live, sku)
+            tp_b_ok = (
+                b_rc == 0
+                and isinstance(b_live, dict)
+                and b_live.get("passed") is True
+                and isinstance(tp_b_item, dict)
+                and tp_b_item.get("passed") is True
+                and not bool(tp_b_item.get("violations"))
+            )
+            if not tp_b_ok:
                 b_detail = "; ".join(str(x) for x in ((b_live or {}).get("violations") or [])[:3]) or b_raw_err
                 errors.append(
                     f"[DELIVERABLE_BOM_LIVE_FAILED] 款号 {sku} 起版单实时 BOM 克重/毛利复算未通过：{b_detail}"
                 )
+
+            # Live Source 2: Report-bound bomSourcePath (and 02-product-planning/bom-budget.json if present with this SKU)
+            tp_res = tp_path.resolve()
+            checked_extra_sources: set[Path] = {tp_res}
+            dual_reconciled = False
+
+            def _verify_stored_bom_vs_live(stored_item: dict, live_item: dict, rep_name: str) -> None:
+                sb = stored_item.get("bom") if isinstance(stored_item.get("bom"), dict) else {}
+                lb = live_item.get("bom") if isinstance(live_item.get("bom"), dict) else {}
+                if sb and lb:
+                    for fld in ("bomTotal", "retailPrice", "unitNetProfit"):
+                        sv = sb.get(fld)
+                        lv = lb.get(fld)
+                        if isinstance(sv, (int, float)) and isinstance(lv, (int, float)) and _bom_money_diverges(float(sv), float(lv)):
+                            errors.append(
+                                f"[DELIVERABLE_BOM_REPORT_STALE] 款号 {sku} 存储 BOM 报告 {rep_name} 字段 {fld} ({sv}) 与绑定源实时复算 ({lv}) 不一致"
+                            )
+                    sgm = sb.get("grossMargin")
+                    lgm = lb.get("grossMargin")
+                    if isinstance(sgm, (int, float)) and isinstance(lgm, (int, float)) and abs(float(sgm) - float(lgm)) > 0.005:
+                        errors.append(
+                            f"[DELIVERABLE_BOM_REPORT_STALE] 款号 {sku} 存储 BOM 报告 {rep_name} 毛利率 ({sgm}) 与绑定源实时复算 ({lgm}) 不一致"
+                        )
+
+            if matched_bom_src_path is not None:
+                if matched_bom_src_path == tp_res:
+                    if tp_b_ok and matched_bom_item is not None and matched_bom_path is not None:
+                        _verify_stored_bom_vs_live(matched_bom_item, tp_b_item, matched_bom_path.name)
+                else:
+                    checked_extra_sources.add(matched_bom_src_path)
+                    src_rc, src_live, src_err = _run_sibling_json(BOM_SCRIPT, ["--input", str(matched_bom_src_path), "--json"])
+                    src_item = _extract_bom_sku_item(src_live, sku)
+                    src_ok = (
+                        src_rc == 0
+                        and isinstance(src_live, dict)
+                        and src_live.get("passed") is True
+                        and isinstance(src_item, dict)
+                        and src_item.get("passed") is True
+                        and not bool(src_item.get("violations"))
+                    )
+                    if not src_ok:
+                        src_viols = list((src_live or {}).get("violations") or [])
+                        if isinstance(src_item, dict):
+                            src_viols.extend(src_item.get("violations") or [])
+                        src_detail = "; ".join(str(x) for x in src_viols[:3]) or src_err or f"rc={src_rc}"
+                        errors.append(
+                            f"[DELIVERABLE_BOM_SOURCE_LIVE_FAILED] 款号 {sku} BOM 报告绑定来源 {matched_bom_src_path.name} 实时复算未通过（阻断亏损预算绕过）：{src_detail}"
+                        )
+                    else:
+                        if matched_bom_item is not None and matched_bom_path is not None:
+                            _verify_stored_bom_vs_live(matched_bom_item, src_item, matched_bom_path.name)
+                        if tp_b_ok and tp_b_item is not None:
+                            dual_reconciled = True
+                            errors.extend(_reconcile_live_bom_items(sku, tp_b_item, src_item, matched_bom_src_path.name))
+
+            if bom_budget_path.is_file() and not bom_budget_path.is_symlink():
+                bb_res = bom_budget_path.resolve()
+                if bb_res not in checked_extra_sources:
+                    bb_rc, bb_live, bb_err = _run_sibling_json(BOM_SCRIPT, ["--input", str(bb_res), "--json"])
+                    bb_item = _extract_bom_sku_item(bb_live, sku)
+                    if bb_item is not None:
+                        if bb_rc != 0 or not isinstance(bb_live, dict) or bb_live.get("passed") is not True or bb_item.get("passed") is not True or bool(bb_item.get("violations")):
+                            bb_viols = list((bb_live or {}).get("violations") or []) + list(bb_item.get("violations") or [])
+                            bb_detail = "; ".join(str(x) for x in bb_viols[:3]) or bb_err or f"rc={bb_rc}"
+                            errors.append(
+                                f"[DELIVERABLE_BOM_SOURCE_LIVE_FAILED] 款号 {sku} 项目预算文件 bom-budget.json 实时复算未通过：{bb_detail}"
+                            )
+                        elif tp_b_ok and tp_b_item is not None:
+                            dual_reconciled = True
+                            errors.extend(_reconcile_live_bom_items(sku, tp_b_item, bb_item, "bom-budget.json"))
+            sku_trace["bomDualSourceReconciled"] = dual_reconciled
 
         factory_trace_summary[sku] = sku_trace
 
