@@ -10,6 +10,7 @@ import json
 import math
 import re
 import sys
+import subprocess
 import unicodedata
 from pathlib import Path
 
@@ -1928,6 +1929,466 @@ def merge_evidence_summary(acc: dict, part: dict) -> None:
         acc.setdefault("extremeNumericHits", []).extend(part["extremeNumericHits"])
 
 
+
+def require_fields(record, names, code):
+    for key in names.split():
+        if not str(record.get(key) or "").strip() or record[key] in ("TBD", "待签", "[UNKNOWN]"):
+            raise ValueError(f"{code}:{key}")
+
+
+def validate_stage(stage, row, today):
+    require_fields(row, "author reviewer signedDate revision evidenceSha256", "SIGNATURE")
+    if row["author"] == row["reviewer"] or date.fromisoformat(row["signedDate"]) > today:
+        raise ValueError("SELF_OR_FUTURE_SIGN")
+    if stage in ("01", "02", "startup"):
+        quotes = row["quotes"]
+        if set(quotes) != {"raw", "retail", "craft"}:
+            raise ValueError("PRICE_SOURCES")
+        for item in quotes.values():
+            require_fields(item, "source unit currency sampledOn", "PRICE")
+            if date.fromisoformat(item["sampledOn"]) != today:
+                raise ValueError("PRICE_STALE")
+        trade = date.fromisoformat(quotes["raw"]["tradeDate"])
+        closed = {date.fromisoformat(x) for x in row.get("closedDays",[])}
+        if trade > today or (today - trade).days > 7 or trade in closed or (trade != today and (
+                not row.get("calendarEvidence") or any(date.fromordinal(day) not in closed
+                for day in range(trade.toordinal()+1,today.toordinal()+1)))):
+            raise ValueError("TRADE_DAY")
+    if stage in ("01", "03"):
+        require_fields(row["search"], "database region classification date query results similarity decision screenshotSha256 reviewer", "SEARCH")
+    if stage == "01":
+        if len({x["id"] for x in row["competitors"]}) < 5 or len({x["id"] for x in row["competitors"]}) != len(row["competitors"]):
+            raise ValueError("COMPETITOR_COUNT")
+        for x in row["competitors"]:
+            require_fields(x, "id alloy weight stone price channel date imageSha256", "COMPETITOR")
+    elif stage == "02":
+        require_fields(row, "moq breakEven reuse schedule sizes antiPatterns scenarios", "PLANNING")
+        if (len(row["antiPatterns"]) != 6 or {x["id"] for x in row["antiPatterns"]} != set(range(1,7))
+                or any(x.get("decision") != "PASS" or not x.get("evidence") or x.get("reviewer") != row["reviewer"]
+                       for x in row["antiPatterns"])):
+            raise ValueError("ANTI_PATTERNS")
+        if set(row["scenarios"]) != {"0.85", "1", "1.15"}:
+            raise ValueError("SCENARIOS")
+        for factor, case in row["scenarios"].items():
+            if not math.isclose(case["rawPrice"], row["basePrice"] * float(factor)) or not 0 <= case["returnRate"] <= 1:
+                raise ValueError("SCENARIO_PRICE")
+        for item in row["sizes"]:
+            require_fields(item, "sizeMm unit netG", "SIZE")
+            if any(not isinstance(item.get(k),(int,float)) or item[k]<0 for k in ("craftCost","retailFee","polishLoss","castLoss")):
+                raise ValueError("SIZE_COST")
+            if not math.isclose(item["grossG"] * (1 - item["polishLoss"]), item["netG"]) or not math.isclose(item["grossG"] * (1 + item["castLoss"]), item["inputG"]):
+                raise ValueError("LOSS_MISMATCH")
+    elif stage == "03":
+        require_fields(row, "approved3A approved3B stoneCountEvidence drawingMm checklist", "DESIGN")
+        if row["approved3A"] != row["parent3B"] or row["approved3A"] == row["approved3B"]:
+            raise ValueError("DESIGN_REVISION")
+    elif stage == "04":
+        require_fields(row, "whiteModelReview geometryAudit metalOnlyEvidence scaleMm factoryBoundary", "ENGINEERING")
+        if row["variant"] == "v2_sample_return":
+            require_fields(row, "sampleT08 benchApproval factoryApproval", "SAMPLE")
+        elif row["variant"] != "v1_pre_mold" or row.get("productionApproval") is not False:
+            raise ValueError("PRE_MOLD_ONLY")
+    elif stage == "05":
+        require_fields(row, "specSha256 dimensions printApproval", "PACKAGING")
+        if row["revision"] != row["specRevision"] or row["cost"] != row["budgetPackagingCost"]:
+            raise ValueError("PACKAGING_REVISION")
+    elif stage == "06":
+        require_fields(row, "channels claims", "MARKETING")
+        for claim in row["claims"]:
+            require_fields(claim, "channel proof approvedBy", "CLAIM")
+        if set(row["channels"]) != {c["channel"] for c in row["claims"]}:
+            raise ValueError("CHANNEL_COVERAGE")
+
+
+PRESETS = {"全案": "01020304050607", "极速打样起版": "0304", "前期比稿提案": "01020307", "已有方案出大片": "06"}
+MODULES = [f"0{i}" for i in range(1, 8)]
+CONTROL = "_archive_and_scripts/control/project-scope.json"
+
+
+def strict_json(path):
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("DUPLICATE_KEY")
+        return obj
+
+    def reject(value):
+        raise ValueError("NONFINITE")
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique, parse_constant=reject)
+
+
+def object_hash(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def project_file(root, name):
+    p = root / name
+    if Path(name).is_absolute() or ".." in Path(name).parts or p.resolve() != p or not p.is_file():
+        raise ValueError("UNSAFE_SOURCE")
+    return p
+
+
+def validate_asset(asset, audience):
+    require_fields(asset, "sourceId owner revision purpose approvedBy sha256 permission expires", "ASSET")
+    if (asset.get("revoked") is not False or audience not in asset["audiences"]
+            or date.fromisoformat(asset["expires"]) < date.today()
+            or asset.get("privateOriginal") is not False):
+        raise ValueError("ASSET_DENIED")
+    if asset.get("derived"):
+        require_fields(asset, "parentHash toolVersion parameters redaction", "PARENT")
+        if not re.fullmatch("[0-9a-f]{64}", asset["parentHash"]):
+            raise ValueError("PARENT_HASH")
+
+
+def validate_modules(scope):
+    modules = scope["modules"]
+    if not modules or sorted(set(modules)) != modules or not set(modules) <= set(MODULES):
+        raise ValueError("MODULE_CODES")
+    preset = scope["preset"]
+    if preset != "自由选" and PRESETS.get(preset) != "".join(modules):
+        raise ValueError("PRESET_CONFLICT")
+    if any(v not in {f"M{i}" for i in range(1, 8)} for v in scope["engineeringMaturity"].values()):
+        raise ValueError("MATURITY_CODE")
+    dependencies = {"01": [], "02": ["01"], "03": ["02"], "04": ["03"], "05": ["04"], "06": ["03"], "07": []}
+    for product in scope["deliverables"]:
+        require_fields(product, "id module audience purpose channel", "OUTPUT")
+        if product["module"] not in modules:
+            raise ValueError("OUTPUT_SCOPE")
+        for flag in ("videoRequired", "turntableRequired", "wearingRequired", "displayRequired", "sceneRequired"):
+            if type(product[flag]) is not bool:
+                raise ValueError("SWITCH")
+        if product["turntableRequired"] and "04" not in modules or product["displayRequired"] and "05" not in modules:
+            raise ValueError("OUTPUT_DEPENDENCY")
+        if product["module"] == "07":
+            deck = product["deck"]
+            if deck not in MODULES[:6] or deck in ("05","06") and modules != MODULES:
+                raise ValueError("DECK_SCOPE")
+            dependencies["07"].extend(MODULES[:6] if deck in ("05","06") else [deck])
+    if any(x.get("replaces") and (x["replaces"] not in MODULES or x["replaces"] in modules) for x in scope["inputs"]):
+        raise ValueError("INPUT_AUTHORITY")
+    equivalents = {x["replaces"] for x in scope["inputs"] if x.get("replaces")}
+    def visit(node, stack):
+        if node in stack:
+            raise ValueError("DEPENDENCY_CYCLE")
+        if node not in modules:
+            if node not in equivalents:
+                raise ValueError("MISSING_DEPENDENCY:" + node)
+            return
+        for parent in dependencies[node] + scope.get("dependencies", {}).get(node, []):
+            visit(parent, stack + [node])
+    for node in modules:
+        visit(node, [])
+
+
+def validate_cost_chain(scope, receipt):
+    # The reviewer keeps the previous accepted revision outside the project.
+    if scope["revision"] > 1 and scope["previousHash"] != receipt["previousHash"]:
+        raise ValueError("STALE_BASE")
+    for change in scope.get("changes", []):
+        require_fields(change,"author baseHash beforeHash afterHash sku evidenceSha256 risk","CHANGE")
+        if change["baseHash"] != scope.get("previousHash") or change["sku"] not in scope["skuIds"]:
+            raise ValueError("STALE_BASE")
+        if change["beforeHash"] == change["afterHash"]:
+            raise ValueError("EMPTY_CHANGE")
+        if change["stage"] in ("03","05") and change["costImpact"] is not False:
+            if "02" not in scope["modules"] or change["afterHash"] != scope["costHashes"][change["sku"]]:
+                raise ValueError("REOPEN_02")
+    for row in scope["gates"]:
+        if row["stage"] >= "02" and "02" in scope["modules"]:
+            if row.get("costHash") != scope["costHashes"][row["sku"]]:
+                raise ValueError("REOPEN_02:" + row["sku"])
+
+
+def verify_scenarios(root, scope):
+    if "02" not in scope["modules"]:
+        return
+    planning = {r["sku"]:r for r in scope["gates"] if r["stage"] == "02"}
+    packages = {r["sku"]:r["cost"] for r in scope["gates"] if r["stage"] == "05"}
+    baseline = {}
+    for factor in ("1","0.85","1.15"):
+        source = scope["scenarioSources"][factor]
+        path = project_file(root, source["path"])
+        data = strict_json(path)
+        if (_sha256_file_if_exists(path) != source["sha256"] or
+                [x["skuCode"] for x in data["skus"]] != scope["skuIds"]):
+            raise ValueError("BOM_SOURCE_DRIFT")
+        proc = subprocess.run([sys.executable,"-B",str(Path(__file__).with_name("jewelry_weight_bom.py")),
+                               "--input",str(path),"--json"],capture_output=True,text=True)
+        if proc.returncode:
+            raise ValueError("SCENARIO_BOM:" + factor)
+        report = json.loads(proc.stdout)
+        if not report["passed"] or report["bomSourceSha256"] != source["sha256"]:
+            raise ValueError("BOM_RESULT_DRIFT")
+        for sku, result in zip(data["skus"],report["results"],strict=True):
+            code = sku["skuCode"]
+            row = planning[code]
+            case = row["scenarios"][factor]
+            econ = sku["bomEconomics"]
+            gold = econ["pricingMode"] == "gold_by_gram"
+            price = econ.get("settlementMetalPricePerG",econ.get("metalPricePerG")) if gold else econ["metalPricePerG"]
+            if (result["skuCode"] != code or str(result["revision"]) != str(scope["revision"])
+                    or not math.isclose(price,case["rawPrice"]) or econ["packagingCost"] != packages.get(code,econ["packagingCost"])):
+                raise ValueError("SCENARIO_DRIFT:" + code)
+            if factor == "1":
+                if object_hash(sku) != row["costHash"]:
+                    raise ValueError("REOPEN_02:" + code)
+                baseline[code] = sku
+            if row["retailPolicy"] not in ("locked","linked"):
+                raise ValueError("RETAIL_POLICY")
+            allowed = {"settlementMetalPricePerG","metalPricePerG"}
+            if row["retailPolicy"] == "linked":
+                allowed.add("retailGoldPricePerG" if gold else "retailPrice")
+            def fixed(item):
+                return dict(item,bomEconomics={k:v for k,v in item["bomEconomics"].items() if k not in allowed})
+            if row["retailPolicy"] == "linked":
+                retail_key = "retailGoldPricePerG" if gold else "retailPrice"
+                slope = row["retailDeltaPerRawUnit"]
+                if slope <= 0 or not math.isclose(econ[retail_key],baseline[code]["bomEconomics"][retail_key]+slope*(price-row["basePrice"])):
+                    raise ValueError("RETAIL_LINK")
+            if fixed(sku) != fixed(baseline[code]):
+                raise ValueError("SCENARIO_COST_DRIFT")
+            bom = result["bom"]
+            loss = case["lossPerReturn"] * case["returnRate"]
+            profit = bom.get("unitNetProfit",bom["retailPrice"]-bom["bomTotal"]) - loss
+            if (case["lossPerReturn"] < 0 or not math.isclose(loss,case["returnImpact"],abs_tol=.005)
+                    or not math.isclose(profit,case["afterReturns"],abs_tol=.005)
+                    or profit < (bom["minNetProfit"] if gold else bom["retailPrice"]*bom["minGrossMargin"])):
+                raise ValueError("RETURNS_MARGIN:" + code)
+
+
+def verify_cost_sources(root, scope, receipt):
+    # Snapshot the complete controlled drawers, including new and deleted files.
+    live = {}
+    for module,folder in (("03","03-design"),("05","05-vi-packaging")):
+        if module not in scope["modules"]:
+            continue
+        path = root/folder
+        if path.is_symlink():
+            raise ValueError("CONTROL_LINK")
+        for f in path.rglob("*"):
+            if f.is_symlink() or not (f.is_file() or f.is_dir()):
+                raise ValueError("CONTROL_LINK")
+            if f.is_file():
+                key = f.relative_to(root).as_posix()
+                live[key] = _sha256_file_if_exists(f)
+    if receipt["controlled"] != live:
+        raise ValueError("REOPEN_02:CONTROL_DRIFT")
+    for row in scope["gates"]:
+        if row["stage"] >= "02" and row.get("sourceRevision") != object_hash(live):
+            raise ValueError("DOWNSTREAM_STALE")
+        if row["stage"] == "02":
+            for test in row["antiPatterns"]:
+                if _sha256_file_if_exists(project_file(root,test["evidence"])) != test["sha256"]:
+                    raise ValueError("ANTI_PATTERN_DRIFT")
+        if row["stage"] in ("01","02") and row.get("calendarEvidence"):
+            calendar = project_file(root,row["calendarEvidence"])
+            if _sha256_file_if_exists(calendar) != row["calendarHash"] or strict_json(calendar)["closedDays"] != row["closedDays"]:
+                raise ValueError("TRADE_CALENDAR")
+        if row["stage"]=="05":
+            spec = strict_json(project_file(root,"05-vi-packaging/packaging/packaging-spec.json"))
+            if (spec["packagingCost"] != row["cost"] or spec["revision"] != row["specRevision"]
+                    or spec["dimensions"] != row["dimensions"]):
+                raise ValueError("REOPEN_02:PACKAGING")
+        if row["stage"]=="03":
+            design = strict_json(project_file(root,row["costSource"]))
+            if (not row["costSource"].startswith("03-design/") or design["skuCode"] != row["sku"]
+                    or object_hash(design) != row["designHash"]):
+                raise ValueError("REOPEN_02:DESIGN")
+            if "02" in scope["modules"]:
+                base = strict_json(project_file(root,scope["scenarioSources"]["1"]["path"]))
+                sku = next((x for x in base["skus"] if x["skuCode"]==row["sku"]),{})
+                if any(design[k] != sku.get(k) for k in ("gemstoneTable","bomEconomics","weightAndVolume","metalSpec")):
+                    raise ValueError("REOPEN_02:DESIGN_COST")
+
+
+def verify_rights(scope,receipt,asset,audience):
+    by_hash = {x["sha256"]:x for x in scope["inputs"]}
+    if len(by_hash)!=len(scope["inputs"]):
+        raise ValueError("AMBIGUOUS_PARENT")
+    purpose = asset["purpose"]
+    visited = set()
+    while True:
+        digest = asset["sha256"]
+        if digest in visited or digest in receipt["revokedHashes"] or asset.get("revoked") is not False:
+            raise ValueError("REVOKED_OR_CYCLE")
+        visited.add(digest)
+        if (audience not in asset["audiences"] or purpose not in asset.get("allowedPurposes",[asset["purpose"]])
+                or date.fromisoformat(asset["expires"]) < date.today()):
+            raise ValueError("RIGHTS_INTERSECTION")
+        if not asset.get("derived"):
+            break
+        if asset.get("parentHash") not in by_hash:
+            raise ValueError("PARENT_UNKNOWN")
+        asset = by_hash[asset["parentHash"]]
+
+
+def verify_scope(root, approval_path=None, release=False):
+    path = root / CONTROL
+    anchors = [(root / name).read_text() if (root / name).is_file() else "" for name in ("COLLECTION_BRIEF.md", "HANDOFF.md")]
+    if not path.exists():
+        if path.is_symlink() or path.parent.exists() or any(re.search(r"scopeHash=[0-9a-fA-F]{64}",t) for t in anchors) or approval_path:
+            raise ValueError("SCOPE_REMOVED")
+        if release:
+            raise ValueError("LEGACY_FULL_REVIEW_REQUIRED")
+        return {"modules": MODULES, "legacy": True}
+    scope = strict_json(project_file(root, CONTROL))
+    validate_modules(scope)
+    require_fields(scope, "projectId revision deliverables approval", "SCOPE")
+    if scope["revision"] < 1 or scope["revision"] > 1 and not re.fullmatch("[0-9a-f]{64}",scope["previousHash"]):
+        raise ValueError("SCOPE_REVISION")
+    digest = object_hash({k:v for k,v in scope.items() if k not in ("approval", "gates")})
+    approval = scope["approval"]
+    require_fields(approval, "approvedBy signedDate", "SIGNATURE")
+    if approval["scopeHash"] != digest or not all("scopeHash=" + digest in text for text in anchors):
+        raise ValueError("SCOPE_DRIFT")
+    skus = scope["skuIds"]
+    if not skus or len(set(skus)) != len(skus) or set(scope["familyMap"]) != set(skus):
+        raise ValueError("SKU_SET")
+    if scope["modules"] != MODULES and (not scope["excluded"] or parse_brief_status(anchors[0])==("LOCKED",6)):
+        raise ValueError("FALSE_FULL")
+    for item in scope["inputs"]:
+        require_fields(item,"id path sha256 owner revision permission reviewer","INPUT")
+        if item.get("decks"):
+            validate_asset(item,"presentation")
+        if _sha256_file_if_exists(project_file(root,item["path"])) != item["sha256"]:
+            raise ValueError("INPUT_DRIFT:" + item["id"])
+    if release:
+        if any(project_file(root,name).stat().st_nlink!=1 for name in (CONTROL,"HANDOFF.md","COLLECTION_BRIEF.md")):
+            raise ValueError("CONTROL_ALIAS")
+        if object_hash({"brief":_sha256_file_if_exists(root/"COLLECTION_BRIEF.md"),"handoff":_sha256_file_if_exists(root/"HANDOFF.md")}) != approval["recordHash"]:
+            raise ValueError("FROZEN_RECORD_DRIFT")
+        if scope.get("frozenBy") != "算算" or scope.get("approval",{}).get("approvedBy") == "算算":
+            raise ValueError("FREEZE_OWNER")
+        if scope["modules"] == MODULES and parse_brief_status(anchors[0]) != ("LOCKED",6):
+            raise ValueError("S6_REQUIRED")
+        if not approval_path or root in approval_path.resolve().parents or approval_path.is_symlink():
+            raise ValueError("INDEPENDENT_APPROVAL_REQUIRED")
+        receipt = strict_json(approval_path)
+        require_fields(receipt,"checkedBy checkedDate scopeFileSha256 files","MANUAL")
+        if (receipt.get("projectRoot") != str(root) or receipt.get("projectId") != scope["projectId"]
+                or receipt["checkedBy"] == approval["approvedBy"] or receipt["scopeFileSha256"] != _sha256_file_if_exists(path)
+                or receipt.get("humanChecked") is not True or receipt.get("synthetic") is not False):
+            raise ValueError("APPROVAL_STALE")
+        if (approval.get("synthetic") or date.fromisoformat(approval["signedDate"]) > date.today()
+                or not date.fromisoformat(approval["signedDate"]) <= date.fromisoformat(receipt["checkedDate"]) <= date.today()):
+            raise ValueError("APPROVAL_DATE_OR_FIXTURE")
+        errors, _ = check_handoff(project_file(root,"HANDOFF.md"),strict_placeholders=True)
+        if errors:
+            raise ValueError(errors[0])
+        validate_cost_chain(scope,receipt)
+        verify_cost_sources(root,scope,receipt)
+        if len(set(x["id"] for x in scope["deliverables"])) != len(scope["deliverables"]):
+            raise ValueError("DUPLICATE_PRODUCT")
+        if scope["modules"] != MODULES and set(scope["excluded"]) != set(MODULES)-set(scope["modules"]):
+            raise ValueError("EXCLUSIONS")
+        for item in scope["inputs"]:
+            if item["sha256"] in receipt["revokedHashes"] or item.get("revoked") is True:
+                raise ValueError("REVOKED_INPUT")
+            if item.get("decks"):
+                verify_rights(scope,receipt,item,"presentation")
+            if item.get("replaces"):
+                if (set(item["skuIds"]) != set(skus) or item["revision"] != scope["revision"]
+                        or item["reviewer"] == item["owner"] or item["gate"] != item["replaces"]
+                        or item["precision"] != item["requiredPrecision"] or item["status"] != "PASS"):
+                    raise ValueError("EQUIVALENT_INVALID")
+        for waiver in scope.get("waivers",[]):
+            if (waiver["module"] not in scope["modules"] or waiver["revision"] != scope["revision"]
+                    or waiver["rule"] not in ("singleSKU","noFeature","staticOnly")
+                    or not waiver["reason"] or waiver["reviewer"] == waiver["author"]
+                    or (waiver["rule"]=="singleSKU" and len(skus)!=1)
+                    or (waiver["rule"]=="staticOnly" and any(p["videoRequired"] or p["turntableRequired"] for p in scope["deliverables"]))
+                    or (waiver["rule"]=="noFeature" and waiver["feature"] in scope["features"][waiver["sku"]])):
+                raise ValueError("WAIVER_INVALID")
+        expected = {(m,k) for m in scope["modules"] for k in skus}
+        seen = set()
+        for row in scope["gates"]:
+            key = row["stage"],row["sku"]
+            if key in seen or row["status"] != "PASS" or row["scopeHash"] != digest:
+                raise ValueError("GATE_STALE")
+            seen.add(key)
+            signed = date.fromisoformat(row["signedDate"])
+            if signed > date.today() or row["revision"] != scope["revision"]:
+                raise ValueError("GATE_REVISION")
+            validate_stage(key[0], row, signed)
+            if key[0] == "05":
+                pkg = project_file(root,"05-vi-packaging/packaging/packaging-spec.json")
+                if row["specSha256"] != _sha256_file_if_exists(pkg):
+                    raise ValueError("PACKAGING_DRIFT")
+            if key[0] in ("01","03"):
+                if _sha256_file_if_exists(project_file(root,row["search"]["screenshot"])) != row["search"]["screenshotSha256"]:
+                    raise ValueError("SEARCH_DRIFT")
+            if key[0] == "01":
+                for item in row["competitors"]:
+                    if _sha256_file_if_exists(project_file(root,item["image"])) != item["imageSha256"]:
+                        raise ValueError("COMPETITOR_IMAGE")
+            if key[0] == "03":
+                for role in ("3A","3B"):
+                    if _sha256_file_if_exists(project_file(root,row[role])) != row["approved"+role]:
+                        raise ValueError("DESIGN_DRIFT")
+            if _sha256_file_if_exists(project_file(root,row["evidence"])) != row["evidenceSha256"]:
+                raise ValueError("EVIDENCE_DRIFT")
+        if expected != seen:
+            raise ValueError("GATE_COVERAGE")
+        verify_scenarios(root,scope)
+        files = receipt["files"]
+        if (root/"DELIVERABLES").is_symlink() or any(p.is_symlink() or p.name.startswith(".") for p in (root/"DELIVERABLES").rglob("*")):
+            raise ValueError("UNSAFE_OUTPUT")
+        actual = {str(f.relative_to(root)) for f in (root/"DELIVERABLES").rglob("*") if not f.is_dir()}
+        if set(files) != actual:
+            raise ValueError("UNLISTED_OUTPUT")
+        for name, asset in files.items():
+            f = project_file(root,name)
+            validate_asset(asset,asset["audience"])
+            verify_rights(scope,receipt,asset,asset["audience"])
+            if scope["modules"] != MODULES and ("全套汇报" in name or "总方案" in name or "全案" in name):
+                raise ValueError("FALSE_FULL")
+            if f.suffix.lower() == ".pptx" and asset["purpose"] != "deck":
+                raise ValueError("DECK_PURPOSE")
+            targets = {p["id"]:p for p in scope["deliverables"]}
+            if (not asset["deliverableIds"] or not set(asset["skuIds"]) <= set(skus)
+                    or any(k not in targets or asset["audience"] != targets[k]["audience"] for k in asset["deliverableIds"])):
+                raise ValueError("AUDIENCE")
+            if asset.get("derived") and asset["parentHash"] not in {i["sha256"] for i in scope["inputs"]}:
+                raise ValueError("PARENT_UNKNOWN")
+            if f.suffix.lower() in (".ai",".blend",".zip",".xlsx",".xls",".pdf",".ppt",".psd"):
+                raise ValueError("PRIVATE_CONTAINER")
+            if _sha256_file_if_exists(f) != asset["sha256"]:
+                raise ValueError("OUTPUT_DRIFT")
+            if not asset["skuIds"] or asset["revision"]!=scope["revision"]:
+                raise ValueError("OUTPUT_REVISION")
+            if asset["purpose"] == "techPack" and "02" in scope["modules"]:
+                tech = strict_json(f)
+                budget = strict_json(project_file(root,scope["scenarioSources"]["1"]["path"]))
+                costs = dict(tech["bomEconomics"])
+                costs.setdefault("pricingMode","fixed_price")
+                selected = [x for x in budget["skus"] if x["skuCode"]==tech["skuCode"]]
+                if (asset["skuIds"] != [tech["skuCode"]] or len(selected)!=1 or costs!=selected[0]["bomEconomics"]
+                        or any(tech[k]!=selected[0][k] for k in ("metalSpec","weightAndVolume","gemstoneTable"))):
+                    raise ValueError("REOPEN_02:FACTORY")
+                if "packagingSpec" in tech and "05" in scope["modules"] and tech["packagingSpec"]!=strict_json(project_file(root,"05-vi-packaging/packaging/packaging-spec.json")):
+                    raise ValueError("PACKAGING_EMBEDDED_DRIFT")
+            if asset["purpose"] in ("copy","pr"):
+                errors,warnings = check_marketing_copy(f)
+                if errors or warnings:
+                    raise ValueError("CHANNEL_COPY")
+        if scope["modules"] == MODULES:
+            for sku in skus:
+                for role, suffix in (("techPack","FACTORY_TECH_PACK.json"),("stl",sku+"_ref_mm.stl")):
+                    if not any(name.startswith("DELIVERABLES/02-给工厂起版包/") and Path(name).name==suffix and sku in asset["skuIds"] and asset["purpose"]==role for name,asset in files.items()):
+                        raise ValueError("FACTORY_FILE:"+sku)
+                roles = {a["purpose"] for a in files.values() if sku in a["skuIds"]}
+                if not {"3B","checklist","techPack","stl","vi","packaging","copy","pr"} <= roles:
+                    raise ValueError("FACTORY_BRAND_INCOMPLETE")
+        for product in scope["deliverables"]:
+            if not any(product["id"] in item["deliverableIds"] and item["purpose"]==product["purpose"] for item in files.values()):
+                raise ValueError("MISSING_OUTPUT")
+        verify_cost_sources(root,scope,receipt)
+        if _sha256_file_if_exists(path)!=receipt["scopeFileSha256"] or any(_sha256_file_if_exists(project_file(root,k))!=v["sha256"] for k,v in files.items()):
+            raise ValueError("CHANGED_DURING_REVIEW")
+        scope["verifiedFiles"] = files
+    return scope
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="jewelry_gate_check.py",
@@ -1959,11 +2420,25 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--handoff", type=Path, default=None, help="HANDOFF.md 路径（校验 <=40 行、<=1536B、8 槽位与未填占位符）")
     parser.add_argument("--strict-ai-tells", action="store_true", help="将 AI 模板腔告警升级为阻断错误")
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON 校验报告")
+    parser.add_argument("--pre-mold", action="store_true")
+    parser.add_argument("--scope-root", type=Path)
+    parser.add_argument("--approval-list", type=Path)
+    parser.add_argument("--release", action="store_true")
     return parser
 
 
 def main() -> int:
     args = build_parser().parse_args()
+    if args.release and not args.scope_root:
+        return 2
+    if args.scope_root:
+        try:
+            scope = verify_scope(args.scope_root.resolve(), args.approval_list, args.release)
+            print(json.dumps({"passed":True,"scope":scope},ensure_ascii=False))
+            return 0
+        except (OSError, ValueError, AttributeError, TypeError, KeyError, IndexError) as exc:
+            print(json.dumps({"passed":False,"errors":[f"[SCOPE_BLOCKED] {exc}"]}))
+            return 1
     if not any(
         [
             args.brief,
@@ -2011,7 +2486,9 @@ def main() -> int:
     packaging_summary: dict | None = None
     loaded_tech_pack: dict | None = None
 
-    is_production_mode = bool(args.production_approval or args.stage == "04")
+    if args.pre_mold and (args.production_approval or args.stage != "04" or not args.tech_pack):
+        errors.append("[PRE_MOLD_CONFLICT] 仅限04起版预审")
+    is_production_mode = bool(args.production_approval or (args.stage == "04" and not args.pre_mold))
     if args.as_of_date:
         try:
             date.fromisoformat(args.as_of_date)
@@ -2034,6 +2511,19 @@ def main() -> int:
             strict_price_date=args.strict_price_date,
             allow_frozen_price=args.allow_frozen_price,
         )
+        if args.stage in ("01","02") and not brief_is_template_mode and not (args.allow_template and args.brief.read_bytes() == (PACK_DIR/"templates/COLLECTION_BRIEF.md").read_bytes()):
+            try:
+                source = resolved_brief.parent / "01-market-research/price-sources.json"
+                lock = strict_json(source)
+                validate_stage("startup", lock, date.fromisoformat(args.as_of_date) if args.as_of_date else date.today())
+                if lock.get("closedDays"):
+                    calendar = project_file(resolved_brief.parent,lock["calendarEvidence"])
+                    if _sha256_file_if_exists(calendar)!=lock["calendarHash"] or strict_json(calendar)["closedDays"]!=lock["closedDays"]:
+                        raise ValueError("TRADE_CALENDAR")
+                if args.allow_frozen_price or not price_freshness or price_freshness["priceDate"] != lock["quotes"]["raw"]["tradeDate"]:
+                    raise ValueError("START_PRICE_MISMATCH")
+            except (ValueError, OSError, KeyError, AttributeError, TypeError) as exc:
+                errors.append(f"[START_PRICE_REQUIRED] {exc}")
         errors.extend(b_errs)
         warnings.extend(b_warns)
         merge_evidence_summary(ev_summary, b_sum)
@@ -2096,6 +2586,10 @@ def main() -> int:
         pkg_spec_obj = loaded_tech_pack["packagingSpec"]
 
     if pkg_spec_obj is not None:
+        if loaded_tech_pack and (loaded_tech_pack.get("packagingSpec",pkg_spec_obj) != pkg_spec_obj
+                or (pkg_spec_obj.get("packagingCost") is not None and
+                    loaded_tech_pack.get("bomEconomics",{}).get("packagingCost",pkg_spec_obj["packagingCost"]) != pkg_spec_obj["packagingCost"])):
+            errors.append("[PACKAGING_EMBEDDED_DRIFT] 外置与内嵌包装成本或规格不同")
         p_errs, p_warns, packaging_summary = check_packaging_spec(
             pkg_spec_obj,
             loaded_tech_pack,
@@ -2110,6 +2604,8 @@ def main() -> int:
             "或在 FACTORY_TECH_PACK.json 内嵌 packagingSpec 完成内衬余量/盒盖净空/烫金/出血/防氧化实数校验"
         )
 
+    if args.stage == "05" and not brief_is_template_mode and not resolved_pkg:
+        errors.append("[PACKAGING_SPEC_REQUIRED] 需同版独立包装规格")
     if args.evidence_doc:
         resolved_evidence = args.evidence_doc.expanduser().resolve()
         if not resolved_evidence.is_file():

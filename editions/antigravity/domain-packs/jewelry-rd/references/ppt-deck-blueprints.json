@@ -175,7 +175,7 @@
       "viOverrideMode": "require_frozen_s7",
       "triggerStages": ["05", "06"],
       "milestoneTrigger": "阶段 05+06 冻结完成",
-      "requiredBriefStatus": "LOCKED-S5",
+      "requiredBriefStatus": "LOCKED-S6",
       "requiredStageDocs": [
         "05-vi-packaging/05-vi-packaging.md",
         "05-vi-packaging/packaging/packaging-spec.json",

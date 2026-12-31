@@ -348,6 +348,48 @@ def _extract_txbody_text(tx_elem: ET.Element) -> str:
     ).strip()
 
 
+def audit_package_members(zf):
+    seen = set()
+    if len(zf.infolist()) > 10000 or sum(x.file_size for x in zf.infolist()) > 500000000:
+        raise ValueError("PACKAGE_SIZE")
+    for item in zf.infolist():
+        name = item.filename
+        if name in seen or name.startswith("/") or ".." in name.split("/") or chr(92) in name:
+            raise ValueError("DUPLICATE_OR_UNSAFE_MEMBER")
+        seen.add(name)
+        if item.comment or zf.comment or name.startswith(("customXml/","ppt/comments/","ppt/tags/","ppt/oleObjects/")):
+            raise ValueError("PRIVATE_METADATA")
+        if item.flag_bits & 1 or item.file_size > 100000000 or name.startswith(("ppt/embeddings/","ppt/activeX/")):
+            raise ValueError("NESTED_MEDIA")
+        raw = zf.read(item)
+        if raw.startswith((b"PK\x03\x04",b"%PDF",b"BLENDER")) or name.endswith((".bin",".xls",".xlsx")):
+            raise ValueError("NESTED_MEDIA")
+        if name.startswith("ppt/media/"):
+            if not raw.startswith(b"\x89PNG\r\n\x1a\n") or not name.lower().endswith(".png"):
+                raise ValueError("UNVERIFIED_MEDIA")
+            idx = 8
+            while idx < len(raw):
+                if idx+12>len(raw) or raw[idx+4:idx+8] not in (b"IHDR",b"PLTE",b"IDAT",b"IEND",b"pHYs",b"sRGB",b"gAMA",b"cHRM",b"tRNS"):
+                    raise ValueError("MEDIA_METADATA")
+                idx += 12+int.from_bytes(raw[idx:idx+4],"big")
+            if idx != len(raw) or raw[-8:-4]!=b"IEND":
+                raise ValueError("MEDIA_TRAILER")
+        elif not name.endswith((".xml",".rels","/")):
+            raise ValueError("UNVERIFIED_PART")
+        if name.endswith(".rels"):
+            for rel in ET.fromstring(raw):
+                if rel.get("TargetMode") == "External" or re.match(r"(?i)([a-z]+:|//)",rel.get("Target","")):
+                    raise ValueError("EXTERNAL_RELATION")
+        if name.endswith(".xml"):
+            node = ET.fromstring(raw)
+            if node.get("show","1").lower() in ("false","0","off") or any(
+                    re.search(r"(?i)data:[^,]{0,100};base64,|[a-z0-9+/]{1024,}|00-reference-readonly|/Users/",v)
+                    for e in node.iter() for v in [e.text or "",*e.attrib.values()]):
+                raise ValueError("PRIVATE_PRESENTATION_DATA")
+        if name.endswith(".xml") and (b' show="0"' in raw or b"/Users/" in raw or b"_archive_and_scripts/control/" in raw):
+            raise ValueError("PRIVATE_PRESENTATION_DATA")
+
+
 def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str = "auto") -> dict:
     errors: list[str] = []
     warnings: list[str] = []
@@ -426,6 +468,11 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
     ]
     with zf:
         names = set(zf.namelist())
+        try:
+            audit_package_members(zf)
+        except (ValueError,ET.ParseError,zipfile.BadZipFile,RuntimeError) as exc:
+            errors.append(f"[PACKAGE_POLICY] {exc}")
+            return _make_l1_result(errors,warnings,0,copy_context,{},[],["l1_ooxml_static_qa"],pptx_sha256=pptx_sha256,deck_type=deck_type,plan_path=plan_path,plan_sha256=plan_sha256,plan_content_sha256=plan_content_sha256)
 
         # 0. Package-level OOXML structure verification
         if "[Content_Types].xml" not in names:
@@ -494,6 +541,7 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
         plan_is_final = bool(isinstance(plan, dict) and plan.get("mode") == "final")
         plan_is_draft = bool(isinstance(plan, dict) and plan.get("mode") == "draft")
 
+        used_media = set()
         for s_idx, s_name in enumerate(slide_entries, 1):
             try:
                 root = ET.fromstring(zf.read(s_name))
@@ -692,6 +740,7 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                     errors.append(f"[IMAGE_MEDIA_EMPTY] 第 {s_idx} 页图片载荷为空：{target}")
                     continue
                 embedded_targets.append(target)
+                used_media.add(target)
                 wh = probe_image_bytes_wh(img_bytes)
                 ext = pic.find("p:spPr/a:xfrm/a:ext", NS)
                 off = pic.find("p:spPr/a:xfrm/a:off", NS)
@@ -756,16 +805,35 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                         f"[IMAGE_ROLE_COUNT_MISMATCH] 第 {s_idx} 页（{lt}）预期嵌图 {expected_existing} 张，实际仅嵌入 {len(embedded_targets)} 张"
                     )
                 if plan_is_final:
+                    refs = [r for r in psl.get("imageRefs",[]) if r.get("exists")]
+                    expected = [plan.get("assetHashes",{}).get(r["path"]) for r in refs]
+                    if expected != [hashlib.sha256(zf.read(name)).hexdigest() for name in embedded_targets]:
+                        errors.append(f"[MEDIA_SLOT_DRIFT] 第{s_idx}页图序或内容不符")
                     unique_media = len(set(embedded_targets))
                     if lt == "six_angle_grid" and unique_media < 6:
                         errors.append(
                             f"[IMAGE_ROLE_COUNT_MISMATCH] final 模式第 {s_idx} 页六视角棚拍须嵌入 6 张不同视角实图，当前仅 {unique_media} 张"
                         )
-                    elif lt in ("macro_gallery_pair","gallery_pair_continued") and unique_media < 2:
+                    elif lt in ("macro_gallery_pair","gallery_pair_continued") and unique_media < (1 if len(refs)==1 and (refs[0].get("sourceId") or refs[0].get("assetTier")=="T08") else 2):
                         errors.append(
                             f"[IMAGE_ROLE_COUNT_MISMATCH] final 模式第 {s_idx} 页底托/微距双拼须嵌入 2 张不同实图，当前仅 {unique_media} 张"
                         )
 
+        if {n for n in names if n.startswith("ppt/media/") and not n.endswith("/")} != used_media:
+            errors.append("[ORPHAN_MEDIA] 图片集合与页面引用不一致")
+        if plan_is_final:
+            notes = {n for n in names if re.fullmatch(r"ppt/notesSlides/notesSlide[0-9]+.xml",n)}
+            if notes != {f"ppt/notesSlides/notesSlide{i}.xml" for i in range(1,len(plan_slides)+1)}:
+                errors.append("[NOTES_SET] 备注页不完整")
+            for i, slide in enumerate(plan_slides,1):
+                member = f"ppt/notesSlides/notesSlide{i}.xml"
+                if member not in notes:
+                    continue
+                text = "".join(e.text or "" for e in ET.fromstring(zf.read(member)).findall(".//a:t",NS))
+                expected = f"Source: {slide.get('notesSource', 'COLLECTION_BRIEF.md')} | Layout: {slide.get('layoutType','')} | Slide {i}/{len(plan_slides)}"
+                expected += str(slide.get("notesSummary") or "").strip()
+                if text != expected.replace("\n",""):
+                    errors.append(f"[NOTE_DRIFT] 第{i}页备注未锁定")
     return _make_l1_result(
         errors,
         warnings,
@@ -845,12 +913,17 @@ def run_l2_visual_render(pptx_path: Path, out_dir: Path, tools: dict, expected_s
             "detail": f"旧截图或旧 PDF 清理失败，禁止继续认定视觉转图结果有效：{'; '.join((cleanup_errors or remaining_stale)[:4])}",
         }
 
-    p_pdf = subprocess.run(
-        [tools["soffice"], "--headless", "--convert-to", "pdf", "--outdir", str(out_dir), str(pptx_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    # macOS headless fallback may emit missing CJK glyphs despite a successful PDF export.
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=out_dir) as profile:
+        env = os.environ.copy()
+        if sys.platform == "darwin":
+            env.update(SAL_USE_VCLPLUGIN="osx", LANG="zh_CN.UTF-8", LC_ALL="zh_CN.UTF-8")
+        p_pdf = subprocess.run(
+            [tools["soffice"], "-env:UserInstallation="+Path(profile).resolve().as_uri(),
+             "--headless", "--convert-to", "pdf", "--outdir", str(out_dir), str(pptx_path)],
+            capture_output=True, text=True, check=False, env=env,
+        )
     if p_pdf.returncode != 0 or not pdf_file.is_file():
         return {
             "visualQaStatus": "RENDER_FAILED",
@@ -860,7 +933,7 @@ def run_l2_visual_render(pptx_path: Path, out_dir: Path, tools: dict, expected_s
         }
     prefix = out_dir / "slide"
     p_png = subprocess.run(
-        [tools["pdftoppm"], "-png", "-r", "150", str(pdf_file), str(prefix)],
+        [tools["pdftoppm"], "-png", "-scale-to-x", "1920", "-scale-to-y", "1080", str(pdf_file), str(prefix)],
         capture_output=True,
         text=True,
         check=False,
@@ -899,6 +972,7 @@ def run_l2_visual_render(pptx_path: Path, out_dir: Path, tools: dict, expected_s
     return {
         "visualQaStatus": "RENDERED",
         "renderedPages": pngs,
+        "renderedPageHashes": [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in pngs],
         "cleanedStalePngCount": cleaned_stale,
         "missingVisualTools": [],
     }
@@ -934,7 +1008,9 @@ def main() -> int:
 
     l1 = run_l1_static_qa(pptx_path, plan_path, copy_context=args.copy_context)
     tools = find_visual_tools()
-    if args.visual_render or args.require_visual_render:
+    if any("[PACKAGE_POLICY]" in e for e in l1["errors"]):
+        l2 = {"visualQaStatus":"BLOCKED","renderedPages":[]}
+    elif args.visual_render or args.require_visual_render:
         render_dir = args.out_dir.expanduser().resolve() if args.out_dir else (pptx_path.parent / "qa-renders")
         l2 = run_l2_visual_render(pptx_path, render_dir, tools, expected_slides=l1["slideCount"])
     else:
@@ -969,7 +1045,7 @@ def main() -> int:
     overall_passed = bool(l1["passed"] and l2_ok)
     if args.require_visual_render and vstat != "RENDERED":
         overall_passed = False
-    delivery_ready = bool(overall_passed and not degraded)
+    delivery_ready = bool(overall_passed and vstat == "RENDERED" and plan_path and json.loads(plan_path.read_text()).get("buildState") == "FINAL_APPROVED")
 
     report = {
         "schemaVersion": "1.0.0",

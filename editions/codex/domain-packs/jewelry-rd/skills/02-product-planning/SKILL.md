@@ -23,16 +23,16 @@ description: "SHIP jewelry-rd 阶段 2：珠宝系列产品规划、SKU 金字�
 1. **BOM 与毛利红线（脚本强校验）**：
    - 一口价 K 金/彩宝/培育钻系列（`pricingMode: "fixed_price"`）目标毛利率一般须 `>= 60%` 且必填全部财务成本键（素金/无电镀显式填 `0`，禁缺键虚算 100% 毛利）；足金按克/古法系列（`pricingMode: "gold_by_gram"`）须显式拆分原料克价、零售克价、精品工费与渠道扣点 `channelCommissionRate`（直营填 `0.0`）且单件净利达标；
    - **任一核心 SKU 跌破毛利底线或未设克重上限即 `BLOCKED`**，必须先调减克重/配石/工艺再放行。
-2. **珠宝 6 大规划反模式清零检查（原创清单）**：
-   - ① 先画图后算金重导致上市定价脱节；
-   - ② 首发全品类铺开（戒/链/耳/手/胸针全做）导致开模费爆炸；
-   - ③ 忽略渠道佣金、退货改圈与物流保价成本；
-   - ④ 主副石规格散乱导致每款独立定制切石无法共用坯托；
-   - ⑤ 排期未预留 2 轮起版修改、银版试戴与国检证书周期；
-   - ⑥ 目标人群泛化无核心送礼/自戴触发场景。
+2. 六项反模式逐款列证签判，附尺寸梯队、两类工费与损耗。
+- 先称重定价
+- 首发聚焦与开模费
+- 佣金、退货改圈与保价
+- 石径和坯托复用
+- 两轮修改、银版试戴与国检周期
+- 自戴或送礼具体人群
 3. **人工拍板门禁**：财务表、SKU 矩阵与排期经决策者签字冻结后，方可交接 [03-product-design](../03-product-design/SKILL.md)。
 
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_weight_bom.py --input bom-budget.json` 与 `python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 02`
 - 正式底稿落盘 `02-product-planning/02-product-planning.md`（附固定 5 段汇报摘要）与 `02-product-planning/bom-budget.json`（见 [project-layout.md](../../references/project-layout.md)），过程草稿隔离至 `_archive_and_scripts/`。
-- 刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），锁定每款净重上限与毛利底线；可选调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「02-系列商品规划与商业可行性方案」（`--deck-type product-planning`）。
+- 算算刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），锁定每款净重上限与毛利底线；可选调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「02-系列商品规划与商业可行性方案」（`--deck-type product-planning`）。

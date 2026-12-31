@@ -305,7 +305,83 @@ def run_gitleaks_cmd(subcmd: str, extra_args: list[str], label: str) -> tuple[bo
     )
 
 
-def export_clean_snapshot(workspace: Path, dst_dir: Path) -> Path:
+# 固定维护路径来自发布契约，禁止从待检目录反向登记。
+JEWELRY_SOURCE = set("""README.md pack.json templates/COLLECTION_BRIEF.md templates/FACTORY_TECH_PACK.json templates/HANDOFF.md
+references/3d-video-turntable-spec.md references/blender-mcp-discipline.md references/craft-standards-matrix.json
+references/decision-checkpoints.md references/engineering-gates.json references/evidence-grounding.md references/factory-cad-boundary.md
+references/high-fidelity-media-lock.md references/jewelry-materials.json references/ppt-deck-blueprints.json
+references/ppt-layout-specs.md references/ppt-style-presets.json references/project-layout.md
+scripts/blender_jewelry_audit.py scripts/blender_video_reel.py scripts/jewelry_deck_plan.py scripts/jewelry_deck_qa.py
+scripts/jewelry_gate_check.py scripts/jewelry_media_audit.py scripts/jewelry_pptx_build.py scripts/jewelry_weight_bom.py
+skills/01-market-research/SKILL.md skills/02-product-planning/SKILL.md skills/03-product-design/SKILL.md
+skills/04-3d-prototyping/SKILL.md skills/05-collection-vi-packaging/SKILL.md skills/06-marketing-promotion/SKILL.md
+skills/07-deck-composer/SKILL.md""".split())
+
+
+def reviewed_sources(workspace, path):
+    if not path or path.is_symlink() or workspace.resolve() in path.resolve().parents:
+        raise ValueError("INDEPENDENT_LIST_REQUIRED")
+    from datetime import date
+    def unique(pairs):
+        if len(pairs)!=len(dict(pairs)):
+            raise ValueError("DUPLICATE_APPROVAL")
+        return dict(pairs)
+    record = json.loads(path.read_text(encoding="utf-8"),object_pairs_hook=unique)
+    if not isinstance(record,dict) or not isinstance(record.get("files"),dict):
+        raise ValueError("MANUAL_CHECK_REQUIRED")
+    if (not isinstance(record.get("checkedDate"),str) or date.fromisoformat(record["checkedDate"]) > date.today()
+            or any(Path(k).is_absolute() or ".." in Path(k).parts or not re.fullmatch("[0-9a-f]{64}",str(v)) for k,v in record["files"].items())):
+        raise ValueError("MANUAL_CHECK_REQUIRED")
+    if (record.get("synthetic") is not False or record.get("humanChecked") is not True
+            or not record.get("approvedBy") or not record.get("checkedBy") or not record.get("checkedDate")
+            or record["approvedBy"] == record["checkedBy"] or not record.get("files")):
+        raise ValueError("MANUAL_CHECK_REQUIRED")
+    return record["files"]
+
+
+def check_export_file(relative, data):
+    parts = Path(relative).parts
+    if set(parts) & {"00-reference-readonly","_archive_and_scripts","DELIVERABLES","00-待老板确认","project-scope.json"}:
+        raise ValueError("PRIVATE_PATH")
+    if "domain-packs" in parts:
+        tail = parts[parts.index("domain-packs")+1:]
+        if len(tail) < 2 or "/".join(tail[1:]) not in {"macos-swift":{"README.md","pack.json"},"jewelry-rd":JEWELRY_SOURCE}.get(tail[0],set()):
+            raise ValueError("UNLISTED_PACK_FILE:" + relative)
+    if b"\x00" in data or data.startswith((b"%PDF",b"PK\x03\x04",b"BLENDER",b"%!PS",b"GIF8")):
+        raise ValueError("UNAPPROVED_MEDIA")
+    text = data.decode("utf-8")
+    if re.search(r"(?i)data:[^,]{0,100};base64,[A-Za-z0-9+/]{64}|[A-Za-z0-9+/]{1024,}",text):
+        raise ValueError("EMBEDDED_MEDIA")
+    if Path(relative).suffix.lower() in {".png",".gif",".jpg",".jpeg",".webp",".pptx",".xlsx",".mp4",".zip",".ai",".blend",".pdf",".stl"}:
+        raise ValueError("MEDIA_EXTENSION")
+    if relative.endswith(".svg") and (parts[-1] not in ("icon.svg","logo.svg") or re.search(r"(?i)<script|href\s*=|<image",text)):
+        raise ValueError("SVG_UNAPPROVED")
+
+
+def preflight_tree(root):
+    hashes = {}
+    if root.is_symlink():
+        raise ValueError("LINK_ROOT")
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("LINK_SOURCE")
+        if path.is_dir() or path.name == ".DS_Store" or "__pycache__" in path.parts:
+            continue
+        rel = path.relative_to(root).as_posix()
+        data = path.read_bytes()
+        check_export_file(rel,data)
+        hashes[rel] = hashlib.sha256(data).hexdigest()
+    return hashes
+
+
+def check_export_finding(rel, data, findings):
+    try:
+        check_export_file(rel,data)
+    except ValueError as exc:
+        findings.append(dict(rule="PRIVATE_CONTENT", severity="CRITICAL", file=rel, line=0, detail=str(exc), snippet=""))
+
+
+def export_clean_snapshot(workspace: Path, dst_dir: Path, approved=None) -> Path:
     """Create a one-way whitelist snapshot in /tmp stripping private config and ledger files."""
     resolved_dst = dst_dir.resolve()
     tmp_roots = [Path("/tmp").resolve(), Path("/private/tmp").resolve()]
@@ -314,9 +390,9 @@ def export_clean_snapshot(workspace: Path, dst_dir: Path) -> Path:
     if not any(resolved_dst == r or r in resolved_dst.parents for r in tmp_roots):
         raise ValueError(f"安全限制：单向快照导出目标必须位于 /tmp 或系统临时目录内（当前：{dst_dir}）")
 
-    if resolved_dst.exists():
-        shutil.rmtree(resolved_dst)
-    resolved_dst.mkdir(parents=True, exist_ok=True)
+    if resolved_dst.exists() or dst_dir.is_symlink():
+        raise ValueError("DESTINATION_EXISTS")
+    pending = {}
 
     exclude_rel_prefixes = (
         ".git",
@@ -342,6 +418,8 @@ def export_clean_snapshot(workspace: Path, dst_dir: Path) -> Path:
                 for p in exclude_rel_prefixes
             )
         ]
+        if any((Path(root_dir)/n).is_symlink() for n in dirnames):
+            raise ValueError("LINK_SOURCE")
         for fn in filenames:
             if fn == ".DS_Store" or fn in SNAPSHOT_FORBIDDEN_NAMES or Path(fn).suffix.lower() in SNAPSHOT_FORBIDDEN_SUFFIXES:
                 continue
@@ -350,10 +428,23 @@ def export_clean_snapshot(workspace: Path, dst_dir: Path) -> Path:
                 continue
             src_f = Path(root_dir) / fn
             if src_f.is_symlink():
-                continue
-            dst_f = resolved_dst / rel_file
-            dst_f.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_f, dst_f)
+                raise ValueError("LINK_SOURCE")
+            data = src_f.read_bytes()
+            check_export_file(rel_file, data)
+            if approved is None:
+                raise ValueError("INDEPENDENT_LIST_REQUIRED")
+            if approved is not None and approved.get(rel_file) != hashlib.sha256(data).hexdigest():
+                raise ValueError("UNAPPROVED_SOURCE")
+            pending[rel_file] = data
+    if approved is not None and set(approved) != set(pending):
+        raise ValueError("SNAPSHOT_SET")
+    resolved_dst.mkdir(parents=True, exist_ok=False)
+    for name,data in pending.items():
+        dst_f = resolved_dst / name
+        dst_f.parent.mkdir(parents=True,exist_ok=True)
+        dst_f.write_bytes(data)
+    if preflight_tree(resolved_dst) != {k:hashlib.sha256(v).hexdigest() for k,v in pending.items()}:
+        raise ValueError("SNAPSHOT_DRIFT")
     return resolved_dst
 
 
@@ -388,6 +479,8 @@ def scan_file_mode(
         }
 
     data = file_path.read_bytes()
+    if mode == "publish":
+        check_export_finding(file_path.name, data, findings)
     text = data.decode("utf-8", errors="replace")
     findings.extend(scan_text_content(text, file_path.name, check_home=check_home))
 
@@ -501,6 +594,7 @@ def scan_snapshot_mode(
 
             scanned_files += 1
             data = fpath.read_bytes()
+            check_export_finding(rel, data, findings)
             if is_probably_binary(data):
                 # Still check binary strings for host home directory leakage
                 if check_home:
@@ -642,6 +736,7 @@ def audit_skill_mode(skill_dir: Path) -> tuple[int, dict]:
 
             scanned_files += 1
             data = fpath.read_bytes()
+            check_export_finding(rel, data, findings)
             if is_probably_binary(data):
                 findings.append({
                     "rule": "SKILL_OPAQUE_BINARY",
@@ -766,6 +861,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-home-check", action="store_true", help="跳过宿主机个人主目录路径残留检查")
     parser.add_argument("--regex-only", action="store_true", help="仅在 daily 单文件预检中跳过外部 gitleaks 子进程（<20ms 极速预检）")
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结构化扫描报告")
+    parser.add_argument("--approval-list",type=Path,help="审批人独立保管的清单及人工核对记录")
     return parser
 
 
@@ -791,12 +887,16 @@ def main() -> int:
     elif args.export_snapshot:
         dst_tmp = Path(args.export_snapshot).expanduser()
         try:
-            exported = export_clean_snapshot(ws, dst_tmp)
+            approval = reviewed_sources(ws,args.approval_list)
+            exported = export_clean_snapshot(ws, dst_tmp, approval)
         except ValueError as exc:
             print(f"[BLOCKED] {exc}", file=sys.stderr)
             return 2
         git_src = Path(args.git_repo).expanduser() if args.git_repo else ws
         rc, report = scan_snapshot_mode(exported, eff_mode, check_home=check_home, git_repo=git_src)
+        if preflight_tree(exported) != approval:
+            print("[BLOCKED] SNAPSHOT_DRIFT",file=sys.stderr)
+            return 2
     elif args.file_target:
         rc, report = scan_file_mode(
             Path(args.file_target).expanduser(),

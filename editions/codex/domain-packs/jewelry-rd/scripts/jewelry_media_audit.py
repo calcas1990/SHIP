@@ -881,6 +881,7 @@ def audit_deliverables(
     switches: dict[str, bool] | None = None,
     allow_degraded_ffprobe: bool = False,
     ppt_set: str = "auto",
+    require_approval: bool = False,
     check_review_staging: bool = True,
     allow_review_staging: bool = False,
     as_of_date: str | None = None,
@@ -1025,6 +1026,12 @@ def audit_deliverables(
                         )
                 matched_plan = matched_plans[0]
                 pp, pobj = matched_plan
+                if require_approval:
+                    if pobj.get("buildState") != "FINAL_APPROVED" or (pobj.get("finalApproval") or {}).get("verified") is not True:
+                        errors.append("[FINAL_APPROVAL_REQUIRED] " + fname)
+                    rc, lock, _ = _run_sibling_json(PACK_DIR/"scripts/jewelry_pptx_build.py",["--plan",str(pp),"--verify-lock-only","--json"])
+                    if rc or not lock or not lock.get("passed"):
+                        errors.append("[LIVE_LOCK_REQUIRED] " + fname)
                 p_passed = pobj.get("passed") is True
                 p_mode = str(pobj.get("mode") or "").strip().lower()
                 p_slides_raw = pobj.get("slideCount")
@@ -1079,6 +1086,8 @@ def audit_deliverables(
                         )
                 matched_qa = matched_qas[0]
                 qp, qobj = matched_qa
+                if require_approval and (qobj.get("visualQaStatus") != "RENDERED" or qobj.get("deliveryReady") is not True):
+                    errors.append("[L2_REQUIRED] " + fname)
                 q_passed = qobj.get("passed") is True
                 try:
                     q_err_cnt = int(qobj.get("errorCount", 0))
@@ -1586,29 +1595,25 @@ def audit_deliverables(
         errors.append("[DELIVERABLE_VISUALS_INVALID] DELIVERABLES/04-视觉与视频资产包/ 缺少有效图像资产（须为真实可解码 PNG/JPG/WEBP）")
 
     need_video = bool(eff_switches.get("videoRequired") or eff_switches.get("turntableRequired"))
-    if need_video:
-        mp4s = [f for f in f4_files if f.suffix.lower() == ".mp4" and f.stat().st_size > 0]
+    mp4s = [f for f in f4_files if f.suffix.lower() == ".mp4"]
+    if need_video or mp4s:
         if not mp4s:
             errors.append(
                 "[DELIVERABLE_VIDEO_MISSING] 项目已启用 videoRequired/turntableRequired，但 DELIVERABLES/04-视觉与视频资产包/ 缺少 .mp4 终稿视频"
             )
-        else:
-            v_rc, v_res = audit_video(mp4s[0], require_ffprobe=not allow_degraded_ffprobe)
+        for movie in mp4s:
+            v_rc, v_res = audit_video(movie, require_ffprobe=not allow_degraded_ffprobe)
             if v_rc != 0:
                 errors.extend(v_res.get("errors") or ["[DELIVERABLE_VIDEO_INVALID] 终稿视频未通过规格核验"])
             if v_res.get("degraded"):
                 degraded_reasons.append("ffprobe_video_spec")
             warnings.extend(v_res.get("warnings") or [])
 
-    if eff_switches.get("wearingRequired"):
-        wear_imgs = [
-            f for f in valid_visuals
-            if any(tok in f.as_posix().lower() for tok in ("wear", "佩戴", "model", "onbody"))
-        ]
-        if not wear_imgs:
-            errors.append(
-                "[DELIVERABLE_WEARING_MISSING] 项目已启用 wearingRequired，但 DELIVERABLES/04-视觉与视频资产包/ 缺少佩戴终稿图"
-            )
+    if eff_switches.get("wearingRequired") and not valid_visuals:
+        errors.append("[DELIVERABLE_WEARING_MISSING] 缺佩戴图")
+    for image in f4_files:
+        if image.suffix.lower() in VALID_IMAGE_EXTS and not _validate_image_file_and_wh(image)[0]:
+            errors.append(f"[VISUAL_INVALID] {image.name}")
 
     # 5. Unconditional anti-contamination check: staging dir / board HTML / manifest MUST NEVER appear inside DELIVERABLES/
     contaminated_paths: list[str] = []
@@ -1669,11 +1674,17 @@ def audit_design_3ab(project_root: Path) -> dict:
         errors.append("[DESIGN_3AB_MISSING] 03-design/ 下未发现任何 <sku> 款号目录")
         return {"passed": False, "skus": sku_summary, "errors": errors, "warnings": []}
 
+    brief = project_root / "COLLECTION_BRIEF.md"
+    if brief.exists() and set(extract_skus_from_brief(brief, project_root)) != {p.name for p in sku_dirs}:
+        errors.append("[DESIGN_SKU_SET] 款号全集不符")
     for sdir in sku_dirs:
         c_dir = sdir / "concept_renders"
         t_dir = sdir / "tech_drawings"
         c_files = [f for f in c_dir.rglob("*") if f.is_file() and f.suffix.lower() in VALID_MEDIA_EXTS and f.stat().st_size > 0] if c_dir.is_dir() else []
         t_files = [f for f in t_dir.rglob("*") if f.is_file() and f.suffix.lower() in VALID_MEDIA_EXTS and f.stat().st_size > 0] if t_dir.is_dir() else []
+        for image in c_files + t_files:
+            if image.is_symlink() or not _validate_image_file_and_wh(image)[0]:
+                errors.append(f"[DESIGN_IMAGE_INVALID] {image.name}")
         sku_summary[sdir.name] = {"conceptRendersCount": len(c_files), "techDrawingsCount": len(t_files)}
         if not c_files:
             errors.append(f"[DESIGN_3AB_MISSING] 款号 {sdir.name} 缺少 3A 高清正交母图：03-design/{sdir.name}/concept_renders/")
@@ -1733,7 +1744,7 @@ def audit_video(
 
     cmd = [
         ffprobe_bin, "-v", "error", "-print_format", "json",
-        "-show_format", "-show_streams", str(video_path),
+        "-show_format", "-show_streams", "-show_chapters", str(video_path),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
@@ -1746,6 +1757,11 @@ def audit_video(
         errors.append("[VIDEO_SPEC_VIOLATION] 文件中未检测到有效视频流")
         return 1, {"passed": False, "degraded": False, "bytes": size_b, "errors": errors, "warnings": warnings}
 
+    if len(info.get("streams",[]))!=1 or info.get("chapters") or vstreams[0].get("disposition",{}).get("attached_pic"):
+        errors.append("[VIDEO_EXTRA_TRACK] 仅允许单一视频轨")
+    for entry in [info.get("format",{}), *vstreams]:
+        if set(entry.get("tags",{})) - {"major_brand","minor_version","compatible_brands","encoder","language","handler_name","vendor_id","creation_time","timecode"}:
+            errors.append("[VIDEO_METADATA] 未批准的媒体标签")
     vs = vstreams[0]
     codec = str(vs.get("codec_name", "")).lower()
     pix_fmt = str(vs.get("pix_fmt", "")).lower()
@@ -3150,6 +3166,9 @@ def scan_manual_jobs(
                 if cur_rec is None:
                     sup_err = f"[JOB_SUPERSEDED_INVALID] 任务 {jid} 的替代链中断于不存在的任务 {cur_id}"
                     break
+                if any(cur_rec.get(key)!=rec.get(key) for key in ("skuCode","jobType")):
+                    sup_err = "[JOB_SUPERSEDED_INVALID] 跨款或跨任务替代"
+                    break
                 if cur_rec.get("status") == "SUPERSEDED":
                     nxt = str(cur_rec.get("supersededBy") or "").strip()
                     if not nxt:
@@ -3708,6 +3727,18 @@ def build_review_board(project_root: Path, spec_path: Path) -> dict:
             errors.append(f"[REVIEW_ITEM_SOURCE_MISSING] 审阅项源文件不存在或不是文件：{raw_src}")
             continue
         try:
+            control = root_resolved / "_archive_and_scripts/control/project-scope.json"
+            if control.exists():
+                rc, result, _ = _run_sibling_json(GATE_SCRIPT,["--scope-root",str(root_resolved),"--json"])
+                allowed = {f["path"] for f in (result or {}).get("scope",{}).get("inputs",[])
+                           if "review" in f.get("audiences",[]) and f.get("revoked") is False and f.get("privateOriginal") is False
+                           and f.get("expires","") >= date.today().isoformat()}
+                if rc or str(src_resolved.relative_to(root_resolved)) not in allowed:
+                    errors.append("[REVIEW_PERMISSION_REQUIRED]")
+                    continue
+            if src_resolved.relative_to(root_resolved).parts[0] in ("00-reference-readonly", "_archive_and_scripts"):
+                errors.append("[PRIVATE_REVIEW_SOURCE]")
+                continue
             src_bytes = src_resolved.read_bytes()
         except OSError as exc:
             errors.append(f"[REVIEW_ITEM_SOURCE_MISSING] 审阅项源文件读取失败 {raw_src!r}：{exc}")
@@ -3873,11 +3904,59 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--axis", choices=["l", "w", "h", "max", "min", "L", "W", "H"], default="max", help="overallLWH 取值轴向（默认 max）")
     parser.add_argument("--max-drift-pct", type=float, default=25.0, help="允许最大比例误差百分比（默认 25.0）")
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
+    parser.add_argument("--approval-list", type=Path)
+    parser.add_argument("--inspect-inventory", action="store_true", help="历史结构核对，禁止交付")
+    parser.add_argument("--scoped-acceptance", action="store_true")
     return parser
+
+
+def verify_delivery_deck(root, path, item, partial, scope):
+    def bound(key):
+        rel = Path(item[key])
+        f = root/rel
+        if rel.is_absolute() or ".." in rel.parts or f.resolve()!=f or not f.is_file() or _sha256_file(f)!=item[key+"Sha256"]:
+            raise ValueError("BOUND_"+key.upper())
+        return f
+    plan_path, qa_path = bound("plan"),bound("qa")
+    plan = json.loads(plan_path.read_text())
+    qa = json.loads(qa_path.read_text())
+    if (qa["visualQaStatus"]!="RENDERED" or qa["passed"] is not True or qa["degraded"] is not False
+            or qa["pptxSha256"]!=_sha256_file(path) or qa["planSha256"]!=item["planSha256"]
+            or qa["slideCount"] != len(plan["slides"]) or len(qa["renderedPages"])!=qa["slideCount"]
+            or qa["renderedPageHashes"]!=item["pageHashes"] or len(item["pageHashes"])!=qa["slideCount"]
+            or plan["filename"] != path.name or plan["passed"] is not True or plan["mode"]!="final"):
+        raise ValueError("L2_BINDING")
+    for page,expected in zip(qa["renderedPages"],item["pageHashes"]):
+        f = Path(page)
+        if f.resolve()!=f or root not in f.parents or not f.is_file() or _sha256_file(f)!=expected:
+            raise ValueError("L2_PAGE_DRIFT")
+    with zipfile.ZipFile(path) as z:
+        for name in z.namelist():
+            if name.startswith("ppt/media/") and not name.endswith("/"):
+                PngRgbaStream(z.read(name)).verify_full()
+    if partial:
+        if plan.get("buildState")!="FORMAL_PROPOSAL" or qa.get("deliveryReady") is not False:
+            raise ValueError("FALSE_FULL")
+        cover = "部分交付 " + "、".join(scope["modules"]) + " · 排除 " + "、".join(scope["excluded"])
+        with zipfile.ZipFile(path) as z:
+            text = "".join(ET.fromstring(z.read("ppt/slides/slide1.xml")).itertext())
+        if cover not in text or "全案" in text or "LOCKED-S6" in text:
+            raise ValueError("PARTIAL_COVER")
+    elif qa.get("deliveryReady") is not True or plan.get("buildState")!="FINAL_APPROVED":
+        raise ValueError("FULL_APPROVAL")
+    for script,argv in (("jewelry_pptx_build.py",["--verify-lock-only"]),("jewelry_deck_qa.py",["--pptx",str(path)])):
+        rc,report,_ = _run_sibling_json(PACK_DIR/"scripts"/script,["--plan",str(plan_path),*argv,"--json"])
+        if rc or not report or not report["passed"]:
+            raise ValueError("LIVE_"+script)
 
 
 def main() -> int:
     args = build_parser().parse_args()
+    release = args.formal_deliverables or args.scoped_acceptance
+    if (release and args.inspect_inventory) or (args.formal_deliverables and args.scoped_acceptance) or ((release or args.inspect_inventory) and not args.project_root):
+        return 2
+    if args.inspect_inventory:
+        args.formal_deliverables = True
     checks: dict[str, dict] = {}
     modes: list[str] = []
     all_errors: list[str] = []
@@ -3912,6 +3991,75 @@ def main() -> int:
         if not root.is_dir():
             print(f"[ERROR] 项目目录不存在：{root}", file=sys.stderr)
             return 2
+        if release:
+            cmd = ["--scope-root", str(root), "--release", "--json"]
+            if args.approval_list:
+                cmd.extend(["--approval-list",str(args.approval_list)])
+            rc, result, detail = _run_sibling_json(Path(__file__).with_name("jewelry_gate_check.py"),cmd)
+            if rc or not result or not result.get("passed"):
+                all_errors.extend((result or {}).get("errors") or ["[SCOPE_REQUIRED] " + detail])
+            else:
+                scope = result["scope"]
+                if (len(scope["modules"]) == 7) == args.scoped_acceptance:
+                    all_errors.append("[RELEASE_SCOPE_MISMATCH]")
+                for product in scope["deliverables"]:
+                    for flag in ("videoRequired","turntableRequired","wearingRequired"):
+                        if product[flag]:
+                            cli_switches[flag] = True
+                for product in scope["deliverables"]:
+                    roles = {a["purpose"] for a in scope["verifiedFiles"].values() if product["id"] in a["deliverableIds"]}
+                    for role in ("video","turntable","wearing","scene","display"):
+                        if product[role+"Required"] and role not in roles:
+                            all_errors.append("[OUTPUT_ROLE_MISSING] "+product["id"]+" "+role)
+                for name,item in scope["verifiedFiles"].items():
+                    path = root / name
+                    ext = path.suffix.lower()
+                    if ext in VALID_IMAGE_EXTS and not _is_valid_image_magic(path):
+                        all_errors.append("[INVALID_OUTPUT_IMAGE] "+name)
+                    if ext == ".stl" and not _is_valid_stl(path):
+                        all_errors.append("[INVALID_OUTPUT_STL] "+name)
+                    if item["purpose"] in ("video","turntable") and ext != ".mp4":
+                        all_errors.append("[VIDEO_FORMAT] "+name)
+                    if item["purpose"] in ("wearing","scene","display") and ext not in VALID_IMAGE_EXTS:
+                        all_errors.append("[IMAGE_FORMAT] "+name)
+                    if ext == ".mp4":
+                        rc, result = audit_video(path,require_ffprobe=True)
+                        if rc or result["degraded"]:
+                            all_errors.extend(result["errors"] or ["[VIDEO_DEGRADED] "+name])
+                    if ext == ".pptx":
+                        try:
+                            verify_delivery_deck(root,path,item,args.scoped_acceptance,scope)
+                        except (KeyError,OSError,ValueError,TypeError,AttributeError,zipfile.BadZipFile,ET.ParseError) as exc:
+                            all_errors.append("[DECK_BINDING] "+name+" "+str(exc))
+                    elif ext not in {".png",".stl",".mp4",".json",".md",".txt",".csv"}:
+                        all_errors.append("[UNVERIFIED_FORMAT] "+name)
+                    elif ext in {".md",".txt",".csv",".json"}:
+                        try:
+                            text = path.read_text(encoding="utf-8")
+                            if not text.strip() or re.search(r"(?i)\x00|data:[^,]*;base64|/Users/|00-reference-readonly|[A-Za-z0-9+/]{1024,}",text):
+                                all_errors.append("[PRIVATE_TEXT] "+name)
+                            if ext==".json":
+                                json.loads(text)
+                        except (OSError,ValueError):
+                            all_errors.append("[OUTPUT_TEXT] "+name)
+                    elif ext == ".png" and any(mark in path.read_bytes() for mark in (b"eXIf",b"tEXt",b"iTXt",b"zTXt")):
+                        all_errors.append("[IMAGE_METADATA] "+name)
+                if cli_switches.get("wearingRequired") and not any(a["purpose"] == "wearing" for a in scope["verifiedFiles"].values()):
+                    all_errors.append("[WEARING_TASK_REQUIRED]")
+                if any(root.rglob("job.json")) or any(any(p[f] for f in ("wearingRequired","sceneRequired","displayRequired")) for p in scope["deliverables"]):
+                    jobs = scan_manual_jobs(root, require_all_approved=True, write_job_audits=False)
+                    approved_hashes = {_sha256_file(root / job["returnedAsset"]) for job in jobs["jobs"]
+                                       if job.get("status")=="APPROVED" and job.get("returnedAsset")}
+                    for item in scope["verifiedFiles"].values():
+                        if item["purpose"] in ("wearing","scene","display") and item["sha256"] not in approved_hashes:
+                            all_errors.append("[JOB_OUTPUT_DRIFT]")
+                    if not jobs["allApproved"]:
+                        all_errors.extend(jobs["errors"] or ["[JOB_APPROVAL_REQUIRED]"])
+            if args.scoped_acceptance:
+                modes.append("scoped_acceptance")
+                args.check_hygiene = True
+            else:
+                args.ppt_set = "six-decks"
         if args.build_review_board:
             modes.append("build_review_board")
             res = build_review_board(root, args.build_review_board.expanduser().resolve())
@@ -3953,6 +4101,7 @@ def main() -> int:
                 switches=cli_switches,
                 allow_degraded_ffprobe=args.allow_degraded_ffprobe,
                 ppt_set=args.ppt_set,
+                require_approval=release,
                 check_review_staging=("hygiene" not in checks),
                 allow_review_staging=bool(args.allow_review_staging),
                 as_of_date=args.as_of_date,
@@ -4046,6 +4195,12 @@ def main() -> int:
         )
         return 2
 
+    if release and not all_errors:
+        rc, current, detail = _run_sibling_json(GATE_SCRIPT,cmd)
+        if rc or not current or current.get("scope")!=scope:
+            all_errors.append("[REVIEW_DRIFT] 审阅期间上游或交付物已改变")
+    if release and (degraded or args.allow_review_staging):
+        all_errors.append("[FORMAL_DEGRADED]")
     passed = len(all_errors) == 0 and exit_code == 0
     if exit_code == 0 and not passed:
         exit_code = 1
@@ -4064,11 +4219,12 @@ def main() -> int:
         or (checks.get("deliverables") or {}).get("reviewStagingOverride")
     )
     scan_jobs_unready = bool("scan_jobs" in checks and not (checks["scan_jobs"].get("allApproved") is True))
-    delivery_ready = bool(passed and not degraded and not staging_override_used and not scan_jobs_unready)
+    delivery_ready = bool(args.formal_deliverables and not args.inspect_inventory and not args.scoped_acceptance and passed and not degraded and not staging_override_used and not scan_jobs_unready)
 
     report = {
         "passed": passed,
         "modes": modes,
+        "scopedAccepted": bool(args.scoped_acceptance and passed),
         "degraded": degraded,
         "deliveryReady": delivery_ready,
         "verifiedChecks": verified_checks,

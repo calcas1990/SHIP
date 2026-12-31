@@ -1271,6 +1271,10 @@ def _write_synthetic_pptx(dest: Path, slide_xml: str, png_bytes: bytes | None = 
         zf.writestr("ppt/presentation.xml", pres_xml)
         zf.writestr("ppt/_rels/presentation.xml.rels", pres_rels)
         zf.writestr("ppt/slides/slide1.xml", slide_xml)
+        zf.writestr("ppt/notesSlides/notesSlide1.xml",
+                    '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                    '<a:t>Source: COLLECTION_BRIEF.md | Layout: cover | Slide 1/1</a:t></p:notes>')
         if png_bytes is not None:
             zf.writestr("ppt/slides/_rels/slide1.xml.rels", rels_xml)
             zf.writestr("ppt/media/image1.png", png_bytes)
@@ -1498,8 +1502,13 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
         "- **首发渠道与上市节点**：小红书旗舰店 2027-04-01\n\n"
         "## 2. 竞品与禁区\n"
         "- **外观侵权避雷清单**：严禁四叶草、螺丝、经典蛇骨母形\n"
-        "| 竞品品牌 | 成色克重 | 主石配置 | 零售价带 | 差异空位 |\n|---|---|---|---|---|\n"
-        "| 品牌甲 | Au999 3.5g | 素金 | ¥3,200 | 缺轻盈建筑感 |\n\n"
+        "| 品牌 | 主石 | 成色与克重 | 零售价带 | 差异化空位 |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| 品牌甲 | 钻石 | Au750 1g | 1000 | 通勤 |\n"
+        "| 品牌乙 | 钻石 | Au750 2g | 2000 | 节日 |\n"
+        "| 品牌丙 | 钻石 | Au750 3g | 3000 | 典礼 |\n"
+        "| 品牌丁 | 钻石 | Au750 4g | 4000 | 休闲 |\n"
+        "| 品牌戊 | 钻石 | Au750 5g | 5000 | 旅行 |\n"
         "## 3. 财务与规划\n"
         "- **产品家族**：星芒家族、拱廊家族\n"
         "- **财务红线**：足金按克单件净利 >= ¥120\n\n"
@@ -2294,7 +2303,7 @@ def eval_jwl_ppt_qa_and_degradation(ctx: EvalContext) -> str:
     mock_soff.write_text("#!/bin/sh\nout=''\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = '--outdir' ]; then out=\"$2\"; shift; fi\n  shift\ndone\nprintf '%%PDF-1.4\\n' > \"$out/clean.pdf\"\n", encoding="utf-8")
     mock_soff.chmod(0o755)
     mock_ppm = mock_bin / "pdftoppm"
-    mock_ppm.write_text("#!/bin/sh\n# Write empty corrupt slide-1.png to test integrity guard\n: > \"${5}-1.png\"\n", encoding="utf-8")
+    mock_ppm.write_text("#!/bin/sh\n# Write empty corrupt slide-1.png to test integrity guard\n: > \"${7}-1.png\"\n", encoding="utf-8")
     mock_ppm.chmod(0o755)
     l2_env = {"PATH": f"{mock_bin}:{os.environ.get('PATH', '')}", "JEWELRY_FORCE_NO_SOFFICE": "0"}
 
@@ -3374,6 +3383,20 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
     return f"5处路径统一、Blender真空腔与2A近距间隙、17SKU续表零丢款及{len(seen_topo_hashes)}种纯几何拓扑唯一版式全通过"
 
 
+def synthetic_quotes(root, trade):
+    import hashlib
+    folder = root / "01-market-research"
+    folder.mkdir(exist_ok=True)
+    row = dict(author="A",reviewer="B",signedDate="2026-12-31",revision="r1",evidenceSha256="a"*64,
+               calendarEvidence="synthetic fixture",quotes={k:dict(source=k,unit="g",currency="CNY",sampledOn="2026-12-31",tradeDate=trade) for k in ("raw","retail","craft")})
+    from datetime import date
+    row["closedDays"]=[str(date.fromordinal(i)) for i in range(date.fromisoformat(trade).toordinal()+1,date(2026,12,31).toordinal()+1)]
+    calendar = json.dumps({"closedDays":row["closedDays"]}).encode()
+    (folder/"calendar.json").write_bytes(calendar)
+    row.update(calendarHash=hashlib.sha256(calendar).hexdigest(),calendarEvidence="01-market-research/calendar.json")
+    (folder/"price-sources.json").write_text(json.dumps(row))
+
+
 def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
     jwl_dir = ctx.packs_dir / "jewelry-rd"
     gate_cli = jwl_dir / "scripts/jewelry_gate_check.py"
@@ -3416,6 +3439,7 @@ def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
         "- **价格带阶梯**：引流款 `¥___` / 核心爆款 `¥___`\n",
         encoding="utf-8",
     )
+    synthetic_quotes(stage1_brief.parent,"2026-12-30")
     r_s1_ok = run_py(gate_cli, "--brief", str(stage1_brief), "--stage", "01", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
     if r_s1_ok.returncode != 0:
         raise AssertionError(f"仅填实 §1-§2 的阶段 01 BRIEF 被后续未冻段误拦: {r_s1_ok.stdout}")
@@ -3442,6 +3466,7 @@ def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
     # 2. CONFLICT_DECISIONS.md explicit, takeover missing, NO_CONFLICT signoff & delimiter-free double-check
     tk_dir = ctx.sandbox / "takeover-proj"
     tk_dir.mkdir()
+    synthetic_quotes(tk_dir,"2026-12-30")
     tk_brief = tk_dir / "COLLECTION_BRIEF.md"
     tk_brief.write_text(
         stage1_brief.read_text(encoding="utf-8").replace("状态：`LOCKED-S1`", "状态：`LOCKED-S1` | 模式：`takeover`"),
@@ -3813,6 +3838,18 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
     if r_env.returncode != 0 or "supportedAspects" not in r_env.stdout:
         raise AssertionError(f"blender_video_reel.py --check-env 异常: rc={r_env.returncode} {r_env.stderr}")
 
+    def preview_args(aspect="9:16", camera="orbit-360"):
+        import hashlib
+        from datetime import date
+        receipt = {"approvedBy":"synthetic fixture","author":"TEST-author","approvedDate":str(date.today()),"expires":str(date.today()), "parameters":dict(keyframes_only=False,aspect=aspect,lighting="quiet-luxury-softbox",camera_script=camera,duration_sec=15.0,fps=30,samples=None,target_collection="COL_METAL_CAST")}
+        for role in ("start","middle","end","scene","preview"):
+            asset = ctx.sandbox / role
+            asset.write_bytes(_make_tiny_png(16+len(role),16) if role in ("start","middle","end") else role.encode())
+            receipt[role] = dict(path=role,sha256=hashlib.sha256(asset.read_bytes()).hexdigest())
+        f = ctx.sandbox / "preview.json"
+        f.write_text(json.dumps(receipt))
+        return ["--preview-receipt", str(f)]
+
     for aspect, script_id, tier, kf in (
         ("9:16", "orbit-360", "preview", True),
         ("16:9", "hero-macro-push", "final", False),
@@ -3820,6 +3857,8 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
         ("1:1", "orbit-360", "final", False),
     ):
         cmd = ["--emit-blender-snippet", "--aspect", aspect, "--camera-script", script_id, "--tier", tier]
+        if tier == "final":
+            cmd.extend(preview_args(aspect, script_id))
         if kf:
             cmd.append("--keyframes-only")
         r_sn = run_py(reel_cli, *cmd, cwd=ctx.sandbox)
@@ -3830,7 +3869,7 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
             raise AssertionError("视频脚本误调用严禁的 orphans_purge()")
 
     for tok in ("visible_camera = False", "COL_FILIGREE_DECOR", "COL_GEMS", "COL_FINDINGS", "360.0 * (TOTAL_FRAMES - 1)", "TIER_OUT_DIR", "f_macro_peak"):
-        r_chk = run_py(reel_cli, "--emit-blender-snippet", "--camera-script", "hero-macro-push", "--tier", "final", cwd=ctx.sandbox)
+        r_chk = run_py(reel_cli, "--emit-blender-snippet", "--camera-script", "hero-macro-push", "--tier", "final", *preview_args(camera="hero-macro-push"), cwd=ctx.sandbox)
         if tok not in r_chk.stdout:
             raise AssertionError(f"blender_video_reel.py 缺少视频保真关键修复: {tok}")
 
@@ -3842,7 +3881,7 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
     frames_dir.mkdir()
     (frames_dir / "frame_0001.png").write_bytes(_make_tiny_png(16, 16))
     r_noff = run_py(
-        reel_cli, "--assemble-mp4", "--frames-dir", str(frames_dir),
+        reel_cli, "--assemble-mp4", *preview_args(), "--frames-dir", str(frames_dir),
         "--out", str(ctx.sandbox / "out.mp4"), "--json",
         cwd=ctx.sandbox, env_extra={"JEWELRY_FORCE_NO_FFMPEG": "1"},
     )
@@ -3859,7 +3898,7 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
     f_kf.mkdir()
     (f_kf / "frame_0001.png").write_bytes(_make_tiny_png(8, 8))
     (f_kf / "kf_00s.png").write_bytes(_make_tiny_png(8, 8))
-    r_fkf = run_py(reel_cli, "--assemble-mp4", "--frames-dir", str(f_kf), "--out", str(ctx.sandbox / "kf.mp4"), "--json", cwd=ctx.sandbox, env_extra=ff_env)
+    r_fkf = run_py(reel_cli, "--assemble-mp4", *preview_args(), "--frames-dir", str(f_kf), "--out", str(ctx.sandbox / "kf.mp4"), "--json", cwd=ctx.sandbox, env_extra=ff_env)
     if r_fkf.returncode == 0 or "FRAMES_KEYFRAME_MIXED" not in r_fkf.stdout:
         raise AssertionError(f"混入 kf_*.png 未被阻断: {r_fkf.stdout}")
 
@@ -3867,20 +3906,20 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
     f_gap.mkdir()
     (f_gap / "frame_0001.png").write_bytes(_make_tiny_png(8, 8))
     (f_gap / "frame_0003.png").write_bytes(_make_tiny_png(8, 8))
-    r_fgap = run_py(reel_cli, "--assemble-mp4", "--frames-dir", str(f_gap), "--out", str(ctx.sandbox / "gap.mp4"), "--json", cwd=ctx.sandbox, env_extra=ff_env)
+    r_fgap = run_py(reel_cli, "--assemble-mp4", *preview_args(), "--frames-dir", str(f_gap), "--out", str(ctx.sandbox / "gap.mp4"), "--json", cwd=ctx.sandbox, env_extra=ff_env)
     if r_fgap.returncode == 0 or "FRAMES_SEQUENCE_GAP" not in r_fgap.stdout:
         raise AssertionError(f"缺帧序列未被阻断: {r_fgap.stdout}")
 
     f_s2 = ctx.sandbox / "frames-start2"
     f_s2.mkdir()
     (f_s2 / "frame_0002.png").write_bytes(_make_tiny_png(8, 8))
-    r_fs2 = run_py(reel_cli, "--assemble-mp4", "--frames-dir", str(f_s2), "--out", str(ctx.sandbox / "s2.mp4"), "--json", cwd=ctx.sandbox, env_extra=ff_env)
+    r_fs2 = run_py(reel_cli, "--assemble-mp4", *preview_args(), "--frames-dir", str(f_s2), "--out", str(ctx.sandbox / "s2.mp4"), "--json", cwd=ctx.sandbox, env_extra=ff_env)
     if r_fs2.returncode == 0 or "FRAMES_START_NOT_ONE" not in r_fs2.stdout:
         raise AssertionError(f"非 1 起始帧未被阻断: {r_fs2.stdout}")
 
     exist_mp4 = ctx.sandbox / "existing.mp4"
     exist_mp4.write_bytes(b"existing-video")
-    r_ov = run_py(reel_cli, "--assemble-mp4", "--frames-dir", str(frames_dir), "--out", str(exist_mp4), "--json", cwd=ctx.sandbox, env_extra=ff_env)
+    r_ov = run_py(reel_cli, "--assemble-mp4", *preview_args(), "--frames-dir", str(frames_dir), "--out", str(exist_mp4), "--json", cwd=ctx.sandbox, env_extra=ff_env)
     if r_ov.returncode == 0 or "OUTPUT_EXISTS_NO_OVERWRITE" not in r_ov.stdout:
         raise AssertionError(f"未传 --overwrite 覆写既有 MP4 未被阻断: {r_ov.stdout}")
 
@@ -4066,6 +4105,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         return p
 
     fresh_b = _write_price_brief("brief-fresh.md", "DRAFT", "2026-12-29")
+    synthetic_quotes(fresh_b.parent,"2026-12-29")
     r_pf = run_py(gate_cli, "--brief", str(fresh_b), "--stage", "01", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
     if r_pf.returncode != 0:
         raise AssertionError(f"2天新鲜金价+ESTIMATE标签被误拦: {r_pf.stdout}")
@@ -4075,7 +4115,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
 
     stale_b = _write_price_brief("brief-stale.md", "DRAFT", "2026-12-17")
     r_ps_warn = run_py(gate_cli, "--brief", str(stale_b), "--stage", "01", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
-    if r_ps_warn.returncode != 0 or "PRICE_STALE_WARN" not in r_ps_warn.stdout:
+    if r_ps_warn.returncode != 1 or "START_PRICE_REQUIRED" not in r_ps_warn.stdout or "PRICE_STALE_WARN" not in r_ps_warn.stdout:
         raise AssertionError(f"14天过期金价默认未报 PRICE_STALE_WARN: rc={r_ps_warn.returncode} {r_ps_warn.stdout}")
     r_ps_strict = run_py(gate_cli, "--brief", str(stale_b), "--stage", "01", "--as-of-date", "2026-12-31", "--strict-price-date", "--json", cwd=ctx.sandbox)
     if r_ps_strict.returncode == 0 or "PRICE_STALE" not in r_ps_strict.stdout:
@@ -4102,8 +4142,11 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
 
     locked_s2_b = _write_price_brief("brief-locked-s2.md", "LOCKED-S2", "2026-10-01")
     r_s2_ex = run_py(gate_cli, "--brief", str(locked_s2_b), "--stage", "01", "--as-of-date", "2026-12-31", "--allow-frozen-price", "--json", cwd=ctx.sandbox)
-    if r_s2_ex.returncode != 0:
-        raise AssertionError(f"合法独立 LOCKED-S2 传 --allow-frozen-price 被误拦: {r_s2_ex.stdout}")
+    if r_s2_ex.returncode != 1 or "START_PRICE_REQUIRED" not in r_s2_ex.stdout:
+        raise AssertionError("启动不能沿用过期冻结价")
+    downstream = run_py(gate_cli,"--brief",str(locked_s2_b),"--allow-frozen-price","--as-of-date","2026-12-31","--json",cwd=ctx.sandbox)
+    if downstream.returncode != 0:
+        raise AssertionError(downstream.stdout)
 
     # 4. Batch 2: Streaming RGBA Hard Mask (Alpha=0 vanish, local tile drift, bad CRC), proportion guards, formal deliverables & --scan-jobs 6-state machine
     import hashlib
@@ -4381,7 +4424,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
             "mode": mode,
             "passed": True,
             "slideCount": slide_cnt,
-            "slides": [{"slideNo": i} for i in range(1, slide_cnt + 1)],
+            "slides": [{"slideNo": i,"layoutType":"cover"} for i in range(1, slide_cnt + 1)],
         }, ensure_ascii=False), encoding="utf-8")
         ppt_on_disk = deck_root.parent / "DELIVERABLES/01-全套汇报PPT" / ppt_fname
         qa_payload: dict = {
@@ -4457,11 +4500,14 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     for did, fname in six_formal_pairs:
         _write_deck_plan_and_qa(real_deliv / "07-deck", did, fname, slide_cnt=1, mode="final", qa_degraded=False)
 
-    r_fok = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    r_fok = run_py(media_cli, "--project-root", str(real_deliv), "--inspect-inventory", "--json", cwd=ctx.sandbox)
     if r_fok.returncode != 0:
         raise AssertionError(f"完整 6 份正式交付包被误拦: {r_fok.stdout}")
+    unauth = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    if unauth.returncode != 1 or "LEGACY_FULL_REVIEW_REQUIRED" not in unauth.stdout:
+        raise AssertionError("合成清单不得冒充正式签收")
     fok_j = json.loads(r_fok.stdout)
-    if fok_j.get("checks", {}).get("deliverables", {}).get("pptSetMatched") != "six-decks" or fok_j.get("deliveryReady") is not True:
+    if fok_j.get("checks", {}).get("deliverables", {}).get("pptSetMatched") != "six-decks" or fok_j.get("deliveryReady") is not False:
         raise AssertionError(f"6 份正式交付包状态字段异常: {fok_j}")
 
     # Patch C (P0-N02): missing pptxSha256, swapped same-name/same-slide PPTX, and duplicate conflicting QA MUST block
@@ -4597,7 +4643,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
 
     # Decision 1A degraded QA: L1 passed (errorCount=0) with degraded=true -> exit 0, degraded=true, deliveryReady=false
     _write_deck_plan_and_qa(real_deliv / "07-deck", "market-research", six_formal_names[0], slide_cnt=1, mode="final", qa_degraded=True)
-    r_qa_deg = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    r_qa_deg = run_py(media_cli, "--project-root", str(real_deliv), "--inspect-inventory", "--json", cwd=ctx.sandbox)
     if r_qa_deg.returncode != 0:
         raise AssertionError(f"1A 降级 QA 未返 exit 0: {r_qa_deg.stdout}")
     qad_j = json.loads(r_qa_deg.stdout)
@@ -4669,7 +4715,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     for did, fname in legacy_pairs:
         _write_synthetic_pptx(real_deliv / "DELIVERABLES/01-全套汇报PPT" / fname, _real_slide_xml(fname))
         _write_deck_plan_and_qa(real_deliv / "07-deck", did, fname, slide_cnt=1, mode="final")
-    r_leg_ok = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    r_leg_ok = run_py(media_cli, "--project-root", str(real_deliv), "--inspect-inventory", "--json", cwd=ctx.sandbox)
     if r_leg_ok.returncode != 0 or "LEGACY_DECK_SET_WARN" not in r_leg_ok.stdout:
         raise AssertionError(f"完整旧 4 份套件未按 3A 兼容放行并输出 LEGACY_DECK_SET_WARN: {r_leg_ok.stdout}")
     r_leg_strict = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--ppt-set", "six-decks", "--json", cwd=ctx.sandbox)
@@ -5042,7 +5088,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         raise AssertionError(f"同跑 --check-hygiene --formal-deliverables 未拦截或未去重: {combo_errs}")
 
     # --allow-review-staging emergency override: exits 0 with WARN and deliveryReady=false
-    r_fd_allow = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--allow-review-staging", "--json", cwd=ctx.sandbox)
+    r_fd_allow = run_py(media_cli, "--project-root", str(real_deliv), "--inspect-inventory", "--allow-review-staging", "--json", cwd=ctx.sandbox)
     if r_fd_allow.returncode != 0:
         raise AssertionError(f"--allow-review-staging 应急放行未返 exit 0: {r_fd_allow.stdout}")
     fd_allow_j = json.loads(r_fd_allow.stdout)
@@ -5057,7 +5103,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         raise AssertionError(f"DELIVERABLES/ 混入 00-先看这里.html 未无条件硬阻断: {r_contam.stdout}")
     contam_file.unlink()
 
-    # --clear-review-staging clears staging safely (originals untouched) and restores --formal-deliverables exit 0 + deliveryReady=true
+    # 清空只恢复结构检查，交付仍须独立凭据。
     # Patch A (P0-R12 & P1-R08): protect unmanaged user files & modified managed files; test CJK-adjacent jargon in metrics/risks/decisions/caption
     user_note = real_deliv / "00-待老板确认/老板手工批注.txt"
     user_note.write_text("请保留此批注", encoding="utf-8")
@@ -5111,14 +5157,438 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     hidden_staging.unlink()
     hidden_staging.parent.rmdir()
 
-    r_fd_ok = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
-    if r_fd_ok.returncode != 0 or json.loads(r_fd_ok.stdout).get("deliveryReady") is not True:
-        raise AssertionError(f"清空暂存区后 --formal-deliverables 未恢复 exit 0 与 deliveryReady=true: {r_fd_ok.stdout}")
+    r_fd_ok = run_py(media_cli, "--project-root", str(real_deliv), "--inspect-inventory", "--json", cwd=ctx.sandbox)
+    if r_fd_ok.returncode != 0 or json.loads(r_fd_ok.stdout).get("deliveryReady") is not False:
+        raise AssertionError(f"清空暂存区后结构核验应恢复且不能代替签收: {r_fd_ok.stdout}")
 
-    return "高保真锁版、流式RGBA尾校验、比例对账、正式交付1A全链、--scan-jobs 3A与00-待老板确认防误删全通过"
+    for folder in ("DELIVERABLES","07-deck"):
+        (real_deliv/folder).rename(ctx.sandbox/("legacy-"+folder))
+    signed = exercise_signed_deliveries(ctx,real_deliv,jwl_dir/"scripts",six_formal_pairs,_real_slide_xml,tp_real,bin_stl,tiny_png)
+    return "合成合同核验，非生产批准。"+signed
+
+
+def exercise_signed_deliveries(ctx, root, scripts, pairs, slide_xml, tp, stl, png):
+    """Synthetic contract identities only. Expected bytes are built in a separate reference tree."""
+    import runpy, hashlib, shutil, zipfile
+    from datetime import date
+    gate = runpy.run_path(str(scripts/"jewelry_gate_check.py"))
+    build = runpy.run_path(str(scripts/"jewelry_pptx_build.py"))
+    day = str(date.today())
+    sku = "SKU-RG-001"
+    enc = lambda value: json.dumps(value,ensure_ascii=False).encode()
+    sha = lambda b: hashlib.sha256(b).hexdigest()
+    obj = lambda v: sha(json.dumps(v,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode())
+    pack = "02-给工厂起版包/"+sku+"/"
+    brand = "03-给品牌与宣发包/"
+    standard = ctx.sandbox/"test-reference"
+    standard.mkdir()
+    test_id = "SYNTHETIC-CONTRACT-ONLY"
+    tools = runpy.run_path(str(scripts/"jewelry_deck_qa.py"))["find_visual_tools"]()
+    missing = [name for name in ("soffice", "pdftoppm") if not tools[name]]
+    trace = ["L2 实渲未测，缺少 " + ", ".join(missing) + "，验证正式交付拒绝" if missing else "L2 实渲集成"]
+    def put(file,data):
+        file.parent.mkdir(exist_ok=True,parents=True)
+        file.write_bytes(data)
+        return sha(data)
+    def exercise(name, modules, project, rev=1, prev=None):
+        full = len(modules)==7
+        tag = name+str(rev)
+        ref = standard/tag
+        project = project.resolve()
+        ref.mkdir()
+        receipt = standard/(tag+".json")
+        proof = "01-market-research/source.png"
+        proof_hash = put(project/proof,png)
+        def product(idx):
+            return dict(id=idx,module="07" if "07" in modules else modules[-1],audience="internal",
+                purpose="deck" if "07" in modules else "checklist" if "04" in modules else "visual" if "06" in modules else "copy",channel="internal",deck=idx,
+                videoRequired=False,wearingRequired=False,displayRequired=False,sceneRequired=False,turntableRequired=False)
+        outputs = [product(f"{i:02d}") for i in range(1,7)] if full else [product("01" if "07" in modules else modules[-1])]
+        excluded = [m for m in gate["MODULES"] if m not in modules]
+        inputs = []
+        for k in excluded:
+            if k not in {"03":"02","04":"03","05":"04","06":"03","02":"01"}.values():
+                continue
+            if not any(k==dep and mod in modules for mod,dep in (("02","01"),("03","02"),("04","03"),("05","04"),("06","03"))):
+                continue
+            rel="01-market-research/source-"+k+".md"
+            inputs.append(dict(id=k,path=rel,sha256=put(project/rel,("TEST source "+k).encode()),owner="TEST-owner",
+                  revision=rev,permission="internal",reviewer="TEST-review",skuIds=[sku],replaces=k,gate=k,status="PASS",precision="mm",requiredPrecision="mm"))
+        scope = dict(projectId=test_id,modules=modules,excluded=excluded,revision=rev,preset=name,
+            frozenBy="算算",skuIds=[sku],familyMap={sku:"test"},engineeringMaturity={sku:"M1"},inputs=inputs,
+            deliverables=outputs,waivers=[dict(module=modules[-1],rule="staticOnly",reason="静态",author="TEST-owner",reviewer="TEST-review",revision=rev)])
+        if prev:
+            scope["previousHash"]=prev
+        scenario = {}
+        controlled = {}
+        if "02" in modules or "03" in modules:
+            economics=dict(tp["bomEconomics"],pricingMode="fixed_price")
+            design=dict(skuCode=sku,revision=rev,gemstoneTable=tp["gemstoneTable"],metalSpec=tp["metalSpec"],
+                        weightAndVolume=tp["weightAndVolume"],bomEconomics=economics)
+            if "03" in modules:
+                for file,raw in (("03-design/cost.json",enc(design)),("03-design/A.png",png),("03-design/B.png",_make_tiny_png(18,18))):
+                    controlled[file]=put(project/file,raw)
+            if "02" in modules:
+                scope.update(costHashes={sku:obj(design)},scenarioSources={})
+                for factor in ("1","0.85","1.15"):
+                    price=economics["metalPricePerG"]*float(factor)
+                    data=dict(revision=rev,skus=[dict(design,bomEconomics=dict(economics,metalPricePerG=price,retailPrice=economics["retailPrice"]+10.6*(price-480)))])
+                    p="02-product-planning/case-"+factor+".json"
+                    scope["scenarioSources"][factor]=dict(path=p,sha256=put(project/p,enc(data)))
+                    proc=run_py(scripts/"jewelry_weight_bom.py","--input",str(project/p),"--json",cwd=ctx.sandbox)
+                    if proc.returncode:
+                        raise AssertionError(proc.stdout[:600])
+                    bom=json.loads(proc.stdout)["results"][0]["bom"]
+                    scenario[factor]=dict(rawPrice=price,returnRate=.1,lossPerReturn=10,returnImpact=1,afterReturns=economics["retailPrice"]+10.6*(price-480)-bom["bomTotal"]-1)
+        if "05" in modules:
+            pkg="05-vi-packaging/packaging/packaging-spec.json"
+            controlled[pkg]=put(project/pkg,enc(dict(revision=rev,packagingCost=95,dimensions=[20,30,40])))
+        digest=obj(scope)
+        brief=("# COLLECTION_BRIEF · SYNTHETIC\n> 状态：`"+("LOCKED-S6" if full else "DRAFT")+"`\nscopeHash="+digest+
+               "\n## 4. SKU 矩阵\n| "+sku+" | 主推戒指 | Au750-YG |\n").encode()
+        handoff=("scopeHash="+digest+"\n"+"".join(f"{i}.【合成】内部合同验证\n" for i in range(1,9))).encode()
+        put(project/"COLLECTION_BRIEF.md",brief)
+        put(project/"HANDOFF.md",handoff)
+        scope["approval"]=dict(approvedBy="TEST-decision",signedDate=day,scopeHash=digest,recordHash=obj(dict(brief=sha(brief),handoff=sha(handoff))))
+        scope["gates"]=[]
+        for m in modules:
+            row=dict(sku=sku,stage=m,author="TEST-author",reviewer="TEST-review",evidence=proof,evidenceSha256=proof_hash,
+                signedDate=day,revision=rev,status="PASS",scopeHash=digest,sourceRevision=obj(controlled))
+            if "02" in modules:
+                row["costHash"]=obj(design)
+            if m in ("01","02"):
+                row["quotes"]={k:dict(source=k,unit="g",currency="CNY",sampledOn=day,tradeDate=day) for k in ("raw","retail","craft")}
+            if m in ("01","03"):
+                row["search"]=dict.fromkeys("database region classification date query results similarity decision reviewer".split(),"TEST")
+                row["search"].update(screenshot=proof,screenshotSha256=proof_hash)
+            if m=="01":
+                row["competitors"]=[dict(id=str(i),alloy="Au",weight=1,stone="无",price=1,channel="TEST",date=day,image=proof,imageSha256=proof_hash) for i in range(5)]
+            if m=="02":
+                row.update(moq=1,breakEven=2,reuse="yes",schedule="day",scenarios=scenario,retailPolicy="linked",retailDeltaPerRawUnit=10.6,basePrice=480,
+                    sizes=[dict(sizeMm=10,unit="件",grossG=10,polishLoss=.1,castLoss=.1,netG=9,inputG=11,craftCost=1,retailFee=2)],
+                    antiPatterns=[dict(id=i,reviewer="TEST-review",decision="PASS",evidence=proof,sha256=proof_hash) for i in range(1,7)])
+            if m=="03":
+                row.update(costSource="03-design/cost.json",designHash=obj(design),approved3A=sha(png),approved3B=controlled["03-design/B.png"],
+                    parent3B=sha(png),stoneCountEvidence=proof,drawingMm=1,checklist=proof,**{"3A":"03-design/A.png","3B":"03-design/B.png"})
+            if m=="04":
+                row.update(whiteModelReview=proof,geometryAudit=proof,metalOnlyEvidence=proof,scaleMm=1,factoryBoundary=proof,
+                    variant="v2_sample_return" if full else "v1_pre_mold",sampleT08=proof,benchApproval=proof,factoryApproval=proof,productionApproval=full)
+            if m=="05":
+                row.update(specSha256=controlled[pkg],dimensions=[20,30,40],printApproval=proof,specRevision=rev,cost=95,budgetPackagingCost=95)
+            if m=="06":
+                row.update(channels=["TEST"],claims=[dict(channel="TEST",proof=proof,approvedBy="TEST-review")])
+            scope["gates"].append(row)
+        expected = {}
+        payload = {}
+        def add(rel,body,purpose,idx,**details):
+            key="DELIVERABLES/"+rel
+            payload[key]=body
+            expected[key]=dict(sha256=sha(body),sourceId=rel,owner="TEST-author",approvedBy="TEST-review",skuIds=[sku],
+                permission="internal",purpose=purpose,audience="internal",audiences=["internal"],expires=day,revoked=False,
+                privateOriginal=False,revision=rev,deliverableIds=[idx],**details)
+        if full:
+            add(pack+"FACTORY_TECH_PACK.json",enc(tp),"techPack","04")
+            add(pack+sku+"_ref_mm.stl",stl,"stl","04")
+            for filename in ("01_hero_3q.png","02_front_ortho.png","03_side_profile.png","04_top_down.png","05_bottom_gallery.png","06_macro_setting.png"):
+                add(pack+filename,png,"render","04")
+            add(pack+"3B.png",_make_tiny_png(18,18),"3B","03")
+            add(pack+"checklist.md",b"TEST checklist","checklist","04")
+            add("04-视觉与视频资产包/01_hero_final.png",png,"visual","06")
+            for role in ("vi","packaging","copy","pr"):
+                add(brand+role+".md",("TEST "+role+" 合成样例，仅作交付核验。"*3).encode(),role,"05")
+        if "07" not in modules:
+            if "04" in modules:
+                add("限范围/打样清单.md",b"TEST sample reference and dimensions","checklist","04")
+                add("限范围/3B.png",_make_tiny_png(18,18),"3B","04")
+            elif "06" in modules:
+                add("限范围/视觉.png",png,"visual","06")
+            else:
+                add("限范围/样本.md",b"TEST scoped contract only","copy",outputs[0]["id"])
+        else:
+            for i,(kind,filename) in enumerate(pairs if full else pairs[:1],1):
+                title = filename if full else "部分交付 "+"、".join(modules)+" · 排除 "+"、".join(excluded)
+                if not full:
+                    filename="范围-01.pptx"
+                deck=project/"07-deck"/kind
+                reference=ref/filename
+                _write_synthetic_pptx(reference,slide_xml(title))
+                with zipfile.ZipFile(reference) as z:
+                    parts=[(n,z.read(n)) for n in z.namelist()]
+                with zipfile.ZipFile(reference,"w") as z:
+                    for n,b in parts:
+                        b=b.replace(b'</p:presentation>',b'<p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>')
+                        b=b.replace(b'<p:sp>',b'<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="1000000" y="1000000"/><a:ext cx="10000000" cy="3000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>')
+                        z.writestr(zipfile.ZipInfo(n),b)
+                inputs_hash={str(project/"COLLECTION_BRIEF.md"):sha(brief),str(project/"HANDOFF.md"):sha(handoff)}
+                html=put(deck/"style-preview.html",title.encode())
+                plan=dict(docType="jewelry-deck-plan",deckType=kind,filename=filename,mode="final",passed=True,slideCount=1,
+                    slides=[dict(slideNo=1,layoutType="cover",title=title)],inputHashes=inputs_hash,assetHashes={},
+                    buildState="FINAL_APPROVED" if full else "FORMAL_PROPOSAL",finalApproval=dict(verified=full,approvedBy="TEST-approval"),
+                    previewLockGate=dict(previewHtmlSha256=html))
+                lock=dict(approved=True,approvedBy="TEST-preview",approvedDate=day,previewHtmlSha256=html,
+                     planInputsSha256=sha(json.dumps(inputs_hash,sort_keys=True,ensure_ascii=False).encode()),planContentSha256=build["compute_plan_content_sha256"](plan))
+                put(deck/"style-preview.lock.json",enc(lock))
+                ph=put(deck/"deck-plan.json",enc(plan))
+                qa=run_py(scripts/"jewelry_deck_qa.py","--plan",str(deck/"deck-plan.json"),"--pptx",str(reference),
+                    "--require-visual-render","--out-dir",str(deck/"render"),"--json",cwd=ctx.sandbox)
+                report=json.loads(qa.stdout)
+                if missing:
+                    if (qa.returncode != 3 or report["visualQaStatus"] != "DEGRADED_STATIC_ONLY"
+                            or report["missingVisualTools"] != missing or report["errorCount"] != 0
+                            or report["passed"] or report["deliveryReady"] or report["renderedPages"]):
+                        raise AssertionError("TEST L1 / missing L2 " + qa.stdout[-1200:])
+                elif qa.returncode or report["visualQaStatus"] != "RENDERED" or not report["renderedPageHashes"]:
+                    raise AssertionError("TEST L2 "+qa.stdout[-1200:]+qa.stderr[:200])
+                report["pptx"]=filename
+                qh=put(deck/"qa-report.json",enc(report))
+                add(("01-全套汇报PPT/" if full else "限范围/")+filename,reference.read_bytes(),"deck",f"{i:02d}",
+                    plan=str((deck/"deck-plan.json").relative_to(project)),planSha256=ph,qa=str((deck/"qa-report.json").relative_to(project)),
+                    qaSha256=qh,pageHashes=[] if missing else report["renderedPageHashes"])
+        # Only predeclared synthetic reference payloads enter the expected manifest.
+        record=dict(projectId=test_id,projectRoot=str(project),checkedBy="TEST-inspector",checkedDate=day,scopeFileSha256=sha(enc(scope)),files=expected,
+                    humanChecked=True,synthetic=False,controlled=controlled,revokedHashes=[],previousHash=prev)
+        put(receipt,enc(record))
+        for key,body in payload.items():
+            put(project/key,body)
+        path=project/gate["CONTROL"]
+        put(path,enc(scope))
+        def check(code=None,auth=True):
+            args=["--project-root",str(project),"--formal-deliverables" if full else "--scoped-acceptance","--json"]
+            if auth:
+                args+=["--approval-list",str(receipt)]
+            p=run_py(scripts/"jewelry_media_audit.py",*args,cwd=ctx.sandbox)
+            result=json.loads(p.stdout)
+            if code:
+                if (p.returncode!=1 or code not in p.stdout or result["deliveryReady"] or result["scopedAccepted"]):
+                    raise AssertionError(str((tag,code,result["errors"][:6])))
+            elif p.returncode or result["deliveryReady"]!=full or result["scopedAccepted"]==full:
+                raise AssertionError(str((tag,p.returncode,result["errors"][:8],p.stderr[:120])))
+            trace.append(tag+"="+(code or "PASS"))
+        if missing and "07" in modules:
+            check("L2_BINDING")
+        else:
+            check()
+        check("INDEPENDENT_APPROVAL_REQUIRED",False)
+        if not full:
+            def resign_negative(modified, code):
+                other = obj({k:v for k,v in modified.items() if k not in ("gates","approval")})
+                bad_brief=brief.replace(digest.encode(),other.encode())
+                bad_hand=handoff.replace(digest.encode(),other.encode())
+                modified["approval"]=dict(scope["approval"],scopeHash=other,recordHash=obj(dict(brief=sha(bad_brief),handoff=sha(bad_hand))))
+                put(project/"COLLECTION_BRIEF.md",bad_brief)
+                put(project/"HANDOFF.md",bad_hand)
+                put(path,enc(modified))
+                put(receipt,enc(dict(record,scopeFileSha256=sha(enc(modified)))))
+                check(code)
+                put(path,enc(scope));put(receipt,enc(record))
+                put(project/"COLLECTION_BRIEF.md",brief);put(project/"HANDOFF.md",handoff)
+            resign_negative(dict(scope,waivers=[dict(scope["waivers"][0],reason="")]),"WAIVER_INVALID")
+            if inputs:
+                resign_negative(dict(scope,inputs=[dict(x,precision="wrong") for x in inputs]),"EQUIVALENT_INVALID")
+            if prev:
+                put(receipt,enc(dict(record,previousHash="0"*64)))
+                check("STALE_BASE")
+                put(receipt,enc(record))
+        key=next(iter(payload));put(project/key,b"changed")
+        check("OUTPUT_DRIFT");put(project/key,payload[key])
+        if "07" in modules:
+            qfile=project/next(x["qa"] for x in expected.values() if x["purpose"]=="deck")
+            saved=qfile.read_bytes();put(qfile,b'{"passed":true}')
+            check("BOUND_QA");put(qfile,saved)
+            if not missing:
+                page=Path(json.loads(saved)["renderedPages"][0])
+                saved=page.read_bytes();put(page,b"replaced")
+                check("L2_PAGE_DRIFT");put(page,saved)
+        for rel in controlled:
+            if rel.endswith(".json"):
+                f=project/rel;saved=f.read_bytes()
+                changed=json.loads(saved)
+                if "packagingCost" in changed:
+                    changed["packagingCost"]+=.01
+                else:
+                    changed["gemstoneTable"][0]["count"]=999
+                put(f,enc(changed))
+                check("REOPEN_02");put(f,saved)
+        if not full:
+            put(path,enc(dict(scope,revision=rev+1,previousHash=digest)))
+            check("SCOPE_DRIFT")
+            put(path,enc(scope))
+        return digest
+    for name,codes in gate["PRESETS"].items():
+        mods=[codes[i:i+2] for i in range(0,len(codes),2)]
+        exercise(name,mods,root if name=="全案" else ctx.sandbox/name)
+    previous=exercise("自由选",["01"],ctx.sandbox/"custom1")
+    exercise("自由选",["01","02"],ctx.sandbox/"custom2",2,previous)
+    return " | ".join(trace)
+
+
+def eval_jwl_batch(ctx):
+    import runpy
+    from datetime import date
+    scripts = ctx.packs_dir / "jewelry-rd/scripts"
+    gate = runpy.run_path(str(scripts / "jewelry_gate_check.py"))
+    num = int(ctx.sandbox.name[-2:])
+    today = date.today()
+    row = dict(author="A", reviewer="B", signedDate=str(today), revision="r1", evidenceSha256="a"*64)
+    seen = []
+
+    def reject(code, fn, *args):
+        try:
+            fn(*args)
+        except ValueError as exc:
+            if code not in str(exc):
+                raise
+            seen.append(str(exc))
+            return
+        raise AssertionError(f"漏拦 {code}")
+
+    validate = gate["validate_stage"]
+    if num == 16:
+        validate("07", row, today)
+        reject("SELF_OR_FUTURE", validate, "07", dict(row, reviewer="A"), today)
+        chain = gate["validate_cost_chain"]
+        sample = dict(revision=2,previousHash="old",skuIds=["A"],modules=["02","03","05"],costHashes={"A":"v2"},
+                      gates=[dict(stage=k,sku="A",costHash="v2") for k in ("02","03","05")])
+        chain(sample,dict(previousHash="old"))
+        reject("STALE_BASE",chain,sample,dict(previousHash="other"))
+        for stage in ("03","05"):
+            sample["changes"] = [dict(stage=stage,author="B",baseHash="old",beforeHash="v2",afterHash="v3",sku="A",risk="报价变动",evidenceSha256="e",costImpact=True)]
+            reject("REOPEN_02",chain,sample,dict(previousHash="old"))
+        sample["changes"] = []
+        sample["gates"][-1]["costHash"] = "v1"
+        reject("REOPEN_02",chain,sample,dict(previousHash="old"))
+        handoff = ctx.sandbox / "HANDOFF.md"
+        handoff.write_text("x"*1537)
+        if not any("HANDOFF_BYTES_EXCEEDED" in e for e in gate["check_handoff"](handoff)[0]):
+            raise AssertionError("HANDOFF 超限漏放")
+        seen.append("HANDOFF_BYTES_EXCEEDED")
+    elif num == 17:
+        row.update(quotes={k:dict(source=k, unit="g", currency="CNY", sampledOn=str(today), tradeDate=str(today)) for k in ("raw","retail","craft")}, search=dict.fromkeys("database region classification date query results similarity decision screenshotSha256 reviewer".split(), "fixture"), competitors=[dict(id=str(i), alloy="Au", weight=1, stone="无", price=10, channel="shop", date=str(today), imageSha256="a"*64) for i in range(5)])
+        validate("01", row, today)
+        reject("SEARCH", validate, "01", dict(row, search={}), today)
+        reject("COMPETITOR_COUNT", validate, "01", dict(row, competitors=row["competitors"][:4]), today)
+        reject("COMPETITOR_COUNT", validate, "01", dict(row, competitors=row["competitors"]*2), today)
+        row["quotes"]["raw"]["tradeDate"]=str(date.fromordinal(today.toordinal()-1))
+        reject("TRADE_DAY",validate,"01",dict(row,calendarEvidence="proof"),today)
+        validate("01",dict(row,calendarEvidence="proof",closedDays=[str(today)]),today)
+        row["quotes"]["raw"]["sampledOn"]="2000-01-01"
+        reject("PRICE_STALE", validate, "01", row, today)
+    elif num == 18:
+        row.update(quotes={k:dict(source=k, unit="g", currency="CNY", sampledOn=str(today), tradeDate=str(today)) for k in ("raw","retail","craft")}, moq=1, breakEven=5, reuse="confirmed", schedule="week", antiPatterns=[dict(id=i,decision="PASS",reviewer="B",evidence="proof") for i in range(1,7)], basePrice=100, scenarios={k:dict(rawPrice=100*float(k),returnRate=.1) for k in ("0.85","1","1.15")},sizes=[dict(sizeMm=12,unit="件",craftCost=10,retailFee=15,grossG=10,polishLoss=.1,castLoss=.1,netG=9,inputG=11)])
+        validate("02", row, today)
+        for i in range(6):
+            altered = [dict(x) for x in row["antiPatterns"]]
+            altered[i]["evidence"] = ""
+            reject("ANTI_PATTERNS",validate,"02",dict(row,antiPatterns=altered),today)
+        reject("SCENARIOS",validate,"02",dict(row,scenarios={"1":{}}),today)
+        row["sizes"][0]["inputG"]=12
+        reject("LOSS_MISMATCH",validate,"02",row,today)
+        row.update(stage="02",sku="A",retailPolicy="locked")
+        sample = dict(modules=["02"],skuIds=["A"],revision=1,gates=[row],scenarioSources={})
+        for mode in ("gold_by_gram","fixed_price"):
+            for factor,case in row["scenarios"].items():
+                econ=dict(pricingMode=mode,metalPricePerG=case["rawPrice"],gemTotalCost=0,craftCost=100,settingCost=0,platingCost=0,certCost=30,packagingCost=25)
+                if mode=="gold_by_gram":
+                    econ.update(retailGoldPricePerG=750,retailCraftFeePerG=60,channelCommissionRate=.1)
+                else:
+                    econ["retailPrice"]=9000
+                sku=dict(skuCode="A",alloy="Au999",estimatedNetWeightG=10,targetWeightBudgetMaxG=11,bomEconomics=econ)
+                path=ctx.sandbox / (factor+".json")
+                path.write_text(json.dumps(dict(revision=1,skus=[sku])))
+                sample["scenarioSources"][factor]=dict(path=path.name,sha256=gate["_sha256_file_if_exists"](path))
+                if factor=="1":
+                    row["costHash"]=gate["object_hash"](sku)
+                proc=run_py(scripts/"jewelry_weight_bom.py","--input",str(path),"--json",cwd=ctx.sandbox)
+                result=json.loads(proc.stdout)["results"][0]["bom"]
+                case.update(lossPerReturn=10,returnImpact=1,afterReturns=result["retailPrice"]-result["bomTotal"]-result.get("channelCommission",0)-1)
+            gate["verify_scenarios"](ctx.sandbox.resolve(),sample)
+            row["scenarios"]["1"]["afterReturns"]=-1
+            reject("RETURNS_MARGIN",gate["verify_scenarios"],ctx.sandbox.resolve(),sample)
+            row["costHash"]="wrong"
+            reject("REOPEN_02",gate["verify_scenarios"],ctx.sandbox.resolve(),sample)
+    elif num == 19:
+        row.update(whiteModelReview="a",geometryAudit="b",metalOnlyEvidence="c",scaleMm=1,factoryBoundary="d",variant="v1_pre_mold",productionApproval=False)
+        validate("04",row,today)
+        reject("PRE_MOLD_ONLY",validate,"04",dict(row,productionApproval=True),today)
+        reject("SAMPLE",validate,"04",dict(row,variant="v2_sample_return"),today)
+    elif num == 20:
+        row.update(specSha256="b"*64,dimensions=[1,2,3],printApproval="fixture",specRevision="r1",cost=1,budgetPackagingCost=1)
+        validate("05",row,today)
+        reject("PACKAGING_REVISION",validate,"05",dict(row,cost=2),today)
+        reject("CHANNEL_COVERAGE",validate,"06",dict(row,channels=["A","B"],claims=[dict(channel="A",proof="fixture",approvedBy="B")]),today)
+    elif num == 21:
+        proc=run_py(scripts/"blender_video_reel.py","--tier","final","--emit-blender-snippet",cwd=ctx.sandbox)
+        if proc.returncode != 1 or "VIDEO_PREVIEW_REQUIRED" not in proc.stderr:
+            raise AssertionError(proc.stderr)
+        seen.append("VIDEO_PREVIEW_REQUIRED")
+    elif num == 22:
+        check = gate["validate_modules"]
+        for name, codes in gate["PRESETS"].items():
+            mods = [codes[i:i+2] for i in range(0,len(codes),2)]
+            scope = dict(modules=mods,preset=name,engineeringMaturity={},deliverables=[],inputs=[dict(replaces=k) for k in gate["MODULES"] if k not in mods])
+            check(scope)
+            reject("MODULE_CODES",check,dict(scope,modules=["M1"]))
+            reject("DEPENDENCY_CYCLE",check,dict(scope,dependencies={mods[0]:[mods[0]]}))
+        reject("MISSING_DEPENDENCY",check,dict(scope,inputs=[]))
+        reject("INPUT_AUTHORITY",check,dict(scope,inputs=[dict(replaces="06")]))
+    elif num == 23:
+        check = gate["verify_scope"]
+        if not check(ctx.sandbox)["legacy"]:
+            raise AssertionError("legacy")
+        path = ctx.sandbox / gate["CONTROL"]
+        path.parent.mkdir(parents=True)
+        reject("SCOPE_REMOVED",check,ctx.sandbox)
+        path.write_text('{"id":1,"id":2}')
+        reject("DUPLICATE_KEY",check,ctx.sandbox)
+    elif num == 24:
+        check = gate["validate_asset"]
+        asset = dict(sourceId="fixture",owner="A",revision="1",purpose="wear",approvedBy="B",sha256="f"*64,permission="wear",expires=str(today),revoked=False,audiences=["internal"],privateOriginal=False)
+        check(asset,"internal")
+        reject("ASSET_DENIED",check,asset,"public")
+        reject("ASSET_DENIED",check,dict(asset,privateOriginal=True),"internal")
+        reject("PARENT",check,dict(asset,derived=True),"internal")
+        parent=dict(asset,sha256="a"*64)
+        child=dict(asset,derived=True,parentHash=parent["sha256"])
+        scope=dict(inputs=[parent])
+        gate["verify_rights"](scope,dict(revokedHashes=[]),child,"internal")
+        reject("REVOKED_OR_CYCLE",gate["verify_rights"],scope,dict(revokedHashes=["a"*64]),child,"internal")
+        reject("RIGHTS_INTERSECTION",gate["verify_rights"],scope,dict(revokedHashes=[]),dict(child,purpose="public"),"internal")
+        reject("PARENT_UNKNOWN",gate["verify_rights"],scope,dict(revokedHashes=[]),dict(child,parentHash="b"*64),"internal")
+    elif num == 25:
+        parse = runpy.run_path(str(scripts/"jewelry_deck_plan.py"))["competitor_rows"]
+        h=["零售价带","品牌","成色与克重区间","差异化空位"]
+        r=["100","A","Au 1g","轻"]
+        if parse([h,r]) != [["A","Au 1g","[UNKNOWN]","100","轻"]]:
+            raise AssertionError("竞品错列")
+        reject("COMPETITOR_HEADER",parse,[h+["品牌"],r])
+        reject("COMPETITOR_WIDTH",parse,[h,r[:3]])
+        reconcile = runpy.run_path(str(scripts/"jewelry_deck_plan.py"))["reconcile_competitors"]
+        if reconcile([h,r],[h,r]) != parse([h,r]):
+            raise AssertionError("重复来源未合并")
+        reject("COMPETITOR_CONFLICT",reconcile,[h,r],[h,["101",*r[1:]]])
+    elif num == 26:
+        api = runpy.run_path(str(scripts/"jewelry_deck_plan.py"))
+        scope = dict(skuIds=["A","B"],familyMap={"A":"X","B":"Y"},inputs=[])
+        pages = api["scope_pages"]("03",scope,ctx.sandbox,"v1_pre_mold")
+        if len(pages)!=17 or any(p["imageRefs"][0]["exists"] for p in pages):
+            raise AssertionError("失去独立图槽")
+        scope["inputs"].append(dict(subject="C",role="3A",decks=["03"]))
+        reject("SLOT_MISMATCH",api["scope_pages"],"03",scope,ctx.sandbox,"v1_pre_mold")
+    elif num == 27:
+        import io,zipfile
+        check = runpy.run_path(str(scripts/"jewelry_deck_qa.py"))["audit_package_members"]
+        with zipfile.ZipFile(io.BytesIO(),"w") as z:
+            z.writestr("ppt/slides/slide1.xml","<s/>")
+            check(z)
+            z.writestr("ppt/media/x.png",b"PK\x03\x04hidden")
+            reject("NESTED_MEDIA",check,z)
+    if not seen:
+        raise AssertionError("未触发反例")
+    return "合成夹具，非批准 " + ", ".join(seen)
 
 
 HANDLERS = {
+    "eval_jwl_batch": eval_jwl_batch,
     "eval_route_conflicts": eval_route_conflicts,
     "eval_route_reversible_fast": eval_route_reversible_fast,
     "eval_route_irreversible_escalation": eval_route_irreversible_escalation,

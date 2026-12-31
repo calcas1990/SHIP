@@ -181,6 +181,78 @@
       "domain": "jewelry_rd",
       "title": "高保真视觉锁版、jewelry_media_audit.py全6项正负例与开工实时锁价时效门禁",
       "handler": "eval_jwl_media_lock_audit_and_price_freshness"
+    },
+    {
+      "id": "EVAL-JWL-16",
+      "domain": "jewelry_rd",
+      "title": "单写签批",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-17",
+      "domain": "jewelry_rd",
+      "title": "行情检索",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-18",
+      "domain": "jewelry_rd",
+      "title": "情景损耗",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-19",
+      "domain": "jewelry_rd",
+      "title": "工程分签",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-20",
+      "domain": "jewelry_rd",
+      "title": "包装推广",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-21",
+      "domain": "jewelry_rd",
+      "title": "视频预览",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-22",
+      "domain": "jewelry_rd",
+      "title": "范围依赖",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-23",
+      "domain": "jewelry_rd",
+      "title": "范围完整性",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-24",
+      "domain": "jewelry_rd",
+      "title": "授权链",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-25",
+      "domain": "jewelry_rd",
+      "title": "竞品列",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-26",
+      "domain": "jewelry_rd",
+      "title": "图槽覆盖",
+      "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-27",
+      "domain": "jewelry_rd",
+      "title": "嵌套关系",
+      "handler": "eval_jwl_batch"
     }
   ]
 }

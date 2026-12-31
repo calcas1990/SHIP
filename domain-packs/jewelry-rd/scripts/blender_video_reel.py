@@ -586,6 +586,10 @@ def run_live_reel(args: argparse.Namespace) -> int:
         target_collection=args.target_collection,
         samples=args.samples,
     )
+    if args.tier == "final":
+        receipt = json.loads(args.preview_receipt.read_text(encoding="utf-8"))
+        if bpy.data.is_dirty or Path(bpy.data.filepath).resolve() != (args.preview_receipt.parent / receipt["scene"]["path"]).resolve():
+            return 1
     exec(compile(snippet, "<blender-reel-live>", "exec"), {})
     tier_dir = _tier_output_subdir(Path(args.out_dir).expanduser().resolve(), args.tier, args.keyframes_only)
     out_pngs = sorted(p for p in tier_dir.glob("*.png") if p.is_file() and p.stat().st_size > 0) if tier_dir.is_dir() else []
@@ -637,12 +641,41 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--crf", type=int, default=18, help="H.264 CRF 质量（默认 18）")
     parser.add_argument("--pattern", default="frame_%04d.png", help="PNG 序列帧命名模式（默认 frame_%%04d.png）")
     parser.add_argument("--json", action="store_true", help="以结构化 JSON 输出")
+    parser.add_argument("--preview-receipt", type=Path)
     return parser
+
+
+def validate_preview(args):
+    import hashlib
+    receipt = json.loads(args.preview_receipt.read_text(encoding="utf-8"))
+    from datetime import date
+    if (date.fromisoformat(receipt["approvedDate"]) > date.today() or date.fromisoformat(receipt["expires"]) < date.today()
+            or receipt["approvedBy"] == receipt["author"]):
+        raise ValueError("PREVIEW_SIGNATURE")
+    fields = ("aspect", "lighting", "camera_script", "duration_sec", "fps", "samples", "target_collection","keyframes_only")
+    if not receipt["approvedBy"].strip() or receipt["parameters"] != {k: getattr(args, k) for k in fields}:
+        raise ValueError("参数或签署不符")
+    seen = set()
+    for role in ("scene", "start", "middle", "end", "preview"):
+        item = receipt[role]
+        path = args.preview_receipt.parent / item["path"]
+        if path.is_symlink() or path.resolve().parent != args.preview_receipt.parent.resolve() and args.preview_receipt.parent.resolve() not in path.resolve().parents:
+            raise ValueError("PREVIEW_PATH")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if not path.stat().st_size or digest != item["sha256"] or digest in seen:
+            raise ValueError(role)
+        seen.add(digest)
 
 
 def main() -> int:
     args = build_parser().parse_args()
 
+    if args.tier == "final" or args.assemble_mp4:
+        try:
+            validate_preview(args)
+        except (KeyError, ValueError, OSError, TypeError, AttributeError) as exc:
+            print(f"[VIDEO_PREVIEW_REQUIRED] {exc}", file=sys.stderr)
+            return 1
     if args.check_env:
         info = detect_media_env()
         if args.json:
@@ -667,6 +700,35 @@ def main() -> int:
             target_collection=args.target_collection,
             samples=args.samples,
         )
+        if args.tier == "final":
+            import hashlib
+            receipt = args.preview_receipt.resolve()
+            payload = json.loads(receipt.read_text(encoding="utf-8"))
+            scene = (receipt.parent / payload["scene"]["path"]).resolve()
+            prefix = snippet.split("TIER_OUT_DIR.mkdir",1)[0]
+            settings = ("ASPECT","RES_X","RES_Y","RES_PERCENTAGE","LIGHTING_ID","LIGHT_CFG","CAMERA_SCRIPT","RENDER_TIER",
+                        "FPS","TOTAL_FRAMES","MID_FRAME","KEYFRAMES_ONLY","SAMPLES","TARGET_COL_NAME")
+            import ast
+            values = {}
+            for node in ast.parse(prefix).body:
+                if isinstance(node,ast.Assign) and isinstance(node.targets[0],ast.Name) and node.targets[0].id in settings:
+                    values[node.targets[0].id] = ast.literal_eval(node.value)
+            values["RES_X"],values["RES_Y"] = ASPECT_PRESETS[args.aspect]
+            guard = f'if any(globals()[k]!=v for k,v in {values!r}.items()):\n    raise ValueError("PREVIEW_PARAMETERS")\n'
+            snippet = snippet.replace("TIER_OUT_DIR.mkdir",guard+"TIER_OUT_DIR.mkdir",1)
+            snippet = f"""import bpy, hashlib
+from datetime import date
+if date.today() > date.fromisoformat({payload["expires"]!r}):
+    raise ValueError("PREVIEW_EXPIRED")
+from pathlib import Path
+if bpy.data.is_dirty or Path(bpy.data.filepath).resolve() != Path({str(scene)!r}):
+    raise ValueError("SCENE_CHANGED")
+if hashlib.sha256(Path({str(receipt)!r}).read_bytes()).hexdigest() != {hashlib.sha256(receipt.read_bytes()).hexdigest()!r}:
+    raise ValueError("PREVIEW_CHANGED")
+for asset in {list((str((receipt.parent / payload[r]["path"]).resolve()),payload[r]["sha256"]) for r in ("scene","start","middle","end","preview"))!r}:
+    if hashlib.sha256(Path(asset[0]).read_bytes()).hexdigest() != asset[1]:
+        raise ValueError("PREVIEW_DRIFT")
+""" + snippet
         print(snippet)
         return 0
 

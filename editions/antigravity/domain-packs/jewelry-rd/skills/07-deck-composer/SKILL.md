@@ -19,7 +19,7 @@ description: "SHIP jewelry-rd 横向技能 07：基于 COLLECTION_BRIEF.md、6 �
 2. **L2_VI_OVERRIDE** 仅 LOCKED-S5+ 且 §7 无占位、有 HEX 和中英字体时启用。保留 VI 原值和 VI_CONTRAST_WARN，仅演示层采用 Swiss 黑白排版。
 
 ## 四步防返工出片闭环
-1. **Step 1 · 蓝图萃取与双档门禁**：运行 `jewelry_deck_plan.py` 解析 `COLLECTION_BRIEF.md`、6 阶段正式底稿固定 5 段摘要（`## 汇报结论/关键数据/精选素材/待决策项/证据来源`）、`bom-budget.json`、`FACTORY_TECH_PACK.json`、`audit.json` 与 `packaging-spec.json`，同步生成 `deck-outline.md`、`deck-plan.json`（含每页 `provenance` 与 `inputHashes`）及零外链 16:9 `style-preview.html`。默认 `--mode draft`（零硬编码假数，缺项标 `[UNKNOWN]`，`deliveryReady=false`）；正式交付必开 `--mode final`（缺核心数据/必选图/前置未冻结/财务三方失配即 `exit 1`）。
+1. jewelry_deck_plan.py 按范围取五段底稿、预算、起版单、审计和包装规格。先列逐款必选槽，再排 deck-outline.md、deck-plan.json（provenance、inputHashes）及离线16:9 style-preview.html。draft 有名空框，final 缺图、缺冻结、核心缺值或三方失配 exit 1。
 2. **Step 2 · 锁版**：逐页审 deck-outline.md 和 style-preview.html。暗图用 --hero-review 绑定页号、角色、SHA256、审阅人与文字避让，未确认白底。人工签 style-preview.lock.json（approved、previewHtmlSha256、planInputsSha256、planContentSha256、approvedBy、approvedDate），变更重签。
 3. **Step 3 · 原生可编辑 `.pptx` 合成**：运行 `jewelry_pptx_build.py` 强制核验 `style-preview.lock.json`（草稿调试可显式传 `--skip-preview-lock` 但告警且 `deliveryReady=false`）；`final` 模式缺图硬阻断禁画静默留白框；缺失 `python-pptx` 优雅返 `exit 3` 与 `uv run --python 3.12 --with python-pptx` 命令。
 4. **Step 4 · L1 全量质检（含原生表格）+ L2 视觉转图**：运行 `jewelry_deck_qa.py` 核验 OOXML 包/关系、文本形状与原生表格 `p:graphicFrame/a:tbl`（占位符/广告法/密度/溢出）、图片角色与纵横比；L2 转图前自动清理旧 `slide-*.png` 防污染，缺 `soffice`/`pdftoppm` 降级 `DEGRADED_STATIC_ONLY` 并置 `degraded=true` / `deliveryReady=false`。
@@ -35,4 +35,4 @@ python3 -B scripts/jewelry_deck_plan.py --help
 python3 -B scripts/jewelry_pptx_build.py --check-env --json
 python3 -B scripts/jewelry_deck_qa.py --help
 ```
-- 过程文件落盘 `07-deck/`，审定终版 6 份 `.pptx` 归集至 `DELIVERABLES/01-全套汇报PPT/` 并经 `jewelry_media_audit.py --formal-deliverables` 核验；交接状态登记至 [HANDOFF.md](../../templates/HANDOFF.md)。
+- 过程文件落盘 `07-deck/`，审定终版 6 份 `.pptx` 归集至 `DELIVERABLES/01-全套汇报PPT/` 并经 `jewelry_media_audit.py --formal-deliverables` 核验；交摘要由算算登记至 [HANDOFF.md](../../templates/HANDOFF.md)。

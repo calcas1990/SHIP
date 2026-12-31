@@ -31,20 +31,20 @@
 │   ├── 02-给工厂起版包/  # FACTORY_TECH_PACK.json、*_ref_mm.stl、3B 工程图、打样清单、6 视角精渲
 │   ├── 03-给品牌与宣发包/  # VI 规范、packaging-spec.json、终端陈列图、合规文案与公关资料包
 │   └── 04-视觉与视频资产包/  # 终稿效果图、佩戴图、场景图、6 视角棚拍与视频成片
-└── _archive_and_scripts/  # 过程隔离区：一次性脚本、废稿迭代、打回重绘旧图与中间对比图
+└── _archive_and_scripts/  # 保护 control/project-scope.json，禁清理与外发
 ```
 
 > 显式路径提示：`03-design/<sku>/` 下含 `sketches/`、`concept_renders/`、`tech_drawings/`；`04-3d-cad/<sku>/` 下含 `blend/`、`stl/`、`studio_renders/`、`media_anchors/`、`videos/`；`05-vi-packaging/` 下含 `vi_system/`、`packaging/`、`display/`；`06-marketing/` 下含 `copy_and_pr/`、`wearing_shots/`、`scene_shots/`、`videos/`。
 
 ## 2. 终稿交付窗口、过程隔离与 `.blend1` 硬禁令
 
-1. **四大终稿出口（`DELIVERABLES/`）**：过程迭代留存 `01`–`07` 溯源；仅经人工拍板且门禁全绿终稿归集至 `DELIVERABLES/` 下四大目录（`--formal-deliverables` 真核验 6 份真 OOXML PPTX，兼容旧 4 份并告警）。
+1. **四大终稿出口（`DELIVERABLES/`）**：过程迭代留存 `01`–`07` 溯源；仅经人工拍板且门禁全绿终稿归集至 `DELIVERABLES/` 下四大目录（`--formal-deliverables` 真核验 6 份真 OOXML PPTX，旧4份仅迁移）。
 2. **过程产物隔离（`_archive_and_scripts/`）**：临时脚本、否决白模截图、比例误差超 `25%` 打回 AI 图与过期草稿统一移入 `_archive_and_scripts/`，禁混入阶段主目录或 `DELIVERABLES/`。
 3. **自动备份硬禁令**：严禁工作目录保留 `*.blend1`/`*.blend2`/`*.blend@`、`*.tmp`、`.DS_Store`；`blend/` 仅留语义化里程碑（`v01_blockout..v04_render.blend`）。仅 `00-reference-readonly/raw_archive/` 历史备份按只读告警留痕。
 
 ## 3. 存量老项目接盘标准入口
 
-1. **原件只读解包**：旧压缩包、旧稿与 `.blend` 原样解包至 `00-reference-readonly/raw_archive/` 只读留底；任何编辑须复制至对应阶段抽屉，严禁覆盖原件。
+1. 原件只读，获准才留副本于 `00-reference-readonly/raw_archive/`，改稿另存阶段抽屉，逐件记授权与父摘要。
 2. **精选参考夹（`selected_hero_refs/`）**：开工前精选 **`3–6` 张**标杆图/实拍放入 `00-reference-readonly/selected_hero_refs/`，按 `01_silhouette.*`、`02_finish.*`、`03_setting.*` 编号标注用途。
 3. **冲突前置裁决表（`CONFLICT_DECISIONS.md`）**：存量项目须在 `COLLECTION_BRIEF.md` 标 `模式：takeover` 并配此表；冲突项单选拍板签字后方可进 03A/04，无冲突须显式签署 `无冲突 / NO_CONFLICT` + 签字人与日期：
 

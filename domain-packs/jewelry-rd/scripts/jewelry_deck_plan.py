@@ -1665,6 +1665,8 @@ def _resolve_safe_project_asset(raw_path: str, project_root: Path | None, extra_
     if not s or _is_placeholder_value(s):
         return None
     p = Path(s)
+    if set(p.parts) & {"00-reference-readonly","_archive_and_scripts","00-待老板确认",".."}:
+        return None
     bases: list[Path] = []
     if extra_base is not None:
         bases.append(extra_base.resolve())
@@ -1672,14 +1674,14 @@ def _resolve_safe_project_asset(raw_path: str, project_root: Path | None, extra_
         bases.append(project_root.resolve())
     if p.is_absolute():
         rp = p.resolve()
-        if not rp.is_file():
+        if rp != p or not rp.is_file():
             return None
         if not bases or any(rp == b or b in rp.parents for b in bases):
             return rp
         return None
     for b in bases:
         cand = (b / p).resolve()
-        if (cand == b or b in cand.parents) and cand.is_file():
+        if cand == b / p and (cand == b or b in cand.parents) and cand.is_file():
             return cand
     return None
 
@@ -2066,6 +2068,7 @@ def _evaluate_tp_production_gate(
     gate_report_path: Path | None,
     as_of_date: date,
     mode: str = "draft",
+    pre_mold: bool = False,
 ) -> tuple[bool, list[str]]:
     """P0-N04 / Decision 1A: Verify tech_pack via jewelry_gate_check.py --production-approval + gate-report.json binding."""
     issues: list[str] = []
@@ -2074,7 +2077,7 @@ def _evaluate_tp_production_gate(
 
     tp_sku = str(tech_pack.get("skuCode") or "").strip()
     tp_rev = str(tech_pack.get("version") or tech_pack.get("revision") or "").strip()
-    cli_args = ["--tech-pack", str(tp_path), "--production-approval", "--as-of-date", as_of_date.isoformat()]
+    cli_args = ["--tech-pack", str(tp_path), *(["--stage", "04", "--pre-mold"] if pre_mold else ["--production-approval"]), "--as-of-date", as_of_date.isoformat()]
     if audit_path is not None and audit_path.is_file():
         cli_args.extend(["--audit-report", str(audit_path)])
     _, gres, gerr = _run_sibling_json(GATE_SCRIPT, cli_args)
@@ -2094,7 +2097,7 @@ def _evaluate_tp_production_gate(
                 issues.append(f"[FINAL_GATE_REPORT_STALE] {gate_report_path.name} docType 非法")
             if gate_report.get("passed") is not True or int(gate_report.get("error_count", 0)) != 0:
                 issues.append(f"[FINAL_TECH_PACK_GATE_FAILED] {gate_report_path.name} 核验未通过")
-            if gate_report.get("productionApproval") is not True:
+            if gate_report.get("productionApproval") is not (not pre_mold) and not (pre_mold and gate_report.get("productionApproval") is True):
                 issues.append(f"[FINAL_GATE_REPORT_STALE] {gate_report_path.name} 未开启 --production-approval 严格生产门禁")
             r_tp_sha = str(gate_report.get("techPackSha256") or (gate_report.get("inputs") or {}).get("techPackSha256") or "").strip().lower()
             if not SHA256_HEX_RE.match(r_tp_sha) or r_tp_sha != live_tp_sha:
@@ -2144,7 +2147,7 @@ def _evaluate_domain_gates(
     design_ok = bool(doc03 and not doc03.get("missingHeadings") and has_ev_refs)
 
     tp_gate_ok, tp_gate_issues = _evaluate_tp_production_gate(
-        tp_path, tech_pack, audit_path, gate_report, gate_report_path, as_of_date, mode=mode
+        tp_path, tech_pack, audit_path, gate_report, gate_report_path, as_of_date, mode=mode, pre_mold=prototype_variant == "v1_pre_mold"
     )
     proto_ok = bool(
         tech_pack is not None
@@ -2427,6 +2430,100 @@ def _sanitize_slide_need_unlock(
     return out, slide_unlocks, blocked_slots
 
 
+
+def competitor_rows(rows):
+    aliases = [("品牌","品牌名称","竞品","竞品角色","竞品品牌","竞品名称","对标品牌"),
+               ("成色与克重区间","成色与克重","材质成色与克重","成色克重"), ("主石","主石配置","主石类型"),
+               ("零售价带","零售价","价格带"), ("差异化空位","核心差异空位","差异化","差异空位")]
+    result, mapping = [], None
+    for row in rows:
+        headers = [str(v).strip(" *`") for v in row]
+        indexes = [[i for i,h in enumerate(headers) if h in names] for names in aliases]
+        if indexes[0]:
+            if any(len(v)>1 for v in indexes) or not all(indexes[i] for i in (0,1,3,4)):
+                raise ValueError("COMPETITOR_HEADER")
+            mapping = indexes
+            width = len(row)
+        elif mapping and not re.fullmatch(r"[\s:|-]+","".join(row)):
+            if len(row) != width:
+                raise ValueError("COMPETITOR_WIDTH")
+            result.append([row[v[0]] if v else "[UNKNOWN]" for v in mapping])
+    return result
+
+
+def reconcile_competitors(brief, summary):
+    first,second = competitor_rows(brief),competitor_rows(summary)
+    if first and second and sorted(first)!=sorted(second):
+        raise ValueError("COMPETITOR_CONFLICT")
+    return first or second
+
+
+def slot_keys(number, scope, variant):
+    keys = []
+    skus = scope["skuIds"]
+    if number == "01":
+        keys.extend((key,"竞品实图") for key in scope["competitorIds"])
+    if number == "02":
+        for sku in skus:
+            keys.extend((sku,"尺寸示意-"+key) for key in scope["sizes"][sku])
+    if number == "03":
+        for family in dict.fromkeys(scope["familyMap"].values()):
+            keys.extend((family,role) for role in ("母题来源","提炼","变体"))
+        for sku in skus:
+            keys.extend((sku,role) for role in ("3A","3B","比例线稿","工艺定位","检索截图（脱敏）"))
+    if number in ("03","06") and len(skus)>1:
+        keys.append(("系列","系列阵图"))
+    if number == "04":
+        for sku in skus:
+            roles = ["工艺定位","壁厚局部","表面分区"] + list(scope["features"][sku])
+            roles += ["返样实拍"] if variant=="v2_sample_return" else ["白模叠图","3B"]
+            keys.extend((sku,role) for role in roles)
+    if number in ("05","06"):
+        for box in scope["boxIds"]:
+            keys.extend((box,role) for role in ("开盒","闭盒","内托剖面"))
+        for product in scope["deliverables"]:
+            for flag,role in (("display","陈列"),("wearing","佩戴"),("scene","场景"),("video","定帧")):
+                if product[flag+"Required"]:
+                    keys.append((product["id"],role))
+    if not keys or len(set(keys)) != len(keys):
+        raise ValueError("SLOT_CARDINALITY")
+    return keys
+
+
+def scope_pages(number, scope, root, variant):
+    targets = slot_keys(number, scope, variant)
+    items = {}
+    for item in scope["inputs"]:
+        if number not in item.get("decks",[]):
+            continue
+        key = (item["subject"], item["role"])
+        if key in items or (key not in targets and not item.get("optional")):
+            raise ValueError("SLOT_MISMATCH")
+        if key not in targets:
+            targets.append(key)
+        items[key] = item
+    pages, used = [], set()
+    for subject,role in targets:
+        item = items.get((subject,role))
+        label = subject+" · "+role
+        ref = dict(role=label,exists=False,path="",assetTier="T01")
+        if item:
+            allowed = {"竞品实图":["T01"],"3A":["T03"],"3B":["T04"],"返样实拍":["T08"],"定帧":["T10"],
+                       "开盒":["T07","T09"],"闭盒":["T07","T09"],"内托剖面":["T07","T09"],
+                       "佩戴":["T06","T09"],"场景":["T06","T09"],"陈列":["T07","T09"]}
+            if role in allowed and item["tier"] not in allowed[role]:
+                raise ValueError("SLOT_TIER:"+label)
+            path = _resolve_safe_project_asset(item["path"],root)
+            dims = probe_image_size(path) if path else None
+            if not dims or item["sha256"] in used or sha256_file(path)!=item["sha256"]:
+                raise ValueError("SLOT_ASSET:"+label)
+            used.add(item["sha256"])
+            ref.update(path=str(path),dimensions=dims,exists=True,assetTier=item["tier"],sourceId=item["id"])
+        pages.append(dict(layoutType="macro_gallery_pair",kicker="EVIDENCE / "+number,title=label,
+                          imageRefs=[ref],bullets=[item["caption"] if item else "待补 "+label],
+                          notesSource="批准素材索引" if item else "待补",provenance={"slot":label}))
+    return pages
+
 def build_slides_for_deck(
     canonical_deck: str,
     deck_bp: dict,
@@ -2610,7 +2707,7 @@ def build_slides_for_deck(
         gate_report_path=gate_report_path,
         pkg_gate_report=pkg_gate_report,
         pkg_gate_report_path=pkg_gate_report_path,
-        prototype_variant=prototype_variant,
+        prototype_variant=prototype_variant if canonical_deck == "3d-prototyping" else "production",
         as_of_date=as_of_date,
         mode=mode,
     )
@@ -2692,17 +2789,16 @@ def build_slides_for_deck(
         ]
 
     # Parse real competitors from BRIEF §2 or 01 stage summary (ZERO hardcoded 头部标杆 A)
-    comp_header_labels = {"竞品", "竞品品牌", "竞品角色", "竞品名称", "品牌", "品牌名称", "对标品牌"}
-    comp_rows: list[list[str]] = []
-    for raw in (sections.get("2", "")).splitlines():
-        if raw.strip().startswith("|") and not re.match(r"^\|[\s:\-|]+\|$", raw.strip()):
-            cols = [c.strip() for c in raw.strip().strip("|").split("|")]
-            if cols and cols[0].strip("`* ") not in comp_header_labels and len(cols) >= 4:
-                comp_rows.append(cols[:5] + ["[UNKNOWN]"] * max(0, 5 - len(cols)))
-    if not comp_rows and "01" in stage_summaries:
-        for trow in stage_summaries["01"].get("keyDataTableRows") or []:
-            if len(trow) >= 4:
-                comp_rows.append(trow[:5] + ["[UNKNOWN]"] * max(0, 5 - len(trow)))
+    scope = deck_bp.get("scope")
+    try:
+        table = [line.strip().strip("|").split("|") for line in sections.get("2","").splitlines() if line.strip().startswith("|")]
+        comp_rows = reconcile_competitors([[c.strip() for c in r] for r in table],
+                                          stage_summaries.get("01",{}).get("keyDataTableRows",[]))
+    except ValueError as exc:
+        missing_facts.append(str(exc))
+        comp_rows = []
+    if canonical_deck == "market-research" and (len({r[0] for r in comp_rows}) < 5 or any("[UNKNOWN]" in r for r in comp_rows)):
+        missing_facts.append("COMPETITOR_INCOMPLETE")
     has_real_comp_rows = bool(comp_rows)
     if not comp_rows:
         comp_rows = [
@@ -2711,12 +2807,11 @@ def build_slides_for_deck(
         ]
 
     families = parse_brief_families(sections, brief_skus, bom_budget=bom_budget, stage_summaries=stage_summaries)
+    if scope:
+        sku_family_map = scope["familyMap"]
+        families = list(dict.fromkeys(sku_family_map.values()))
     # Stage-curated real assets for dynamic visual expansion (P1-R06)
     s03_design_assets = _resolve_stage_assets_by_tiers(stage_summaries, project_root, ("03",), {"T03", "T04", "T05"})
-    s03_wear_assets = _resolve_stage_assets_by_tiers(stage_summaries, project_root, ("03",), {"T06"})
-    s04_sample_assets = _resolve_stage_assets_by_tiers(stage_summaries, project_root, ("04",), {"T08", "T09"})
-    s05_display_assets = _resolve_stage_assets_by_tiers(stage_summaries, project_root, ("05",), {"T07", "T06", "T09"})
-    s06_mkt_assets = _resolve_stage_assets_by_tiers(stage_summaries, project_root, ("06",), {"T06", "T09", "T10"})
 
     def _prov(files: list[str], secs: list[str], bindings: list[str] | None = None, tiers: list[str] | None = None) -> dict:
         return {
@@ -2760,7 +2855,7 @@ def build_slides_for_deck(
             {"layoutType": "cover_asymmetric", "kicker": en_kicker, "title": f"{col_title} · {zh_deck_title}", "subtitle": meta["positioning"], "bullets": [meta["category"], f"基准金价：{meta['goldBenchmark']}"], "notesSource": "COLLECTION_BRIEF §1", "provenance": _prov(src01, ["header", "§1"])},
             {"layoutType": "executive_summary", "kicker": "01 / R&D CHARTER", "title": "研发目标任务书与核心立项结论", "bullets": _or_unknown(s1, "stage01.conclusions"), "notesSource": "COLLECTION_BRIEF §1 + 01-market-research.md", "provenance": _prov(src01, ["§1", "## 汇报结论"])},
             {"layoutType": "two_column_cards", "kicker": "02 / SCOPE & CHANNEL", "title": "目标赛道定界与首发渠道策略", "columnTitles": ["赛道与定位", "首发渠道与节点"], "bullets": [f"赛道品类：{meta['category']}", f"定位声明：{meta['positioning']}", f"渠道节点：{meta['launchChannel']}", "依据阶段 01 实采口径定界"], "notesSource": "COLLECTION_BRIEF §1", "provenance": _prov(src01, ["§1"])},
-            {"layoutType": "kpi_metrics", "kicker": "03 / GOLD SENSITIVITY", "title": "当日基准金价与波动承受边界", "kpis": [{"value": meta["goldBenchmark"][:14], "label": "基准金价锚点", "note": "严禁混入品牌零售价"}, {"value": "±15%", "label": "金价压力测试", "note": "双向敏感度复核"}, {"value": s01_kpi3_val, "label": s01_kpi3_lbl, "note": s01_kpi3_note}], "bullets": [f"基准金价：{meta['goldBenchmark']}", f"首发渠道：{meta['launchChannel']}"], "notesSource": "COLLECTION_BRIEF §1", "provenance": _prov(src01, ["§1"], ["goldBenchmark"])},
+            {"layoutType": "kpi_metrics", "kicker": "03 / GOLD SENSITIVITY", "title": "当日基准金价与波动承受边界", "kpis": [{"value": meta["goldBenchmark"][:14], "label": "基准金价锚点", "note": "严禁混入品牌零售价"}, {"value": "±15%", "label": "规划测算范围", "note": "情景结果见02分册"}, {"value": s01_kpi3_val, "label": s01_kpi3_lbl, "note": s01_kpi3_note}], "bullets": [f"基准金价：{meta['goldBenchmark']}", f"首发渠道：{meta['launchChannel']}"], "notesSource": "COLLECTION_BRIEF §1", "provenance": _prov(src01, ["§1"], ["goldBenchmark"])},
         ]
         raw_slides.extend(_chunk_table_slides(
             {"layoutType": "comparison_table", "kicker": "04 / COMPETITORS", "title": "竞品材质成色、克重区间与价带拆解", "table": {"headers": ["竞品角色", "成色与克重", "主石配置", "零售价带", "核心差异空位"], "rows": comp_rows}, "bullets": _or_unknown(s2[:2], "stage01.competitors"), "notesSource": "COLLECTION_BRIEF §2", "provenance": _prov(src01, ["§2", "## 关键数据"])},
@@ -2769,7 +2864,7 @@ def build_slides_for_deck(
         raw_slides.extend([
             {"layoutType": "three_column_pillars", "kicker": "05 / CAPABILITY", "title": "自有资源与供应链承接能力盘点", "bullets": [*capability[:2], f"渠道承接：{meta['launchChannel']}"], "notesSource": "01-market-research.md", "provenance": _prov(src01, ["§1", "§2"])},
             {"layoutType": "two_column_cards", "kicker": "06 / JTBD & SOCIAL", "title": "核心客群画像与社媒意图实证", "columnTitles": ["客群待办任务", "社媒意图与规模"], "bullets": _or_unknown(s2, "stage01.jtbd_social"), "notesSource": "01-market-research.md", "provenance": _prov(src01, ["§2"])},
-            {"layoutType": "compliance_checklist", "kicker": "07 / IP CLEARANCE", "title": "外观侵权高维权禁区清零清单", "checkStatus": domain_gates["ip_clearance"]["status"], "bullets": ["高维权经典母形禁区已写入阶段 03 设计否决依据", "所有竞品外观差异化证据归档至 01-market-research/", "未补采数据一律标待补证严禁拍脑袋编造"], "notesSource": "COLLECTION_BRIEF §2", "provenance": _prov(src01, ["§2"])},
+            {"layoutType": "compliance_checklist", "kicker": "07 / IP CLEARANCE", "title": "外观近似点与检索范围", "checkStatus": domain_gates["ip_clearance"]["status"], "bullets": ["高维权经典母形禁区已写入阶段 03 设计否决依据", "所有竞品外观差异化证据归档至 01-market-research/", "未补采数据一律标待补证严禁拍脑袋编造"], "notesSource": "COLLECTION_BRIEF §2", "provenance": _prov(src01, ["§2"])},
             {"layoutType": "closing_signoff", "kicker": "DECISION GATE", "title": "阶段 01 立项拍板与下阶段契约", "bullets": (doc01.get("decisions")[:3] if (doc01 and doc01.get("decisions")) else ["确认研发目标任务书、赛道品类与首发渠道", "确认当日基准金价日期与外观侵权避雷清单"]), "notesSource": "HANDOFF.md", "provenance": _prov(src01, ["## 待决策项"])},
         ])
 
@@ -2785,11 +2880,11 @@ def build_slides_for_deck(
         ]
         _register_sku_rows_for_integrity(sku_table_rows)
         raw_slides.extend(_chunk_table_slides(
-            {"layoutType": "comparison_table", "kicker": "04 / SKU MATRIX", "title": "SKU 金字塔矩阵与单款 BOM 预算表", "table": {"headers": sku_table_headers, "rows": sku_table_rows}, "bullets": ["超 7 行自动续表分页，严禁缩字硬塞", "所有财务数据须与 bom-budget.json 对账一致"], "notesSource": "COLLECTION_BRIEF §4 + bom-budget.json", "provenance": _prov(src02, ["§4", "bom-budget.json"])},
+            {"layoutType": "comparison_table", "kicker": "04 / SKU MATRIX", "title": "SKU 金字塔矩阵与单款 BOM 预算表", "table": {"headers": sku_table_headers, "rows": sku_table_rows}, "bullets": ["逐款核对净重上限、售价和毛利率", "成本与预算差异须重新核算"], "notesSource": "COLLECTION_BRIEF §4 + bom-budget.json", "provenance": _prov(src02, ["§4", "bom-budget.json"])},
             max_rows=max_table_rows,
         ))
         raw_slides.extend([
-            {"layoutType": "compliance_checklist", "kicker": "05 / ANTI-PATTERNS", "title": "珠宝六大规划反模式清零核验", "checkStatus": domain_gates["planning_gate"]["status"], "bullets": ["先锁金重上限与 BOM 再出设计图，禁倒置流程", "配石规格与通用链扣复用，控开模与备石周期", "已计入渠道扣点、退货改圈与国检证书周期"], "notesSource": "02-product-planning.md", "provenance": _prov(src02, ["§3", "§4"])},
+            {"layoutType": "compliance_checklist", "kicker": "05 / ANTI-PATTERNS", "title": "六项规划风险与核验记录", "checkStatus": domain_gates["planning_gate"]["status"], "bullets": ["先锁金重上限与 BOM 再出设计图，禁倒置流程", "配石规格与通用链扣复用，控开模与备石周期", "核对渠道扣点、退货改圈与国检证书周期"], "notesSource": "02-product-planning.md", "provenance": _prov(src02, ["§3", "§4"])},
             {"layoutType": "closing_signoff", "kicker": "PLANNING GATE", "title": "阶段 02 财务模型与 SKU 矩阵签字", "bullets": (doc02.get("decisions")[:3] if (doc02 and doc02.get("decisions")) else ["确认 SKU 矩阵、净重上限与盈利门禁", "冻结 bom-budget.json 移交阶段 03 产品设计"]), "notesSource": "HANDOFF.md", "provenance": _prov(src02, ["## 待决策项"])},
         ])
 
@@ -2805,10 +2900,10 @@ def build_slides_for_deck(
         for f_idx, fam in enumerate(families or ["[UNKNOWN]"], 1):
             fam_rows = [r for r in sku_table_rows if r and sku_family_map.get(r[0]) == fam]
             if not fam_rows:
-                if len(families) <= 1 or f_idx == 1:
-                    fam_rows = list(sku_table_rows)
-                else:
-                    fam_rows = [r for r in sku_table_rows if r and (fam in str(r[1]) or fam in str(r[0]))] or list(sku_table_rows)
+                missing_facts.append("FAMILY_MAPPING:" + fam)
+                raw_slides.append(dict(layoutType="macro_gallery_pair",kicker="FAMILY / DESIGN",title=fam+" · 母题与比例待核",imageRefs=[dict(role=role,exists=False,path="",assetTier="T03") for role in ("母题演变","比例线稿")],bullets=["按款补签后归入矩阵"],notesSource="§5",provenance=_prov(src03,["§5"])))
+                raw_slides.append(dict(layoutType="executive_summary",kicker="FAMILY",title=fam+" · 款号映射待补",bullets=["待核家族与款号"],notesSource="§4",provenance=_prov(src03,["§4"])))
+                continue
             fam_sku = fam_rows[0][0] if (fam_rows and fam_rows[0][0] != "[UNKNOWN]") else sku_code
             fam_alloy = fam_rows[0][2] if (fam_rows and len(fam_rows[0]) > 2 and fam_rows[0][2] != "[UNKNOWN]") else alloy_val
             raw_slides.append(
@@ -2828,18 +2923,6 @@ def build_slides_for_deck(
             raw_slides.append(
                 {"layoutType": "two_column_cards", "kicker": f"FAMILY {f_idx:02d} / 主推款与工艺细节", "title": f"{fam} 主推款 3A 母图与 3B 工艺细节", "columnTitles": ["主推款母形与 3A", "工艺细节与 3B 标注"], "bullets": [f"代表款号：{fam_sku}（材质 {fam_alloy}）", f"{spec_col_hdr}：{spec_col_val}" if tech_pack else f"设计规则：{s5[0] if s5 else '[UNKNOWN]'}", f"最小壁厚 {min_wall_val}" if tech_pack else "严格遵循 0.05mm 三视图叠标规范", "严禁简笔画替代 3A 正交高清母图"], "notesSource": "03-design/tech_drawings", "provenance": _prov(src03, ["§5"], tiers=["T03", "T04"])}
             )
-            # Dynamic curated 3A/3B visual showcase when stage 03 MD declares >=2 real T03/T04 assets
-            if f_idx == 1 and len(s03_design_assets) >= 2:
-                raw_slides.append(
-                    {"layoutType": "macro_gallery_pair", "kicker": f"FAMILY {f_idx:02d} / 3A & 3B ASSETS", "title": f"{fam} 精选 3A 母图与 3B 三视图对照", "imageRefs": s03_design_assets[:3], "bullets": [f"精选资产：{s03_design_assets[0]['role']} ({s03_design_assets[0]['assetTier']})", f"工程对照：{s03_design_assets[1]['role']} ({s03_design_assets[1]['assetTier']})"], "notesSource": "03-product-design.md ## 精选素材", "provenance": _prov(src03, ["## 精选素材"], tiers=[a["assetTier"] for a in s03_design_assets[:3]])}
-                )
-            raw_slides.append(
-                {"layoutType": "three_column_pillars", "kicker": f"FAMILY {f_idx:02d} / 佩戴与套系", "title": f"{fam} 佩戴人体工学与套系搭配", "bullets": [ergo_bullet if tech_pack else "佩戴红线：内壁倒角 >=0.20mm 且符合品类人机上限", "宝石安全：软石/热敏石严禁露边高爪与蜡镶", f"套系延展：{fam} 跨品类扣件与石径统一复用"], "notesSource": "03-product-design.md", "provenance": _prov(src03, ["§5"], tiers=["T06"])}
-            )
-            if f_idx == 1 and len(s03_wear_assets) >= 2:
-                raw_slides.append(
-                    {"layoutType": "macro_gallery_pair", "kicker": f"FAMILY {f_idx:02d} / WEARING", "title": f"{fam} 佩戴实景与套系搭配精选", "imageRefs": s03_wear_assets[:2], "bullets": [f"佩戴图：{s03_wear_assets[0]['role']} ({s03_wear_assets[0]['assetTier']})", f"套系图：{s03_wear_assets[1]['role']} ({s03_wear_assets[1]['assetTier']})"], "notesSource": "03-product-design.md ## 精选素材", "provenance": _prov(src03, ["## 精选素材"], tiers=[a["assetTier"] for a in s03_wear_assets[:2]])}
-                )
         raw_slides.extend([
             {"layoutType": "compliance_checklist", "kicker": "DESIGN GATE", "title": "镶嵌门禁、外观维权与打样清单核验", "checkStatus": domain_gates["design_gate"]["status"], "bullets": ["莫氏硬度 <7.0 宝石与热敏石镶嵌方式逐款核对", "外观维权禁区复筛清零，无撞脸风险", "工艺证据挂接 craft-standards-matrix.json 具名 ID"], "notesSource": "COLLECTION_BRIEF §5", "provenance": _prov(src03, ["§5"])},
             {"layoutType": "closing_signoff", "kicker": "SAMPLE GATE", "title": "阶段 03 设计母图与打样清单签字", "bullets": (doc03.get("decisions")[:3] if (doc03 and doc03.get("decisions")) else ["确认 3A 高清正交母图与 3B 0.05mm 三视图", "冻结首轮打样清单移交阶段 04 3D 预检起版"]), "notesSource": "HANDOFF.md", "provenance": _prov(src03, ["## 待决策项"])},
@@ -2853,11 +2936,11 @@ def build_slides_for_deck(
         mat_range = " → ".join(variant_cfg.get("maturityRange") or ["M1", "M2", "M3", "M4"])
         raw_slides = [
             {"layoutType": "cover_asymmetric", "kicker": f"{en_kicker} · {variant_label}", "title": f"{col_title} · {zh_deck_title}", "subtitle": f"{variant_label}（工程成熟度 {mat_range}）", "imageRefs": [hero_angle], "bullets": [f"核心代表款：{sku_code} | 材质：{alloy_val}", f"评审形态：{variant_label}"], "notesSource": "COLLECTION_BRIEF §6 + 01_hero_3q", "provenance": _prov(src04, ["§6"], tiers=[hero_angle["assetTier"]])},
-            {"layoutType": "executive_summary", "kicker": "01 / MATURITY & SCOPE", "title": f"{variant_label}与工程成熟度定位", "bullets": [f"当前评审态：{variant_label}（覆盖 {mat_range}）", f"代表款号：{sku_code}，净重上限 {max_wt_val}"] + _or_unknown(s6[:2], "stage04.conclusions"), "notesSource": "04-prototyping-review.md", "provenance": _prov(src04, ["§6", "## 汇报结论"])},
-            {"layoutType": "timeline_roadmap", "kicker": "02 / MATURITY M1-M7", "title": "七级工程成熟度推进与本轮验收门禁", "bullets": ["M1–M2：3A 设计母图与 3B 工程三视图冻结", "M3–M4：Blender 白模叠图与 L0 几何克重预检", "M5–M6：工厂 CAD 缩水放尺与蜡模/银版实测", "M7：大货工艺卡定型、国检复测与量产放行"], "notesSource": "ppt-deck-blueprints.json", "provenance": _prov(src04, ["§6"])},
+            {"layoutType": "executive_summary", "kicker": "01 / MATURITY & SCOPE", "title": f"{variant_label}与工程成熟度定位", "bullets": [f"当前评审态：{variant_label}（覆盖 {mat_range}）", f"代表款号：{sku_code}，净重上限 {max_wt_val}"] + ([audit_bullets[0], "量产须凭返样实测和独立签收"] if audit_eval["status"] != "VERIFIED_PASS" else _or_unknown(s6[:2], "stage04.conclusions")), "notesSource": "04-prototyping-review.md", "provenance": _prov(src04, ["§6", "## 汇报结论"])},
+            dict(layoutType="timeline_roadmap", kicker="02 / EVIDENCE",title="本版工程依据与待签事项",bullets=[variant_label, *audit_bullets[:2], "返样与量产须分签"],notesSource="04-prototyping-review.md",provenance=_prov(src04,["§6"])),
             {"layoutType": "comparison_table", "kicker": "03 / ENGINEERING SPEC", "title": "起版核心工程参数与打样清单核对", "table": {"headers": ["款号", "材质成色", "净重上限", "最小壁厚", spec_col_hdr], "rows": [[sku_code, alloy_val, max_wt_val, min_wall_val, spec_col_val]]}, "bullets": [ergo_bullet, "精度要求：所有尺寸精确至 0.05mm", "尺寸溯源：起版单 FACTORY_TECH_PACK.json"], "notesSource": "FACTORY_TECH_PACK.json", "provenance": _prov(src04, ["FACTORY_TECH_PACK.json"])},
             {"layoutType": "six_angle_grid", "kicker": "04 / 6-ANGLE STUDIO", "title": "Blender Cycles 六视角棚拍总览", "imageRefs": angles, "bullets": ["主视 3/4 + 五工程微距视角等比呈现，严禁拉伸"], "notesSource": "04-3d-cad/studio_renders", "provenance": _prov(src04, ["studio_renders"], tiers=[a["assetTier"] for a in angles])},
-            {"layoutType": "macro_gallery_pair", "kicker": "05 / MACRO AUDIT", "title": "仰视底托掏底与微距镶口结构核查", "imageRefs": [bottom_angle, macro_angle], "bullets": [f"承力最小壁厚实测值：{min_wall_val}（门禁 >=0.80mm）", "主石爪径 >=0.80mm，亭部与底托间隙 >=0.25mm"], "notesSource": "05_bottom_gallery + 06_macro_setting", "provenance": _prov(src04, ["studio_renders"], tiers=[bottom_angle["assetTier"], macro_angle["assetTier"]])},
+            {"layoutType": "macro_gallery_pair", "kicker": "05 / MACRO AUDIT", "title": "仰视底托掏底与微距镶口结构核查", "imageRefs": [bottom_angle, macro_angle], "bullets": [f"承力最小壁厚登记值：{min_wall_val}（门禁 >=0.80mm）", "主石爪径 >=0.80mm，亭部与底托间隙 >=0.25mm"], "notesSource": "05_bottom_gallery + 06_macro_setting", "provenance": _prov(src04, ["studio_renders"], tiers=[bottom_angle["assetTier"], macro_angle["assetTier"]])},
             {"layoutType": "three_column_pillars", "kicker": "06 / GEOMETRY AUDIT", "title": "几何预检实测结果与缺陷追踪", "bullets": audit_bullets, "notesSource": "blender_jewelry_audit.py", "provenance": _prov(src04, ["audit.json"])},
             {"layoutType": "kpi_metrics", "kicker": "07 / WEIGHT & BOM", "title": "净体积克重与 BOM 盈利三方对账", "kpis": [{"value": net_wt_val, "label": "预估/实测净重", "note": f"预算上限 {max_wt_val}"}, {"value": price_val, "label": price_label, "note": f"净体积 {vol_val}"}, {"value": profit_val, "label": profit_label, "note": bom_disp["profitNote"]}], "bullets": [f"净体积 {vol_val}，净重 {net_wt_val}（上限 {max_wt_val}）", f"{price_label} {price_val}，{profit_label} {profit_val}"], "notesSource": "jewelry_weight_bom.py", "provenance": _prov(src04, ["bom-budget.json", "FACTORY_TECH_PACK.json"], ["estimatedNetWeightG", bom_disp["pricingMode"]])},
         ]
@@ -2874,7 +2957,7 @@ def build_slides_for_deck(
                 {"layoutType": "two_column_cards", "kicker": "08 / V2 SAMPLE RETURN", "title": "样品回版实测偏差与试版闭环核验", "columnTitles": ["实物与理论偏差", "试戴复核与试版闭环"], "bullets": v2_bullets, "notesSource": "sample-return.json + 04-prototyping-review.md", "provenance": _prov(src04, ["§6", "sample-return.json"], tiers=["T08"] if v2_eval["t08Photos"] else [])}
             )
             if v2_eval["t08Photos"]:
-                t08_pair = v2_eval["t08Photos"][:2] if len(v2_eval["t08Photos"]) >= 2 else [v2_eval["t08Photos"][0], hero_angle]
+                t08_pair = v2_eval["t08Photos"][:2]
                 raw_slides.append(
                     {"layoutType": "macro_gallery_pair", "kicker": "08B / T08 SAMPLE PHOTOS", "title": "首版实物样品 T08 实拍与卡尺复核", "imageRefs": t08_pair, "bullets": [f"样品实拍 SKU {v2_eval['skuCode']} ({v2_eval['revision']}) 实测 {mw_txt}", f"佩戴复核：{v2_eval['wearTestSummary']}"], "notesSource": "04-prototyping-review.md + sample-return.json", "provenance": _prov(src04, ["sample-return.json"], tiers=[p["assetTier"] for p in t08_pair])}
                 )
@@ -2899,18 +2982,10 @@ def build_slides_for_deck(
             {"layoutType": "compliance_checklist", "kicker": "04 / GB COMPLIANCE", "title": "国标印记与挂牌合规核验", "checkStatus": domain_gates["gb_packaging"]["status"], "bullets": ["贵金属纯度印记与厂家代号符合 GB 11887", "主石规范名称与检测证书符合 GB/T 16552", "挂牌五要素实填清零未填占位"], "notesSource": "COLLECTION_BRIEF §7", "provenance": _prov(src056, ["§7"])},
             {"layoutType": "three_column_pillars", "kicker": "05 / RETAIL DISPLAY", "title": "终端平柜、立柜分层与橱窗陈列方案", "bullets": ["平柜摆位：主推/辅助/促销分区动线与道具尺寸", "立柜分层：高/中/低视线层级与灯箱视觉配比", "橱窗模拟图：过 <=25% 比例门禁与人工终签"], "notesSource": "05-vi-packaging/display", "provenance": _prov(src056, ["§7"], tiers=["T07"])},
         ]
-        if len(s05_display_assets) >= 2:
-            raw_slides.append(
-                {"layoutType": "macro_gallery_pair", "kicker": "05B / DISPLAY VISUALS", "title": "终端陈列与礼盒应用精选效果图", "imageRefs": s05_display_assets[:2], "bullets": [f"陈列图：{s05_display_assets[0]['role']} ({s05_display_assets[0]['assetTier']})", f"礼盒图：{s05_display_assets[1]['role']} ({s05_display_assets[1]['assetTier']})"], "notesSource": "05-vi-packaging.md ## 精选素材", "provenance": _prov(src056, ["## 精选素材"], tiers=[a["assetTier"] for a in s05_display_assets[:2]])}
-            )
         raw_slides.extend([
-            {"layoutType": "two_column_cards", "kicker": "06 / STORY & AD-LAW", "title": "主叙事故事文案与广告法合规审校", "columnTitles": ["已验证主叙事", "广告法与去 AI 腔"], "bullets": _or_unknown(s8[:2], "stage06.copy") + ["核心卖点 100% 溯源至 BRIEF 与起版单实测值", "须经 jewelry_gate_check.py --copy-context public_copy 复核"], "notesSource": "06-marketing-promotion.md", "provenance": _prov(src056, ["§8"])},
+            {"layoutType": "two_column_cards", "kicker": "06 / STORY & AD-LAW", "title": "主叙事故事文案与广告法合规审校", "columnTitles": ["主叙事依据", "广告法与去 AI 腔"], "bullets": _or_unknown(s8[:2], "stage06.copy") + ["逐条核对卖点与签版数据、实测记录", "须经 jewelry_gate_check.py --copy-context public_copy 复核"], "notesSource": "06-marketing-promotion.md", "provenance": _prov(src056, ["§8"])},
             {"layoutType": "timeline_roadmap", "kicker": "07 / NEW MEDIA", "title": "新媒体内容排期矩阵与素材分发", "bullets": ["预热期：3D 微距与工艺实证种草建立专业信任", "首发期：过审佩戴图、开箱仪式感与克重透明披露", "延续期：真实返图、达人测评与礼赠节点承接"], "notesSource": "06-marketing-promotion.md", "provenance": _prov(src056, ["§8"], tiers=["T06", "T10"])},
         ])
-        if len(s06_mkt_assets) >= 2:
-            raw_slides.append(
-                {"layoutType": "macro_gallery_pair", "kicker": "07B / CAMPAIGN VISUALS", "title": "佩戴应用与宣发成片定帧精选", "imageRefs": s06_mkt_assets[:2], "bullets": [f"主宣发图：{s06_mkt_assets[0]['role']} ({s06_mkt_assets[0]['assetTier']})", f"成片定帧：{s06_mkt_assets[1]['role']} ({s06_mkt_assets[1]['assetTier']})"], "notesSource": "06-marketing-promotion.md ## 精选素材", "provenance": _prov(src056, ["## 精选素材"], tiers=[a["assetTier"] for a in s06_mkt_assets[:2]])}
-            )
         raw_slides.extend([
             {"layoutType": "two_column_cards", "kicker": "08 / PR & UNLOCK", "title": "公关活动方案、媒体资料包与待解锁项", "columnTitles": ["公关与媒体资料包", "待解锁宣称隔离"], "bullets": ["公关活动：品鉴", "媒体资料包：中英文故事、棚拍与参数实证", "缺证宣称：全部转入备注待解锁清单，严禁上正文"], "notesSource": "COLLECTION_BRIEF §8", "provenance": _prov(src056, ["§8"])},
             {"layoutType": "closing_signoff", "kicker": "LAUNCH GATE", "title": "包材打样、终端陈列与宣发排期终审", "bullets": (doc06.get("decisions")[:3] if (doc06 and doc06.get("decisions")) else ["确认包装成本清单、国标挂牌与终端陈列道具打样", "终稿归集至 DELIVERABLES/03-给品牌与宣发包/ 与 04-视觉与视频资产包/"]), "notesSource": "HANDOFF.md", "provenance": _prov(src056, ["## 待决策项"])},
@@ -2926,11 +3001,7 @@ def build_slides_for_deck(
             # 01研发目标
             {"layoutType": "two_column_cards", "kicker": "CHAPTER 01 / 01研发目标", "title": "01研发目标：任务书、利润与周期边界", "columnTitles": ["研发任务目标", "资源与周期约束"], "bullets": _or_unknown(s1[:2], "ch01.rd_charter") + [f"基准金价：{meta['goldBenchmark']}", f"首发节点：{meta['launchChannel']}"], "chapterCode": "01", "notesSource": "COLLECTION_BRIEF §1", "provenance": _prov(src_all, ["§1"])},
         ]
-        # 02市场分析（唯一归属：竞品 + 外观维权禁区，支持续表不截断）
-        raw_slides.extend(_chunk_table_slides(
-            {"layoutType": "comparison_table", "kicker": "CHAPTER 02 / 02市场分析", "title": "02市场分析：竞品拆解与外观禁区清零", "table": {"headers": ["竞品角色", "成色与克重", "主石配置", "零售价带", "核心差异空位"], "rows": comp_rows}, "bullets": _or_unknown(s2[:2], "ch02.market"), "chapterCode": "02", "notesSource": "COLLECTION_BRIEF §2", "provenance": _prov(src_all, ["§2"])},
-            max_rows=max_table_rows,
-        ))
+        raw_slides.append(dict(layoutType="executive_summary",kicker="CHAPTER 02 / MARKET",title="市场结论与风险例外",chapterCode="02",bullets=_or_unknown(s2[:2],"market")+["详见01分册"],notesSource="01",provenance=_prov(src_all,["§2"])))
         # 03研发方向（唯一归属：定位哲学 + 固定/变化基因）
         raw_slides.append(
             {"layoutType": "three_column_pillars", "kicker": "CHAPTER 03 / 03研发方向", "title": "03研发方向：视觉哲学与母形基因规则", "bullets": [f"系列定位：{meta['positioning']}", f"视觉哲学：{meta['philosophy']}", f"家族延展：共 {len(families) or '[UNKNOWN]'} 个真实产品家族（{'、'.join(families[:3])}）"], "chapterCode": "03", "notesSource": "COLLECTION_BRIEF §3, §5", "provenance": _prov(src_all, ["§3", "§5"])}
@@ -2940,19 +3011,12 @@ def build_slides_for_deck(
             {"layoutType": "two_column_cards", "kicker": "CHAPTER 04 / 04产品设计", "title": "04产品设计：母图、三视图与人体工学", "columnTitles": ["设计母图与 3B 工程", "镶嵌与佩戴红线"], "bullets": _or_unknown(s5[:2], "ch04.design") + [f"最小壁厚 {min_wall_val}，{ergo_bullet}", "软石/热敏石严守镶嵌与冷镶红线"], "chapterCode": "04", "notesSource": "COLLECTION_BRIEF §5 + 03-product-design.md", "provenance": _prov(src_all, ["§5"], tiers=["T03", "T04"])}
         )
         if len(families) >= 2:
-            fam_bullets = [f"家族 {idx_f:02d}：{fm}（母形基因统一与品类延展）" for idx_f, fm in enumerate(families[:4], 1)]
-            raw_slides.append(
-                {"layoutType": "three_column_pillars", "kicker": "CHAPTER 04 / FAMILIES", "title": "04产品设计：多家族主推与品类延展", "bullets": fam_bullets[:3], "chapterCode": "04", "notesSource": "COLLECTION_BRIEF §5 + 03-product-design.md", "provenance": _prov(src_all, ["§5"])}
-            )
-        if len(s03_design_assets) >= 2:
-            raw_slides.append(
-                {"layoutType": "macro_gallery_pair", "kicker": "CHAPTER 04 / 3A & 3B", "title": "04产品设计：精选母图与三视图实证", "imageRefs": s03_design_assets[:3], "bullets": [f"精选母图：{s03_design_assets[0]['role']} ({s03_design_assets[0]['assetTier']})", f"工程三视图：{s03_design_assets[1]['role']} ({s03_design_assets[1]['assetTier']})"], "chapterCode": "04", "notesSource": "03-product-design.md ## 精选素材", "provenance": _prov(src_all, ["## 精选素材"], tiers=[a["assetTier"] for a in s03_design_assets[:3]])}
-            )
+            raw_slides.extend(_chunk_table_slides(dict(layoutType="comparison_table", kicker="CHAPTER 04 / FAMILIES",title="家族与设计索引",chapterCode="04",table={"headers":["家族","分册"],"rows":[[f,"03 产品设计"] for f in families]},bullets=[],notesSource="03",provenance=_prov(src_all,["§5"]))))
         # 05商品规划（唯一归属：SKU 金字塔 + BOM 财务模型，多 SKU 动态挂载续表）
         raw_slides.append(
             {"layoutType": "kpi_metrics", "kicker": "CHAPTER 05 / 05商品规划", "title": "05商品规划：SKU 矩阵与 BOM 盈利防线", "kpis": [{"value": net_wt_val, "label": "代表款净重", "note": f"预算上限 {max_wt_val}"}, {"value": price_val, "label": price_label, "note": f"SKU 数 {real_sku_cnt or len(sku_table_rows)}"}, {"value": profit_val, "label": profit_label, "note": bom_disp["profitNote"]}], "bullets": _or_unknown(s3[:2], "ch05.planning"), "chapterCode": "05", "notesSource": "COLLECTION_BRIEF §3–§4 + bom-budget.json", "provenance": _prov(src_all, ["§3", "§4", "bom-budget.json"])}
         )
-        if real_sku_cnt >= 2:
+        if real_sku_cnt >= 1:
             _register_sku_rows_for_integrity(sku_table_rows)
             raw_slides.extend(_chunk_table_slides(
                 {"layoutType": "comparison_table", "kicker": "CHAPTER 05 / SKU BUDGET", "title": "05商品规划：全系列 SKU 预算明细表", "table": {"headers": sku_table_headers, "rows": sku_table_rows}, "bullets": ["唯一归属第五章：全系列 SKU 克重与盈利预算对账"], "chapterCode": "05", "notesSource": "COLLECTION_BRIEF §4 + bom-budget.json", "provenance": _prov(src_all, ["§4", "bom-budget.json"])},
@@ -2961,36 +3025,55 @@ def build_slides_for_deck(
         # 06工艺验证（唯一归属：6 视角 + 微距审计 + M1-M7 + 工厂 CAD 边界 + 多主推/T08 实拍动态展开）
         raw_slides.extend([
             {"layoutType": "section_divider", "kicker": "CHAPTER 06 / 06工艺验证", "title": "06工艺验证：3D 预检与工厂起版边界", "subtitle": "六视角棚拍、微距底托审计与七级工程成熟度核验", "bullets": [f"代表款：{sku_code}（{alloy_val}）"], "chapterCode": "06", "notesSource": "COLLECTION_BRIEF §6", "provenance": _prov(src_all, ["§6"])},
-            {"layoutType": "six_angle_grid", "kicker": "CHAPTER 06 / 6-ANGLE 3D", "title": "06工艺验证：核心款六视角棚拍总览", "imageRefs": angles, "bullets": [f"核心款 {sku_code} 六视角等比呈现，严禁拉伸变形"], "chapterCode": "06", "notesSource": "04-3d-cad/studio_renders", "provenance": _prov(src_all, ["studio_renders"], tiers=[a["assetTier"] for a in angles])},
-            {"layoutType": "macro_gallery_pair", "kicker": "CHAPTER 06 / MACRO AUDIT", "title": "06工艺验证：底托微距、审计与工厂边界", "imageRefs": [bottom_angle, macro_angle], "bullets": audit_bullets[:2], "chapterCode": "06", "notesSource": "05_bottom_gallery + 06_macro_setting + audit.json", "provenance": _prov(src_all, ["studio_renders", "audit.json"], tiers=[bottom_angle["assetTier"], macro_angle["assetTier"]])},
+            dict(layoutType="executive_summary",kicker="CHAPTER 06 / RISK",title="实测偏差与工艺风险",chapterCode="06",bullets=audit_bullets[:2]+["证据详见04分册"],notesSource="04",provenance=_prov(src_all,["§6"]))
         ])
-        if len(s04_sample_assets) >= 2:
-            raw_slides.append(
-                {"layoutType": "macro_gallery_pair", "kicker": "CHAPTER 06 / SAMPLE RETURN", "title": "06工艺验证：获批样品 T08 实拍复核", "imageRefs": s04_sample_assets[:2], "bullets": [f"样品实拍：{s04_sample_assets[0]['role']} ({s04_sample_assets[0]['assetTier']})", f"获批主推款：{', '.join(hero_skus[:3]) or sku_code}"], "chapterCode": "06", "notesSource": "04-prototyping-review.md ## 精选素材", "provenance": _prov(src_all, ["## 精选素材"], tiers=[a["assetTier"] for a in s04_sample_assets[:2]])}
-            )
         # 07VI包装终端（唯一归属：VI 色板字体 + 包装公差 + 国标印记 + 终端陈列）
         raw_slides.extend([
             {"layoutType": "vi_palette_board", "kicker": "CHAPTER 07 / 07VI包装终端", "title": "07VI包装终端：色板字阶与品牌识别", "bullets": _or_unknown(s7[:3], "ch07.vi"), "chapterCode": "07", "notesSource": "COLLECTION_BRIEF §7 + 05-vi-packaging.md", "provenance": _prov(src_all, ["§7"])},
             {"layoutType": "comparison_table", "kicker": "CHAPTER 07 / PACKAGING & GB", "title": "07VI包装终端：包装公差、国标与陈列", "table": {"headers": ["组件", "结构公差与材质", "印后与国标门禁", "实测状态"], "rows": pkg_rows}, "bullets": ["涵盖平柜摆位/立柜分层/橱窗模拟与 GB 11887/16552 挂牌"], "chapterCode": "07", "notesSource": "packaging-spec.json + 05-vi-packaging/display", "provenance": _prov(src_all, ["§7", "packaging-spec.json"], tiers=["T07"])},
         ])
-        if len(s05_display_assets) >= 2:
-            raw_slides.append(
-                {"layoutType": "macro_gallery_pair", "kicker": "CHAPTER 07 / DISPLAY", "title": "07VI包装终端：礼盒与终端陈列精选", "imageRefs": s05_display_assets[:2], "bullets": [f"陈列模拟：{s05_display_assets[0]['role']} ({s05_display_assets[0]['assetTier']})", f"礼盒实景：{s05_display_assets[1]['role']} ({s05_display_assets[1]['assetTier']})"], "chapterCode": "07", "notesSource": "05-vi-packaging.md ## 精选素材", "provenance": _prov(src_all, ["## 精选素材"], tiers=[a["assetTier"] for a in s05_display_assets[:2]])}
-            )
         # 08上市推广（唯一归属：主叙事 + 广告法 0 禁词 + 新媒体排期 + PR 资料包）
         raw_slides.append(
             {"layoutType": "timeline_roadmap", "kicker": "CHAPTER 08 / 08上市推广", "title": "08上市推广：主叙事、社媒排期与公关", "bullets": _or_unknown(s8[:2], "ch08.marketing") + ["预热/首发/延续三段新媒体矩阵与公关资料包", "全量对外文案须过广告法 0 禁词与去 AI 腔审校"], "chapterCode": "08", "notesSource": "COLLECTION_BRIEF §8 + 06-marketing-promotion.md", "provenance": _prov(src_all, ["§8"], tiers=["T06", "T10"])}
         )
-        if len(s06_mkt_assets) >= 2:
-            raw_slides.append(
-                {"layoutType": "macro_gallery_pair", "kicker": "CHAPTER 08 / CAMPAIGN", "title": "08上市推广：佩戴应用与成片定帧精选", "imageRefs": s06_mkt_assets[:2], "bullets": [f"应用图：{s06_mkt_assets[0]['role']} ({s06_mkt_assets[0]['assetTier']})", f"成片定帧：{s06_mkt_assets[1]['role']} ({s06_mkt_assets[1]['assetTier']})"], "chapterCode": "08", "notesSource": "06-marketing-promotion.md ## 精选素材", "provenance": _prov(src_all, ["## 精选素材"], tiers=[a["assetTier"] for a in s06_mkt_assets[:2]])}
-            )
         # 09实施计划与决策 + 封底
         raw_slides.extend([
-            {"layoutType": "compliance_checklist", "kicker": "CHAPTER 09 / 09实施计划与决策", "title": "09实施计划与决策：风险台账与闭环项", "checkStatus": domain_gates["master_closure"]["status"], "bullets": ["已严格剔除 10 类过程噪音（日志/废稿/白模过程/失真图等）", "全部待解锁宣称与试版项仅在此章台账与备注统一追踪", "四大交付包齐备且经 jewelry_media_audit.py --formal-deliverables 核验"], "chapterCode": "09", "notesSource": "COLLECTION_BRIEF §1–§8 + HANDOFF.md", "provenance": _prov(src_all, ["§1–§8"])},
+            {"layoutType": "compliance_checklist", "kicker": "CHAPTER 09 / 09实施计划与决策", "title": "09实施计划与决策：风险台账与闭环项", "checkStatus": domain_gates["master_closure"]["status"], "bullets": ["核对 10 类过程材料的排除记录", "全部待解锁宣称与试版项仅在此章台账与备注统一追踪", "四大交付包须单独核验，以签收记录为准"], "chapterCode": "09", "notesSource": "COLLECTION_BRIEF §1–§8 + HANDOFF.md", "provenance": _prov(src_all, ["§1–§8"])},
             {"layoutType": "closing_signoff", "kicker": "CLOSING / 封底", "title": "封底：全案终审拍板与上市放行签字", "bullets": ["确认九章总方案、单款财务盈利与首版打样/包材/宣发排期", "批准四大终稿交付包归集发布"], "chapterCode": "CLOSING", "notesSource": "HANDOFF.md", "provenance": _prov(src_all, ["HANDOFF.md"])},
         ])
 
+    if scope:
+        number = f"{deck_bp['order']:02d}"
+        if number in ("02","06"):
+            rows = []
+            for gate in scope["gates"]:
+                if gate["stage"] != "02":
+                    continue
+                for size in gate.get("sizes",[]):
+                    rows.append([gate["sku"],str(size.get("sizeMm","[UNKNOWN]")),str(size.get("unit","[UNKNOWN]")),
+                                 str(size.get("netG","[UNKNOWN]")),str(size.get("craftCost","[UNKNOWN]")),
+                                 str(size.get("retailFee","[UNKNOWN]")),str(size.get("polishLoss","[UNKNOWN]")),str(size.get("castLoss","[UNKNOWN]"))])
+            if rows:
+                _register_sku_rows_for_integrity(rows)
+                pos = next((i for i,r in enumerate(raw_slides) if r.get("chapterCode")=="06"),len(raw_slides)-2)
+                raw_slides[pos:pos] = _chunk_table_slides(dict(layoutType="comparison_table",kicker="SIZE / COST",title="尺寸与工费损耗明细",chapterCode="05",table={"headers":["款号","尺寸mm","单位","净重g","加工元","零售工费","抛损率","铸损率"],"rows":rows},bullets=[],notesSource="02",provenance={"stage":"02"}))
+            else:
+                missing_facts.append("SLOT_SIZE_COST")
+        if len(scope["modules"]) < 7:
+            raw_slides[0]["subtitle"] = "部分交付 " + "、".join(scope["modules"]) + " · 排除 " + "、".join(scope["excluded"])
+        try:
+            for page in scope_pages(number,scope,project_root,prototype_variant):
+                if not page["imageRefs"][0]["exists"]:
+                    missing_facts.append("SLOT_MISSING:"+page["title"])
+                if number=="06":
+                    chapter = "04" if "阵图" in page["title"] else "08" if any(t in page["title"] for t in ("佩戴","场景","定帧")) else "07"
+                    page["chapterCode"] = chapter
+                    pos = max(i for i,r in enumerate(raw_slides) if r.get("chapterCode")==chapter)+1
+                else:
+                    pos = len(raw_slides)-1
+                raw_slides.insert(pos,page)
+        except (KeyError,ValueError,TypeError,OSError) as exc:
+            missing_facts.append("SLOT_INVALID:"+str(exc))
     # Move the original reference before sanitization, numbering and hashing.
     cover = raw_slides[0]
     cover["layoutType"] = "cover_centered"
@@ -3518,6 +3601,7 @@ def _canonical_plan_payload(
                 "path": rpath,
                 "exists": bool(ref.get("exists")),
                 "assetTier": str(ref.get("assetTier") or ""),
+                "sourceId": str(ref.get("sourceId") or ""),
                 "sha256": ah.get(rpath, ""),
             })
         norm_slides.append({
@@ -3784,6 +3868,17 @@ def main() -> int:
     canonical_deck = normalize_deck_type(args.deck_type, blueprints)
     deck_bp = get_deck_blueprint(canonical_deck, blueprints)
 
+    scope_path = project_root / "_archive_and_scripts/control/project-scope.json"
+    handoff_path = project_root / "HANDOFF.md"
+    markers = brief_text + (handoff_path.read_text(encoding="utf-8") if handoff_path.is_file() else "")
+    if scope_path.exists() or scope_path.is_symlink() or re.search(r"scopeHash=[a-fA-F0-9]{64}", markers) or scope_path.parent.exists():
+        rc, checked, reason = _run_sibling_json(GATE_SCRIPT,["--scope-root",str(project_root)])
+        if rc or not checked or not checked.get("passed"):
+            parser.error(str((checked or {}).get("errors") or reason))
+        scope = checked["scope"]
+        if not any(item.get("deck") == f"{deck_bp['order']:02d}" for item in scope["deliverables"]):
+            parser.error("DECK_OUT_OF_SCOPE")
+        deck_bp = dict(deck_bp,scope=scope)
     # Load any present formal stage MD docs
     stage_summaries: dict[str, dict] = {}
     stage_doc_paths: list[Path] = []
@@ -3882,6 +3977,8 @@ def main() -> int:
 
     errors: list[str] = []
     warnings: list[str] = list(style_info.get("warnings") or [])
+    if args.mode == "final":
+        errors.extend("[FINAL_SLOT] "+x for x in missing_facts if x.startswith(("SLOT_","COMPETITOR_","FAMILY_MAPPING")))
     cap = deck_bp["suggestedSlideRange"][1]
     if len(slides) > cap:
         delta = "、".join(f"{row['slideNo']} {row['title']}" for row in slides[cap:])
@@ -3975,6 +4072,8 @@ def main() -> int:
             "vi-packaging-marketing": "gb_packaging",
             "master-proposal": "master_closure",
         }
+        if canonical_deck == "vi-packaging-marketing" and not domain_gates["marketing_gate"]["passed"]:
+            errors.append("[MARKETING_REQUIRED] 缺推广凭证")
         gkey = gate_key_by_deck.get(canonical_deck)
         if gkey and not domain_gates[gkey]["passed"]:
             detail_issues = domain_gates[gkey].get("issues") or []
@@ -3988,7 +4087,7 @@ def main() -> int:
         # Check required images for slides with visual slots
         missing_imgs = []
         for sl in slides:
-            if sl["layoutType"] in ("six_angle_grid", "macro_gallery_pair"):
+            if sl["layoutType"] in ("six_angle_grid", "macro_gallery_pair", "gallery_pair_continued"):
                 for ref in sl.get("imageRefs") or []:
                     if not ref.get("exists"):
                         missing_imgs.append(f"S{sl['slideNo']}:{ref.get('role', ref.get('path'))}")
@@ -4031,6 +4130,11 @@ def main() -> int:
                     asset_hashes[ap_str] = sha256_file(ap)
                     upstream_files.append(ap)
 
+    if scope_path.is_file():
+        approved = {str(project_root / x["path"]) for x in scope["inputs"] if x.get("decks") and f"{deck_bp['order']:02d}" in x["decks"]}
+        if set(asset_hashes) - approved:
+            errors.append("[UNAPPROVED_MEDIA] 不在本册授权清单")
+        upstream_files.extend([scope_path,handoff_path])
     if args.hero_review:
         try:
             review = json.loads(args.hero_review.read_text(encoding="utf-8"))
@@ -4097,7 +4201,7 @@ def main() -> int:
 
     passed = len(errors) == 0
     degraded = args.mode == "draft"
-    delivery_ready = bool(passed and (args.mode == "final") and not missing_facts and reconciliation["passed"] and prereq_ok)
+    delivery_ready = bool(build_state == "FINAL_APPROVED" and passed and (args.mode == "final") and not missing_facts and reconciliation["passed"] and prereq_ok)
 
     plan = {
         "schemaVersion": "1.0.0",

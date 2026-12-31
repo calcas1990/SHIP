@@ -37,7 +37,7 @@
   3. 涉及未公开全文的标准细则条款或热敏异形镶口结构。
 - **阶段流转与解冻闭环**：
   - **缺标直接阻断**：未标注 `[UNVERIFIED_NEEDS_BENCH_TEST]` 且无有效 `BENCH:` 试版号，将被 `jewelry_gate_check.py` 报 `BENCH_TEST_TAG_MISSING`（`exit 1`）硬阻断；
-  - **设计草案放行、量产开模前解冻**：阶段 03 允许带 `[UNVERIFIED_NEEDS_BENCH_TEST]` 提交老板与工厂评审；进入工厂开胶模/批量生产前，**必须经老板与起版师实测蜡模/银版签字**，将标注替换为 `BENCH:<试版单号>` 方可正式放行。
+  - 03及04预审可带 [UNVERIFIED_NEEDS_BENCH_TEST] 待试，量产前老板与起版师签同款同版蜡模/银版实测，以 BENCH:<试版单号> 销项。
 
 ## 5. L0 确定性校验命令（分层渐进，向后兼容）
 

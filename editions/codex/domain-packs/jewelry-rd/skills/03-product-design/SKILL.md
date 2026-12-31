@@ -5,7 +5,7 @@ description: "SHIP jewelry-rd 阶段 3：珠宝系列视觉哲学、母形 DNA �
 
 # 03 · 珠宝产品设计（Product Design）
 
-本技能归属 [jewelry-rd 领域包](../../README.md)，承接阶段 2 冻结的 SKU 与克重预算，负责冻结 [COLLECTION_BRIEF.md](../../templates/COLLECTION_BRIEF.md) 的 §5 及单款工程三视图规格。
+本技能归属 [jewelry-rd 领域包](../../README.md)，承接阶段 2 冻结的 SKU 与克重预算，提交算算冻结 [COLLECTION_BRIEF.md](../../templates/COLLECTION_BRIEF.md) 的 §5 及单款工程三视图规格。
 
 ## 触发边界与防误触发隔离
 - **正向触发**：系列设计哲学宣言、几何/自然母形提炼与款式族谱、主副石切工与镶嵌工艺选型（爪/包/微钉/卡镶/轨道）、佩戴人体工学与毫米级三视图标注、金属表面工艺分区。
@@ -17,8 +17,8 @@ description: "SHIP jewelry-rd 阶段 3：珠宝系列视觉哲学、母形 DNA �
 1. **立视觉哲学与母形 DNA（先道后器）**：先撰写简炼的系列形态哲学（空间留白、金属体量、棱线/弧面张力、光影节奏），提炼 1–2 个贯通全系列的母形截面或连接扣件，严守克制提纯，不做廉价元素堆砌。
 2. **基础几何拆解**：将每款首饰拆解为 2–3 个清晰可控的几何部件（如戒臂 + 花头底托 + 镶爪），便于阶段 4 Blender 参数化建模与工厂精修。
 3. **宝石物理属性与镶嵌结构匹配**：核查 [jewelry-materials.json](../../references/jewelry-materials.json) 中每种主副石的莫氏硬度、折射率与耐热性，逐一锁定镶嵌方式、镶口结构与安装工序（蜡镶 vs 铸后冷镶）。
-4. **3A · 高清正交效果图先行（硬禁简笔画）**：开工须已锁死 4 项前置（有无现成标杆、正面收边、背面实心/镂空、实际配石颗数），先冻结**系列固定特征与变化规则（跨品类延展基因）**并优先复用 `00-reference-readonly/selected_hero_refs/` 标杆控形，产出高清正交效果图作为唯一美学母图并签字；**严禁使用粗糙矢量简笔画或线框草图替代美学母图**。
-5. **3B · 效果图叠标 `0.05mm` 工程尺寸与打样清单**：直接在已签字的 3A 高清正交效果图上叠加正视/侧视/俯视/关键剖视尺寸（精确至 `0.05mm`），注明金属表面工艺分区（镜面抛光/拉丝/喷砂/锤纹/古法哑光）、倒角与国标印记预留区，并输出首轮**打样清单**。
+4. 3A 先锁标杆有无、正面收边、背面虚实与石数，签系列固定特征与变化规则。优先获准标杆，逐款签高清正交母图，禁简笔画或线框替代。另列母题、比例量点、阵图及查重截图。
+5. 3B 在同款签版3A叠正侧俯及关键剖视尺寸至0.05mm，列工艺分区、倒角、印记区和打样清单并签。§4差额交算算重开02复算。
 
 ## 珠宝硬门禁（一票否决项，对照 [engineering-gates.json](../../references/engineering-gates.json)）
 1. **莫氏硬度红线**：戒指、手链等高磕碰品类若采用莫氏硬度 `< 7.0` 宝石（珍珠、欧泊、绿松石、坦桑石、琥珀/珊瑚）或高脆性多裂隙祖母绿，**严禁露边高爪暴露镶**，必须改包镶/护边半包或转低磕碰品类（耳饰/吊坠）。
@@ -34,5 +34,5 @@ description: "SHIP jewelry-rd 阶段 3：珠宝系列视觉哲学、母形 DNA �
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 03 [--tech-pack FACTORY_TECH_PACK.json]`（起版单须填结构化 `productCategory`/`wearClass`/`settingMethod`/`settingStageCode`/`filletRadiusMm` 与爪径）；若改稿致预估克重或配石颗数偏离阶段 2 基线，立即运行 `python3 -B scripts/jewelry_weight_bom.py --delta-check ...` 复核（变动超 `±10%` 须重算毛利与建议零售价并重签）。
 - 正式底稿落盘 `03-design/03-product-design.md`（附固定 5 段汇报摘要），单款产物落盘 `03-design/<sku>/{sketches,concept_renders,tech_drawings}/`（见 [project-layout.md](../../references/project-layout.md)，废稿移入 `_archive_and_scripts/`）。
-- 刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），写明冻结三视图尺寸、配石口径与工艺禁区。
+- 交摘要由算算刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），写明冻结三视图尺寸、配石口径与工艺禁区。
 - 可选出片：设计稿冻结后调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「03-系列创意与产品设计方案」（`--deck-type product-design`，按真实产品家族展开）。

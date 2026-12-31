@@ -37,7 +37,7 @@
 | `preview`（快看锁版） | `BLENDER_EEVEE_NEXT` / `BLENDER_EEVEE`（自动探测）或低采 `CYCLES`（32 samples, 50% 缩放） | 秒级出 3 张关键帧静图与低采动效，用于锁构图、布光与起止姿态 |
 | `final`（精渲合片） | `CYCLES`（Metal GPU 优先 / `AgX Medium High Contrast` / `128–256 samples` + OIDN / `max_bounces=12` / `transmission_bounces=12`） | 全分辨率 450 帧 PNG 序列帧，经 `ffmpeg` 合成终版 `.mp4` |
 
-**⛔ 强制两段式锁版流程（严禁直接盲跑 450 帧精渲）**：
+**禁直跑450帧，分两段签锁**
 1. **Phase 1 · 3 关键帧 + 低采预览锁版**：先运行 `blender_video_reel.py --emit-blender-snippet --tier preview --keyframes-only`，输出自动隔离至 `<out_dir>/preview/keyframes/`（`0.0s`/`7.5s`/`15.0s` 三关键帧），且主构图包围盒合并 `COL_METAL_CAST + COL_FILIGREE_DECOR + COL_GEMS + 可见 COL_FINDINGS`，黑卡吸光旗板设 `visible_camera = False` 防环绕入镜穿帮。
-2. **Phase 2 · 全量 PNG 序列帧 + `ffmpeg` 合片**：拍板后切 `--tier final` 输出至独立目录 `<out_dir>/final/frame_%04d.png`，执行 `blender_video_reel.py --assemble-mp4`（合片前硬禁混入 `kf_*.png`、强制帧号自 `1` 连续无缺帧且非空、默认拒绝覆盖既有 `.mp4` 须传 `--overwrite`），再经 `jewelry_media_audit.py --video` 复核规格后归档。
+2. 复核场景、参数、关键帧和低采签名后切 `--tier final` 输出至独立目录 `<out_dir>/final/frame_%04d.png`，执行 `blender_video_reel.py --assemble-mp4`（合片前硬禁混入 `kf_*.png`、强制帧号自 `1` 连续无缺帧且非空、默认拒绝覆盖既有 `.mp4` 须传 `--overwrite`），再经 `jewelry_media_audit.py --video` 复核规格后归档。
 3. **工程纪律延续**：遵循 [blender-mcp-discipline.md](blender-mcp-discipline.md)，严禁调用 `orphans_purge()`，严禁留存 `.blend1`；仅静图项目设 `videoRequired=false` 可跳过 360° 视频。

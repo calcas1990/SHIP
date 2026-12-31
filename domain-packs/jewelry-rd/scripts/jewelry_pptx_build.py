@@ -158,6 +158,7 @@ def compute_plan_content_sha256(plan: dict, asset_hashes: dict[str, str] | None 
                 "path": rpath,
                 "exists": bool(ref.get("exists")),
                 "assetTier": str(ref.get("assetTier") or ""),
+                "sourceId": str(ref.get("sourceId") or ""),
                 "sha256": ah.get(rpath, ""),
             })
         norm_slides.append({
@@ -728,7 +729,7 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
                 text("topic", x, y+.83, step-.20, 2.14, label)
         elif lt in ("six_angle_grid", "macro_gallery_pair", "gallery_pair_continued"):
             imgs = sl.get("imageRefs") or []
-            count = 6 if lt == "six_angle_grid" else (3 if len(imgs)==3 else 2)
+            count = 6 if lt == "six_angle_grid" else (len(imgs) if len(imgs) in (1,3) else 2)
             cols, gap = min(count,3), 32/144
             width = (usable_w+gap)/cols-gap
             step = (4.05+gap)/(count//cols)
@@ -975,6 +976,13 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
     en_body = (typo.get("enBody") or ["Calibri"])[0]
 
     prs = Presentation()
+    # Do not ship the blank template's device-specific printer data or preview.
+    for rid, rel in list(prs.part.rels.items()):
+        if rel.reltype.endswith("/printerSettings"):
+            prs.part.drop_rel(rid)
+    for rel in list(prs.part.package.iter_rels()):
+        if rel.reltype.endswith("/thumbnail"):
+            prs.part.package.drop_rel(rel.rId)
     prs.slide_width = Inches(float(canvas["widthIn"]))
     prs.slide_height = Inches(float(canvas["heightIn"]))
     blank_layout = prs.slide_layouts[6]
@@ -1197,6 +1205,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run-placements", action="store_true", help="纯标准库预演全部图文落位")
     parser.add_argument("--dry-run-layouts", action="store_true", help="纯标准库预演全部页面差异化 DrawingML 版式、纯几何拓扑哈希与防溢出自检")
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
+    parser.add_argument("--verify-lock-only",action="store_true")
     return parser
 
 
@@ -1216,6 +1225,13 @@ def main() -> int:
                 print(f"  [HINT] {env_info['recommendedCommand']}")
         return 0
 
+    if args.verify_lock_only:
+        if not args.plan:
+            return 2
+        plan = json.loads(args.plan.read_text(encoding="utf-8"))
+        result = verify_preview_lock(plan,args.plan.resolve(),args.preview_lock)
+        print(json.dumps(result,ensure_ascii=False))
+        return 0 if result["passed"] else 1
     if args.dry_run_placements:
         if not args.plan:
             print("[ERROR] --dry-run-placements 需要传入 --plan", file=sys.stderr)
@@ -1429,7 +1445,7 @@ def main() -> int:
     res = build_native_pptx(plan, out_path, presets_cfg)
     verified_checks.append("native_pptx_render")
     degraded = bool(args.skip_preview_lock or res.get("whitespaceFrameCount", 0) > 0 or plan.get("mode") == "draft")
-    delivery_ready = bool(res["passed"] and not degraded and lock_verified and plan.get("mode") == "final")
+    delivery_ready = bool(plan.get("buildState") == "FINAL_APPROVED" and res["passed"] and not degraded and lock_verified and plan.get("mode") == "final")
     out_rep = {
         **res,
         "degraded": degraded,

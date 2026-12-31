@@ -16,10 +16,10 @@
 
 ## 2. 单一真相源（SSOT）与交接契约
 
-- **单一真相源**：每个系列项目维护唯一 [COLLECTION_BRIEF.md](templates/COLLECTION_BRIEF.md)，按 `01 → 06` 逐段冻结。下游只读上游冻结值；需突破克重、毛利、材质或外观禁区须人工签字并重开上游门禁。
-- **跨阶段 / 跨 AI 交接**：遵循 [HANDOFF.md](templates/HANDOFF.md)（严格 `<= 40 行`、对齐 SHIP 8 槽位契约 `< 1.5KB`），阶段末刷新并按需 `/compact` 或新开会话。
+- 算算独写 [COLLECTION_BRIEF.md](templates/COLLECTION_BRIEF.md) 冻结段及范围，角色交差异摘要，决策人签版。改金重、毛利、材质或禁区重开上游。
+- 算算独写 [HANDOFF.md](templates/HANDOFF.md) 八槽 ≤40行且≤1536B，按需 /compact。部分范围单验，不冒全案。
 - **工厂起版交接**：阶段 4 交付 [FACTORY_TECH_PACK.json](templates/FACTORY_TECH_PACK.json) 与 6 视角 Cycles 渲染图，严守 [Blender 与工厂 CAD 责任边界](references/factory-cad-boundary.md)。
-- **决策前置与循证纪律**：各阶段动工/消耗算力前按 [决策前置协议](references/decision-checkpoints.md) 抛出 2–4 题结构化选择题（已给全答案或授权直通走 Fast-Pass 回显）；工艺标准与极限参数严守 [循证工艺规范](references/evidence-grounding.md) 与 [工艺标准矩阵](references/craft-standards-matrix.json)。
+- **决策前置与循证纪律**：各阶段动工/消耗算力前按 [决策前置协议](references/decision-checkpoints.md) 只问未决项（已给全答案或授权直通走 Fast-Pass 回显）；工艺标准与极限参数严守 [循证工艺规范](references/evidence-grounding.md) 与 [工艺标准矩阵](references/craft-standards-matrix.json)。
 - **项目目录与存量接盘**：统一按 [项目目录与存量接盘规范](references/project-layout.md) 落盘至 `00..07`、`DELIVERABLES/` 与 `_archive_and_scripts/`，严禁保留 `.blend1`，老项目接盘先只读解包并签原稿冲突前置裁决表。
 
 ## 3. 确定性 L0 工具链（`--help` 黑盒先行，离线与原生边界如实界定）

@@ -12,7 +12,7 @@
 | `product-planning` | `02-系列商品规划与商业可行性方案.pptx`（S2 商业决策型） | `LOCKED-S2`；SKU 金字塔、上市波次与 BOM 对账 | `BRIEF §3–§4` + `02-product-planning/{02-product-planning.md,bom-budget.json}` |
 | `product-design` | `03-系列创意与产品设计方案.pptx`（S3 品牌展示型） | `LOCKED-S3`；按真实产品家族展开「主视觉→全款矩阵→主推款→工艺细节→佩戴→套系」 | `BRIEF §5` + `03-design/03-product-design.md` + `03-design/<sku>/` |
 | `3d-prototyping`（别名 `design-3d-proposal`） | `04-产品工程与起版评审方案.pptx`（S4 商业决策型） | `LOCKED-S4`；**V1 起版前评审 / V2 样品回版评审双态** + 7 级工程成熟度（`M1–M7`）+ 6 视角与微距审计 | `BRIEF §6` + `04-3d-cad/04-prototyping-review.md` + `FACTORY_TECH_PACK.json` + `audit.json` |
-| `vi-packaging-marketing`（别名 `packaging-marketing` / `collection-vi`） | `05-品牌体验与上市推广方案.pptx`（S5+S6 品牌展示型） | `LOCKED-S5/S6`；§7 冻结且明示中英文字体后启用 `L2_VI_OVERRIDE` | `BRIEF §5,§7,§8` + `05-vi-packaging/{05-vi-packaging.md,packaging/packaging-spec.json}` + `06-marketing/06-marketing-promotion.md` |
+| `vi-packaging-marketing`（别名 `packaging-marketing` / `collection-vi`） | `05-品牌体验与上市推广方案.pptx`（S5+S6 品牌展示型） | S5仅预览，正式S6双验；§7 冻结且明示中英文字体后启用 `L2_VI_OVERRIDE` | `BRIEF §5,§7,§8` + `05-vi-packaging/{05-vi-packaging.md,packaging/packaging-spec.json}` + `06-marketing/06-marketing-promotion.md` |
 | `master-proposal` | `06-系列研发与商业上市总方案.pptx`（九章全案收敛） | `LOCKED-S6`；严格按 `开篇摘要→01研发目标→02市场分析→03研发方向→04产品设计→05商品规划→06工艺验证→07VI包装终端→08上市推广→09实施计划与决策→封底` 编排，执行唯一归属去重与 10 类过程噪音剔除 | 全量冻结 `BRIEF §1–§8` + 6 阶段正式底稿 + `bom-budget.json` + `FACTORY_TECH_PACK.json` + `packaging-spec.json` |
 
 > 旧 4 份交付名（`01-市场调研报告.pptx` / `02-设计与起版提案.pptx` / `03-包装与推广方案.pptx` / `04-系列研发总方案.pptx`）仅通过 `legacyDeliverableSetMap` 向后兼容映射保留。
@@ -21,7 +21,7 @@
 
 - **正式底稿固定 5 段**：全部 6 阶段正式 `.md` 底稿须包含 `## 汇报结论`、`## 关键数据`、`## 精选素材`、`## 待决策项`、`## 证据来源`，供 `jewelry_deck_plan.py` 确定性解析并写入每页 `provenance`；缺数据在 `draft` 标 `[UNKNOWN]`，`final` 直接阻断，严禁硬编码假数或假全绿。
 - **10 级中文素材真实性分级（`T01`–`T10`）**：`T01 市场参考图` / `T02 灵感参考图` / `T03 设计母图` / `T04 工程三视图` / `T05 3D 精渲` / `T06 AI 应用效果图` / `T07 包装陈列模拟图` / `T08 样品实拍` / `T09 正式商品实拍` / `T10 视频成片`。
-- **3 种出片状态**：`内部评审版`（`--mode draft`，允许 `[UNKNOWN]` 与留白框，`deliveryReady=false`）/ `正式提案版`（`--mode final`）/ `最终批准版`（`--mode final` + 全案冻结 + 独立 `style-preview.lock.json` SHA-256 核验通过，`deliveryReady=true`）。
+- draft内部评审，final正式提案，全案冻结另签批准。按款分证据与演示，正式缺必选停。锁版及不降级QA后另验交付。
 
 ## 3. 画布、中文字号阶梯、MD 萃取三不搬与防溢出硬指标
 

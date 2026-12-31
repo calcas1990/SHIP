@@ -41,8 +41,8 @@
 
 所有任务包落盘在现有阶段素材子目录内（严禁新增项目根目录）：`05-vi-packaging/display/<job-id>/`、`06-marketing/wearing_shots/<job-id>/`、`06-marketing/scene_shots/<job-id>/`：
 
-- **固定目录内容**：`01-上传参考/`（参考图）、`02-网页提示词.md`（零 API 可直接粘贴网页提示词）、`03-人工回传/`（回传候选图）、`job.json`（元数据与人工审批）、`ratio-spec.json`（佩戴/陈列用）、`audit.json`（自动审计回执）。
+- **固定目录内容**：`01-上传参考/`（参考图）、`02-网页提示词.md`、`03-人工回传/`（回传候选图）、`job.json`（元数据与人工审批）、`ratio-spec.json`（佩戴/陈列用）、`audit.json`（自动审计回执）。
 - **六态状态机**：`WAITING_RETURN`（待回传）/ `RETURNED`（已回传待审）/ `AUDIT_FAILED`（自动门禁不通过）/ `REVIEW_REQUIRED`（机审过关待人工终签）/ `APPROVED`（机审+人工双通过）/ `SUPERSEDED`（已被新任务替代）。
-- **统一离线命令**：
-  - 批量扫描任务包：`python3 -B scripts/jewelry_media_audit.py --scan-jobs <project_root> [--require-all-approved] --json`（默认仅 `AUDIT_FAILED` 返 `exit 1`，`--require-all-approved` 结项强制非 `SUPERSEDED` 全 `APPROVED`）。
+- 核parentHash及用途授权：
+  - 批量扫描任务包：`python3 -B scripts/jewelry_media_audit.py --scan-jobs <project_root> [--require-all-approved] --json`，正式强制全批追到批准链尾。
   - 正式四大交付出口真核验：`python3 -B scripts/jewelry_media_audit.py --project-root <dir> --formal-deliverables [--brief COLLECTION_BRIEF.md] --json`。
