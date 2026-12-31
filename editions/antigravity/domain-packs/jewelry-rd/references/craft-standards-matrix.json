@@ -1,0 +1,396 @@
+{
+  "schemaVersion": "1.0.0",
+  "docType": "jewelry-craft-standards-matrix",
+  "lastVerifiedDate": "2026-12-30",
+  "description": "SHIP V1.0 jewelry-rd 循证工艺标准、黄金品类、8大表面工艺(含Blender PBR参考)、3层微镶极限与公开CAD铸造公差矩阵。密度与默认商业门禁分别外键引用 jewelry-materials.json 与 engineering-gates.json，杜绝双真相源漂移。",
+  "verificationLevels": {
+    "mandatory_national_standard": "中国强制性国家标准公开核心条款",
+    "industry_standard": "中国行业标准（QB/T 等）公开指标",
+    "group_standard": "中国行业/地方团体标准（T/CGA、T/SZS 等）公开指标",
+    "public_engineering_guideline": "权威机构/厂商公开工程指南（GIA/Santa Fe Symposium/Stuller/Cooksongold/Materialise）",
+    "industry_benchmark": "公开行业实测与制造经验区间（非强制标准，量产须工厂试版确认）",
+    "visual_render_reference": "仅用于 Blender 棚拍预检的 PBR 视觉渲染参考，非物理检验指标"
+  },
+  "standardsCatalog": [
+    {
+      "id": "STD-GB-11887-2012-A1",
+      "code": "GB 11887-2012（含第1号修改单）",
+      "title": "首饰 贵金属纯度的规定及命名方法",
+      "status": "现行有效（第1号修改单 2015-02-11 批准，2016-05-04 实施）",
+      "source_ref": "国家标准化管理委员会 GB 11887-2012 及第1号修改单公开公告",
+      "verification_level": "mandatory_national_standard",
+      "public_scope_note": "最高纯度统一命名为足金（>=990.0‰），取消千足金/万足金；产品名称仅含纯度+材料+宝石名称+首饰品种；具体999‰含量须按企标在名称之外明示且字号不大于名称",
+      "requires_bench_test": false,
+      "applicable_scenarios": ["全品类贵金属命名、钢印与标签合规审校"]
+    },
+    {
+      "id": "STD-QBT-5793-2024",
+      "code": "QB/T 5793-2024",
+      "title": "硬足金饰品",
+      "status": "现行有效（工信部 2024-10 发布，2025-05-01 实施）",
+      "source_ref": "工业和信息化部 QB/T 5793-2024《硬足金饰品》公告及全国首饰标委会/世界黄金协会公开解读",
+      "verification_level": "industry_standard",
+      "public_scope_note": "public_scope_only: 公开确认统一归口3D/5D/5G硬足金，纯度>=990.0‰、维氏硬度>=60 HV、有害元素符合GB 28480；未设定全品类统一强制壁厚；未获官方付费全文PDF，具体试验载荷与抽检细则须以正文或质检机构出具报告为准",
+      "requires_bench_test": false,
+      "applicable_scenarios": ["硬足金（电铸/熔炼）命名、硬度门槛与质检对标"]
+    },
+    {
+      "id": "STD-TCGA-017-2020",
+      "code": "T/CGA 017-2020",
+      "title": "硬足金饰品",
+      "status": "中国黄金协会团体标准（QB/T 5793-2024 前序团标）",
+      "source_ref": "中国黄金协会 T/CGA 017-2020《硬足金饰品》公开标准摘要",
+      "verification_level": "group_standard",
+      "public_scope_note": "public_scope_only: 公开摘要区分熔炼硬足金（>=60 HV）与电铸硬足金（>=85 HV）；未获全文PDF，细则验收走工厂试版或质检报告",
+      "requires_bench_test": false,
+      "applicable_scenarios": ["区分熔炼5G硬金与电铸3D/5D硬金的历史工艺对标"]
+    },
+    {
+      "id": "STD-TCGA-019-2021",
+      "code": "T/CGA 019-2021",
+      "title": "古法金饰品",
+      "status": "现行有效（中国黄金协会 2021-03-15 发布并实施）",
+      "source_ref": "中国黄金协会 T/CGA 019-2021《古法金饰品》公开标准信息与官方解读",
+      "verification_level": "group_standard",
+      "public_scope_note": "public_scope_only: 须采用>=2种中国传统金银细金工艺（搂胎/锤揲/花丝/錾刻/失蜡浇铸/修金/炸珠/烧蓝等）且呈现哑光砂面肌理；纯机器素金表面简单喷砂做旧不属古法金；未获全文PDF，非公开检验细则标[UNVERIFIED_NEEDS_BENCH_TEST]",
+      "requires_bench_test": false,
+      "applicable_scenarios": ["古法金工艺界定、新品策划与防虚假宣传审校"]
+    },
+    {
+      "id": "STD-TSZS-4033-2022",
+      "code": "T/SZS 4033-2022（前序 T/SZS 4033.1-2021）",
+      "title": "无氰电铸硬金饰品",
+      "status": "团体标准（深圳市深圳标准促进会）",
+      "source_ref": "深圳市深圳标准促进会 T/SZS 4033-2022 / T/SZS 4033.1-2021 公开标准信息（配套显微维氏硬度法 T/SZS 4018）",
+      "verification_level": "group_standard",
+      "public_scope_note": "public_scope_only: 实证纠偏——本标准全称为《无氰电铸硬金饰品》，面向无氰环保电铸工艺（3D/5D无氰电铸）而非5G熔炼黄金；公开维氏硬度门槛>=100 HV；未获全文PDF，镀层厚薄公差与耐蚀细则须以正文及工厂试版为准",
+      "requires_bench_test": true,
+      "applicable_scenarios": ["无氰环保电铸硬金（3D/5D）高硬度工艺对标与供应链验收"]
+    },
+    {
+      "id": "STD-GBT-16552-2017",
+      "code": "GB/T 16552-2017",
+      "title": "珠宝玉石 名称",
+      "status": "现行推荐性国家标准",
+      "source_ref": "全国珠宝玉石标准化技术委员会 GB/T 16552-2017 公开规范要点",
+      "verification_level": "industry_standard",
+      "public_scope_note": "规范天然宝石、合成/培育宝石及优化处理宝石的强制披露定名（如培育钻石不得模糊简写为钻石）",
+      "requires_bench_test": false,
+      "applicable_scenarios": ["阶段3/5/6 主副石规范定名、挂牌与广告合规"]
+    },
+    {
+      "id": "STD-GB-28480-2012",
+      "code": "GB 28480-2012",
+      "title": "饰品 有害元素限量的规定",
+      "status": "现行强制性国家标准",
+      "source_ref": "国家标准化管理委员会 GB 28480-2012 公开强制性安全要求",
+      "verification_level": "mandatory_national_standard",
+      "public_scope_note": "限定饰品中镍释放量及铅、镉、汞、铬等有害元素限量（含电镀/焊料与硬足金产品）",
+      "requires_bench_test": false,
+      "applicable_scenarios": ["全品类贴肤饰品与电铸/焊接工艺安全底线"]
+    }
+  ],
+  "goldCategories": [
+    {
+      "id": "GOLD-TRADITIONAL-AU999",
+      "name": "传统足金（软金）",
+      "metalRef": "Au999",
+      "hvRange": "25-35 HV（退火态典型值）",
+      "minWallGuidanceMm": "实心承力建议 >=0.90mm（见 jewelry-materials.json）；不建议薄壁空心，极易压扁变形",
+      "dewaxAndRepairRedline": "实心件可常规退火整形、激光或金焊无损修复；质软严禁细爪暴露镶硬宝石。",
+      "visualTrait": "纯正浓郁金黄光泽，镜面温润但日常佩戴易留划痕。",
+      "applicable_scenarios": ["实心素圈/经典传承金饰/按克保值主推", "禁用：细微钉群镶、超薄大中空件"],
+      "source_ref": "GB 11887-2012 + World Gold Council / Gold Bulletin 退火纯金维氏硬度公开数据",
+      "verification_level": "industry_benchmark",
+      "requires_bench_test": false
+    },
+    {
+      "id": "GOLD-ANCIENT-CRAFT",
+      "name": "古法金（传统细金工艺足金）",
+      "metalRef": "Au999",
+      "hvRange": "44-60 HV（传统手工/冷作实测常见；局部物理强化可更高）",
+      "minWallGuidanceMm": "实心/重工锻打件 >=0.80mm；厚壁中空手镯经验壁厚 0.20-0.40mm（安全下限 >=0.15-0.20mm 防轻碰凹陷）",
+      "dewaxAndRepairRedline": "须含>=2种传统细金工艺；中空件须预留隐蔽脱蜡/排气孔；焊修后须经手工修金或铜丝轮恢复哑光砂面肌理。",
+      "visualTrait": "温润哑光砂状肌理、无耀眼贼光、具宫廷手作厚重感。",
+      "applicable_scenarios": ["新中式厚壁/实心手镯、花丝錾刻吊坠、传世礼赠系列", "禁用：纯机器喷砂做旧冒充古法金"],
+      "source_ref": "T/CGA 019-2021《古法金饰品》公开摘要 + 行业实测硬度资料",
+      "verification_level": "group_standard",
+      "requires_bench_test": false
+    },
+    {
+      "id": "GOLD-ELECTROFORM-3D5D",
+      "name": "3D / 5D 电铸硬足金",
+      "metalRef": "Au999",
+      "overridesDefaultGate": true,
+      "hvRange": ">=60 HV（QB/T 5793-2024）；>=85 HV（T/CGA 017-2020）；无氰电铸 >=100 HV（T/SZS 4033-2022，实测常见 90-120 HV）",
+      "minWallGuidanceMm": "主流中空壳体壁厚 0.20-0.30mm；0.15mm 属极薄高风险件，量产前必须工厂试版评审",
+      "dewaxAndRepairRedline": "强制设计隐蔽脱蜡/流道孔；硬而脆，超限受压呈脆性凹陷开裂；高温退火/焊接会致晶粒重排永久失硬变软，且<0.25mm极易激光烧穿，重损通常不可无损修复。",
+      "visualTrait": "轻克重大体积强立体感，可做高光炫亮或分色哑光。",
+      "applicable_scenarios": ["轻克重大立体吊坠、转运珠、耳饰、低磕碰饰件", "禁用：高磕碰开口手镯受力段、需频繁改圈的素圈戒指"],
+      "source_ref": "QB/T 5793-2024 + T/CGA 017-2020 + T/SZS 4033-2022 公开指标 + 电铸薄壁工艺工程共识",
+      "verification_level": "industry_standard",
+      "requires_bench_test": true
+    },
+    {
+      "id": "GOLD-SMELTED-5G",
+      "name": "5G 熔炼硬足金",
+      "metalRef": "Au999",
+      "hvRange": ">=60 HV（QB/T 5793-2024 / T/CGA 017-2020；行业熔炼实测常见 60-110 HV，兼具韧性）",
+      "minWallGuidanceMm": "非中空电铸，结构承力件遵循 engineering-gates.json >=0.80mm（局部轻量化薄壁须工厂试版）",
+      "dewaxAndRepairRedline": "韧性优于电铸硬金，适合车花与时尚轻奢造型；局部高温重焊仍可能引起热影响区软化，复杂镶口须工厂试版验证抓石力。",
+      "visualTrait": "K金般锐利折面与镜面炫亮，兼具足金本色。",
+      "applicable_scenarios": ["高光时尚足金、轻奢链牌、车花闪亮几何款", "慎用：极细微钉群镶（须工厂试版验证爪持力）"],
+      "source_ref": "QB/T 5793-2024《硬足金饰品》+ T/CGA 017-2020《硬足金饰品》公开摘要",
+      "verification_level": "industry_standard",
+      "requires_bench_test": false
+    },
+    {
+      "id": "GOLD-18K-ALLOY",
+      "name": "18K 金（Au750 黄/玫瑰/白）",
+      "metalRef": "Au750-YG",
+      "gateRef": "engineeringLimits.minWallThicknessMm",
+      "hvRange": "黄金退火 130-150 HV / 铸态 130-160 HV（时效冷作 220-300+ HV）；镍白 160-200 HV；钯白 120-160 HV",
+      "minWallGuidanceMm": "遵循 engineering-gates.json 商业默认 >=0.80mm（戒臂底宽 >=1.60mm、底厚 >=1.20mm）",
+      "dewaxAndRepairRedline": "支持标准失蜡铸造、微镶、改圈与激光补焊；18K白金通常须镀铑（Rhodium），玫瑰金含铜须配无硫防氧化内衬。",
+      "visualTrait": "色泽多样（香槟金/玫瑰粉/冷冽铑白），高抛光镜面锐利耐磨。",
+      "applicable_scenarios": ["钻石/彩宝爪镶与微镶、细戒臂、日常高频佩戴全品类"],
+      "source_ref": "GB 11887-2012 + World Gold Council / Gold Bulletin / Santa Fe Symposium 18K 冶金公开数据",
+      "verification_level": "public_engineering_guideline",
+      "requires_bench_test": false
+    }
+  ],
+  "surfaceFinishes": [
+    {
+      "id": "SURF-ANCIENT-MATTE",
+      "name": "古法哑光（修金/手工砂面）",
+      "visualTrait": "温润丝绒漫反射、无耀眼贼光、细腻均匀砂状手作肌理",
+      "craftConstraints": "须按 T/CGA 019-2021 结合至少两种传统工艺；佩戴摩擦后高点易自然亮化形成包浆",
+      "blenderPbrHint": {
+        "metallic": 1.0,
+        "roughness": "0.32-0.42",
+        "anisotropic": 0.0,
+        "bump": "微高频 Noise（Scale 300-600, Strength 0.04-0.08）模拟细腻砂感"
+      },
+      "applicable_scenarios": ["古法足金主面、新中式厚重素面"],
+      "source_ref": "T/CGA 019-2021 公开外观肌理描述 + Blender Principled BSDF 物理渲染参考",
+      "verification_level": "visual_render_reference",
+      "requires_bench_test": false
+    },
+    {
+      "id": "SURF-BRUSHED-SATIN",
+      "name": "拉丝（直丝/旋丝/丝光）",
+      "visualTrait": "单向拉长丝绸高光，冷静克制的建筑静奢感",
+      "craftConstraints": "三视图须明确拉丝方向（环向/轴向）与高光倒角边界；翻新须重走拉丝轮",
+      "blenderPbrHint": {
+        "metallic": 1.0,
+        "roughness": "0.22-0.34",
+        "anisotropic": "0.65-0.80",
+        "bump": "单轴拉伸 Noise/Wave 细丝纹（Strength 0.03-0.06）配 UV 切向"
+      },
+      "applicable_scenarios": ["18K/Pt950 静奢素面、戒臂主面与镜面倒角双质感对比"],
+      "source_ref": "blender-mcp-discipline.md + 商业珠宝拉丝工艺共识",
+      "verification_level": "visual_render_reference",
+      "requires_bench_test": false
+    },
+    {
+      "id": "SURF-DIAMOND-CUT",
+      "name": "车花（钻石刀批花）",
+      "visualTrait": "锐利几何微刻面，转动时呈现类碎钻闪烁高光",
+      "craftConstraints": "建议基体硬度 >=60 HV（5G/3D硬金/18K效果佳），传统软足金易磨损变钝",
+      "blenderPbrHint": {
+        "metallic": 1.0,
+        "roughness": "0.03-0.07",
+        "anisotropic": 0.15,
+        "bump": "优先真实几何微切面/硬边倒角建模，辅以低强度锐利法线"
+      },
+      "applicable_scenarios": ["5G/18K 无钻闪亮款式、星芒/棱面切口点缀"],
+      "source_ref": "商业金饰钻石批花工艺共识 + Blender Principled BSDF 参考",
+      "verification_level": "visual_render_reference",
+      "requires_bench_test": false
+    },
+    {
+      "id": "SURF-SANDBLAST",
+      "name": "喷砂（粗砂/细砂）",
+      "visualTrait": "均匀细腻颗粒雾面，与镜面抛光形成强明暗反差",
+      "craftConstraints": "分色区须设计物理凹槽或明确分界棱防遮蔽溢边；单喷砂不可宣称古法金",
+      "blenderPbrHint": {
+        "metallic": 1.0,
+        "roughness": "0.38-0.50",
+        "anisotropic": 0.0,
+        "bump": "Voronoi/Noise 颗粒凹凸（Scale 450-900, Strength 0.06-0.12）"
+      },
+      "applicable_scenarios": ["双质感分色底槽、压低背景突出高光主母形"],
+      "source_ref": "商业表面喷砂分色工艺共识 + T/CGA 019-2021 工艺界定",
+      "verification_level": "visual_render_reference",
+      "requires_bench_test": false
+    },
+    {
+      "id": "SURF-FILIGREE",
+      "name": "花丝（累丝/掐丝）",
+      "visualTrait": "极细金丝编织镂空层次，兼具轻盈通透与宫廷精工感",
+      "craftConstraints": "手抽丝径常见 0.10-0.20mm（高温点焊约 800-900°C）；外部承力骨架仍须 >=0.65-0.80mm 防压塌",
+      "blenderPbrHint": {
+        "metallic": 1.0,
+        "roughness": "0.18-0.28",
+        "anisotropic": 0.25,
+        "bump": "采用曲线扫掠/双股拧丝实体建模，辅以缝隙 Ambient Occlusion 暗化"
+      },
+      "applicable_scenarios": ["非遗新中式吊坠、耳饰与护边花丝镶嵌", "慎用：无护框日常受力戒圈"],
+      "source_ref": "T/CGA 019-2021 细金工艺名录 + 传统花丝工艺公开工程资料",
+      "verification_level": "industry_benchmark",
+      "requires_bench_test": true
+    },
+    {
+      "id": "SURF-ENAMEL",
+      "name": "珐琅（高温烧蓝 / 低温冷珐琅）",
+      "visualTrait": "玻璃质浓郁釉色与清漆镜面通透感，金属胎框微高于釉面",
+      "craftConstraints": "高温烧蓝约 850°C 须 3-4 次点蓝回炉（单次 0.10-0.15mm），易致足金退火变软须后强化；低温树脂冷珐琅严禁冒充高温烧蓝",
+      "blenderPbrHint": {
+        "metallic": 0.0,
+        "roughness": "0.04-0.10",
+        "coatWeight": 1.0,
+        "coatRoughness": 0.03,
+        "ior": 1.52,
+        "bump": "釉面略低于金属胎框 0.05-0.10mm 并带边缘微凹液面弧"
+      },
+      "applicable_scenarios": ["新中式点彩、轻奢色彩焦点局部填釉", "严禁：与热敏宝石混烧"],
+      "source_ref": "T/CGA 019-2021 烧蓝工艺名录 + 珐琅点蓝工艺公开资料",
+      "verification_level": "industry_benchmark",
+      "requires_bench_test": true
+    },
+    {
+      "id": "SURF-CHASING-ENGRAVING",
+      "name": "錾刻（手工浮雕/阴刻）",
+      "visualTrait": "连续錾刀微光起伏，深浅自然过渡的手工浮雕阴影",
+      "craftConstraints": "金胎须留足厚度余量防凿穿（实心/厚壁 >=0.80mm 为宜），三视图须标注最深錾槽深度",
+      "blenderPbrHint": {
+        "metallic": 1.0,
+        "roughness": "0.24-0.36（凹槽暗化，高点微亮约 0.16）",
+        "anisotropic": 0.20,
+        "bump": "灰度雕刻高度图 Displacement/Bump + Cavity 节点驱动粗糙度变化"
+      },
+      "applicable_scenarios": ["古法金纹饰主面、个性化徽章/暗纹内壁雕刻"],
+      "source_ref": "T/CGA 019-2021 錾花/錾刻工艺名录 + Blender 物理渲染参考",
+      "verification_level": "visual_render_reference",
+      "requires_bench_test": false
+    },
+    {
+      "id": "SURF-GRANULATION",
+      "name": "炸珠（金珠粒化）",
+      "visualTrait": "规整圆润金珠阵列，呈现细腻点状星光与立体边缘层次",
+      "craftConstraints": "焊点须牢靠防刮脱，贴肤侧严禁外露锐利焊渣或割手毛刺",
+      "blenderPbrHint": {
+        "metallic": 1.0,
+        "roughness": "0.10-0.18",
+        "anisotropic": 0.0,
+        "bump": "实体微球阵列或 Geometry Nodes 沿曲线实例化，保留底座接触微阴影"
+      },
+      "applicable_scenarios": ["复古滚珠边、古法金珠装饰环、宝石外圈护珠"],
+      "source_ref": "T/CGA 019-2021 炸珠工艺名录 + Blender 物理渲染参考",
+      "verification_level": "visual_render_reference",
+      "requires_bench_test": false
+    }
+  ],
+  "microPaveTiers": [
+    {
+      "id": "PAVE-TIER-L1-EXTREME",
+      "tier": "L1 · 显微镜手工微镶极限（高定/表盘级）",
+      "meleeDiameterMm": "0.50-0.60",
+      "overridesDefaultGate": true,
+      "cadSeatHoleMm": "石径 + 0.05-0.08mm（0.60mm 石开孔约 0.65-0.68mm）",
+      "prongBeadMm": "0.35-0.40mm（低于商业默认 0.55mm 门禁，直接失蜡铸造极易断爪/缩孔）",
+      "minWebbingMm": 0.20,
+      "applicable_scenarios": ["高定珠宝与超细边微镶，常须铸后激光开位与高倍显微镜手工起钉", "严禁常规电商走量款直接失蜡量产"],
+      "source_ref": "GIA Melee/Micro-Pavé 公开指南 + 高级微镶 CAD 行业工程规范",
+      "verification_level": "industry_benchmark",
+      "requires_bench_test": true
+    },
+    {
+      "id": "PAVE-TIER-L2-COMMERCIAL",
+      "tier": "L2 · 商业量产安全下限（精细微镶）",
+      "meleeDiameterMm": "0.80-1.00",
+      "overridesDefaultGate": false,
+      "gateRef": "engineeringLimits.minPaveProngDiameterMm",
+      "cadSeatHoleMm": "石径 + 0.05-0.08mm（0.80mm->0.85mm；1.00mm->1.05-1.08mm）",
+      "prongBeadMm": "铸后 0.45-0.55mm（建议 CAD 铸前留 >=0.55mm 覆盖抛光损耗，对齐 engineering-gates.json）",
+      "minWebbingMm": "0.20-0.25",
+      "applicable_scenarios": ["18K/Pt950 精细排戒、光环围镶；须采购精确校准厘石（±0.02-0.05mm）防腰棱互撞"],
+      "source_ref": "GIA Bench Standards + Stuller/行业微镶 CAD 工程规范",
+      "verification_level": "public_engineering_guideline",
+      "requires_bench_test": false
+    },
+    {
+      "id": "PAVE-TIER-L3-STANDARD",
+      "tier": "L3 · 常规群镶（高良率稳定量产）",
+      "meleeDiameterMm": ">= 1.20",
+      "overridesDefaultGate": false,
+      "gateRef": "engineeringLimits.minPaveProngDiameterMm",
+      "cadSeatHoleMm": "石径 + 0.05-0.10mm（按切工比例微调）",
+      "prongBeadMm": "铸后 >=0.55-0.65mm（主石爪 >=0.80mm）",
+      "minWebbingMm": ">= 0.25",
+      "applicable_scenarios": ["日常耐磨排戒、核心走量爆款群镶，直铸良率最高且售后掉石率最低"],
+      "source_ref": "Stuller CAD Design Guidelines + SHIP engineering-gates.json",
+      "verification_level": "public_engineering_guideline",
+      "requires_bench_test": false
+    }
+  ],
+  "cadCastingTolerances": [
+    {
+      "id": "CAD-MIN-WALL-080",
+      "metric": "通用失蜡铸造最小壁厚",
+      "value": "0.80mm（银饰/非承力局部镂空可下探 0.60-0.65mm）",
+      "gateRef": "engineeringLimits.minWallThicknessMm",
+      "applicable_scenarios": ["失蜡铸造 18K/Pt950/Ag925/足金常规主体结构"],
+      "source_ref": "Materialise Precious Metals Design Guidelines (Au 0.8mm/Ag 0.6mm); Cooksongold Precious Metal 3D Printing Guidelines (0.8mm); Santa Fe Symposium (Tyler Teague: <0.60mm 高失效风险)",
+      "verification_level": "public_engineering_guideline",
+      "requires_bench_test": false
+    },
+    {
+      "id": "CAD-MIN-PRONG-CAST",
+      "metric": "最小铸后爪径（主石爪 / 微镶副钉）",
+      "value": "主石爪 >=0.80mm；商业微镶微钉 >=0.55mm（铸前应叠加抛光损耗放量）",
+      "gateRef": "engineeringLimits.minMainProngDiameterMm",
+      "applicable_scenarios": ["各类爪镶、共爪与微钉镶起版预检"],
+      "source_ref": "Stuller CAD Design Guidelines (0.80mm freestanding pin/wire); Cooksongold 3D Printing Guidelines (0.50mm absolute min claw); SHIP engineering-gates.json",
+      "verification_level": "public_engineering_guideline",
+      "requires_bench_test": false
+    },
+    {
+      "id": "CAD-POLISH-ALLOWANCE",
+      "metric": "执模与高光抛光损耗放量",
+      "value": "总厚放量 0.10-0.20mm（单面约 0.05-0.10mm），防抛光后击穿最小壁厚/爪径",
+      "applicable_scenarios": ["工厂 CAD 精修与高抛光表面起版放量复核"],
+      "source_ref": "Stuller CAD Design Guidelines; Santa Fe Symposium 表面精饰与铸件光洁度损耗论述",
+      "verification_level": "public_engineering_guideline",
+      "requires_bench_test": false
+    },
+    {
+      "id": "CAD-PRONG-SEAT-RATIO",
+      "metric": "腰棱车位咬合比例与毛坯爪高",
+      "value": "车槽深度不超过爪径总厚度的 25%；铸前毛坯爪高出腰棱 0.50-0.70mm 供压爪滚珠；边墙金属余量 >=0.50mm",
+      "applicable_scenarios": ["四爪/六爪主石托与密钉排镶边墙设计"],
+      "source_ref": "Stuller CAD Design Guidelines (25% max seat cut); GIA Bench/Pavé Guidelines (0.50mm border)",
+      "verification_level": "public_engineering_guideline",
+      "requires_bench_test": false
+    },
+    {
+      "id": "CAD-MELEE-SPACING",
+      "metric": "相邻钻距 / 钻座金属隔离壁（Webbing）",
+      "value": ">=0.20-0.25mm（防止车位撕裂与相邻宝石腰棱碰撞）",
+      "applicable_scenarios": ["排戒、光环与密钉群镶布局排石"],
+      "source_ref": "GIA Melee Calibration Guidelines + 微镶 CAD 行业工程规范",
+      "verification_level": "public_engineering_guideline",
+      "requires_bench_test": false
+    },
+    {
+      "id": "CAD-CULET-CLEARANCE",
+      "metric": "宝石底尖安全距（防撞托 & 防顶指）",
+      "value": "距金属底托 >=0.25mm（SHIP 审计硬门禁）；距戒圈内壁/手指表面 >=0.50mm；铸造线性缩水 1.5%-3.5% 归工厂 CAD 放尺",
+      "gateRef": "engineeringLimits.minGemPavilionClearanceMm",
+      "applicable_scenarios": ["主副石底托镂空与戒指内壁安全间距审计"],
+      "source_ref": "Stuller CAD Design Guidelines (0.50mm culet-to-finger clearance); Santa Fe Symposium 18K 铸造缩水研究; SHIP engineering-gates.json",
+      "verification_level": "public_engineering_guideline",
+      "requires_bench_test": false
+    }
+  ]
+}

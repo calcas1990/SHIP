@@ -6,11 +6,17 @@
 
 | 阶段 | 需加载的领域约束小节 | 配套确定性工具 |
 |---|---|---|
-| `06-ux` / `11-polish` | 第 2 节：Apple 原生与 Liquid Glass 视觉三档降级规范 | 同屏深浅色与无障碍开关对照 |
+| `06-ux` / `11-polish` | 第 2 节：UI 三段门禁、Apple 技能硬联动与 Liquid Glass 降级规范 | `personal-design-taste` + `ui-refinement` + `apple-design` + `macos-craft-auditor`（涉玻璃再加 `apple-liquid-glass`） |
 | `07-architecture` / `10-debug` | 第 3 节：高危底层系统边界 `/tmp` 离线探针清单 | `ship-builder` `/tmp` 独立 PoC 沙箱 |
 | `09-build` / `14-package` / `15-seal` | 第 4 节：纯 `arm64` 零硬链构建与无损 DMG 交付要点 | `python3 ../../scripts/ship_dmg_verify.py --help` |
 
-## 2. Apple 原生与 Liquid Glass 视觉降级三档规范（`06-ux` / `11-polish`）
+## 2. Apple 原生 UI 三段门禁、技能硬联动与 Liquid Glass 降级规范（`06-ux` / `09-build` / `11-polish`）
+
+0. **UI 三段门禁与本机技能硬联动（同步 `skills/ship/references/ui-gate.md`）**：
+   - ① `09-build` 先用原生极简占位界面跑通核心逻辑与数据流，核心未通前冻结样式美化；
+   - ② 进 UI 前必读 `personal-design-taste` 输出 **1 页视觉定调卡**，等用户拍板后再改界面；
+   - ③ `11-polish` 必调 `personal-design-taste` + `ui-refinement`，并叠加 `apple-design` + `macos-craft-auditor`（涉及 Liquid Glass / 透明折射层时再叠加 `apple-liquid-glass`）；本机未安装上述可选外部技能时按 `ui-gate.md` 内置三段门禁与自检清单执行；
+   - ④ 真机/运行态必查：明暗主题切换一致、最小窗口无截断重叠、空态/加载态/报错态完整、严禁原始 JSON 或机器日志裸露到界面；**最终视觉验收权归用户，AI 不得单方面宣称视觉通过**。
 
 1. **高留白与静默健康（Silent Healthy）基调**：界面优先服务内容焦点，正常运行时状态克制不打扰；严禁堆砌伪玻璃颗粒噪点、高饱和霓虹渐变或无功能意义的发光装饰。
 2. **原生材质 API 与三档降级状态机**：仅调用系统原生材质接口（SwiftUI / AppKit 原生 Glass 与 Material），严禁手写低性能离屏模糊滤镜，并强制提供三档可切换材质策略：

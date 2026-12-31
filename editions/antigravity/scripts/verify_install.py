@@ -141,6 +141,25 @@ def validate_static_bundle(bundle: Path) -> tuple[list[str], dict]:
         if p_obj.get("name") != "macos-swift" or p_obj.get("version") != "1.0.0":
             errors.append("[DOMAIN_PACK_META_INVALID] macos-swift/pack.json 名称或版本异常")
 
+    # Validate every optional domain pack dynamically
+    packs_dir = bundle / "domain-packs"
+    if packs_dir.is_dir():
+        for dp_dir in sorted(packs_dir.iterdir()):
+            if not dp_dir.is_dir() or dp_dir.name.startswith("."):
+                continue
+            dp_json = dp_dir / "pack.json"
+            dp_readme = dp_dir / "README.md"
+            if not (dp_json.is_file() and dp_readme.is_file()):
+                errors.append(f"[DOMAIN_PACK_INCOMPLETE] 领域包 {dp_dir.name} 缺少 pack.json 或 README.md")
+                continue
+            try:
+                dp_meta = json.loads(dp_json.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                errors.append(f"[DOMAIN_PACK_JSON_INVALID] {dp_dir.name}/pack.json 解析失败：{exc}")
+                continue
+            if dp_meta.get("name") != dp_dir.name or dp_meta.get("version") != "1.0.0" or dp_meta.get("kind") != "domain-pack":
+                errors.append(f"[DOMAIN_PACK_META_INVALID] {dp_dir.name}/pack.json 元数据异常")
+
     # 4. Check Antigravity plugin.json & .agents/
     pjson_path = bundle / "plugin.json"
     if pjson_path.is_file():

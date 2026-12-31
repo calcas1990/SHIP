@@ -1,0 +1,34 @@
+---
+name: jewelry-collection-vi-packaging
+description: "SHIP jewelry-rd 阶段 5：珠宝系列视觉哲学与 VI 规范、首饰包装套件结构公差、防氧化内衬、印刷印后工艺与国标印记标签合规。仅用于珠宝品牌与包装交付；严禁用于软件 App Icon/Dock 图标、Web 设计系统或单纯视频分镜。"
+---
+
+# 05 · 系列 VI 与包装（Collection VI & Packaging）
+
+本技能归属 [jewelry-rd 领域包](../../README.md)，承接阶段 4 实测外廓尺寸与主视觉渲染，负责冻结 [COLLECTION_BRIEF.md](../../templates/COLLECTION_BRIEF.md) 的 §7。
+
+## 触发边界与防误触发隔离
+- **正向触发**：珠宝系列视觉哲学宣言、主辅色板（HEX/RGB/CMYK/Pantone）与中英文字体规范、首饰盒/内衬/手提袋/绒布袋/保养卡/质保卡结构与印后工艺、国标贵金属印记与挂牌合规。
+- **负向排除**：软件 App Icon / 16–1024px Dock 图标（归口 SHIP 软件 `05-brand`）、Web 前端 `DESIGN.md`、软件 UI 组件配色。
+- **决策前置**：定色板与包装结构前先按 [decision-checkpoints.md](../../references/decision-checkpoints.md) §05 确认包装成本上限、印后工艺与是否联动批量出图（已全给或授权直通则 Fast-Pass 回显）。
+- **可选本机联动**：若本机已安装 `personal-design-taste` 或 `jewelry-vi-workflow`（批量应用图与双语提案 PPT），获用户授权后可联动调用；未安装时按本卡独立闭环。
+
+## 四步 VI 与包装骨架
+1. **系列中英文命名释义与视觉哲学**：确立系列**中英文名称及释义**与母形一致的视觉哲学宣言，遵循“90% 材质触感与负空间留白、10% 极简识别字”的高级珠宝克制原则，禁止满版堆叠花纹与促销感元素。
+2. **色板、字体与终端陈列效果图**：明确主色/中性色/金属强调色的屏幕值（HEX/RGB）与印刷值（CMYK + Pantone 专色号）、中英文主字体与兜底字体，并同步产出**终端平柜摆位 / 立柜分层 / 橱窗效果图**。
+3. **包装套件结构与印后工艺表**：基于阶段 4 `FACTORY_TECH_PACK.json` 实测最大外廓尺寸设计外盒、内衬托、丝带/手提袋、擦银布/防氧化袋、保养卡与质保卡，逐项写清纸张克重、灰板厚度、刀版出血与印后工艺。
+4. **国标印记与挂牌/合格证规范**：起草可直接打样的钢印内容、挂牌与质保卡合规文案，并回写包装单套成本复核总 BOM。
+
+## 珠宝硬门禁（一票否决项，对照 [engineering-gates.json](../../references/engineering-gates.json)）
+1. **包装结构公差红线**：内衬槽位须比阶段 4 最大外廓预留 `+2.0mm` 至 `+5.0mm` 空间，盒盖内净高须满足 `最大冠高 + 4.0mm`（严禁合盖压损主石或链扣）。
+2. **防氧化材质红线**：凡含 `Ag925`、`Au750-RG`、`Au585` 等易氧化/易硫化材质（见 [jewelry-materials.json](../../references/jewelry-materials.json)），严禁使用含硫胶水或普通染色绒布，必须配置**无硫防氧化超纤绒内衬 + 独立密封 PE 抗氧化袋**。
+3. **印后工艺可制造红线**：烫金/烫银阳文字高 `>= 2.2mm`、线条粗细 `>= 0.25mm`（防糊版断线），印刷刀版统一留 `3.0mm` 出血。
+4. **国标印记与标签合规（一票否决）**：严格对齐 GB 11887 与 GB/T 16552，挂牌/合格证必须齐备「厂家代号、纯度印记（如 `Au750`/`足金999`/`S925`/`Pt950`）、主石规范定名（培育/合成/优化处理必须明示）、执行标准号、检验合格标识」。
+5. **包装成本回算红线**：单套全配包装成本回填 `jewelry_weight_bom.py`，占零售价比例 `<= 6%`（或 `COLLECTION_BRIEF.md` 约定上限）且不击穿总毛利底线。
+6. **AI 应用图视觉比例红线**：佩戴、开箱与陈列 AI 应用图实物视觉比例误差须 `<= 25%`（完整 Hard Mask 极性、人体毫米基线与 `jewelry_media_audit.py` 复算见 [high-fidelity-media-lock.md](../../references/high-fidelity-media-lock.md)），超限打回重绘并将旧图移入 `_archive_and_scripts/`。
+
+## 验证与交接
+- 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 05`（涉及 AI 应用图时同步执行 `jewelry_media_audit.py` 核验比例误差 `<= 25%` 与 Hard Mask 保真）。
+- 产物落盘 `05-vi-packaging/{vi_system,packaging,display}/`，打回重绘旧图移入 `_archive_and_scripts/`，终稿归集至 `DELIVERABLES/03-给品牌与宣发包/`（见 [project-layout.md](../../references/project-layout.md)）。
+- 经决策者拍板 VI 规范、包装结构与合规挂牌后，刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [06-marketing-promotion](../06-marketing-promotion/SKILL.md)。
+- 可选出片：§7 VI 冻结后，调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「03-包装与推广方案」（`--deck-type packaging-marketing`，兼容别名 `collection-vi`，自动启用二级 VI 色板与字体覆盖）。

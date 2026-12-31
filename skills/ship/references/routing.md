@@ -17,6 +17,12 @@
      4. **对外发布或公证外发（`publish`）**：公开发布仓库/Release、官方渠道签名公证提交、安装包外发（命中此项直接强制升档至 `deep`）。
    - **升档阶梯**：`fast` 命中不可逆操作时强制升档至 `standard`（若含 `publish` 直达 `deep`）；`standard` 命中不可逆操作时强制升档至 `deep`。
 
+4. **Phase 0 造轮子防呆门禁（仅新立项 / 新增独立模块触发）**：
+   - 凡属「新立项（`--mode new`）」或「新增独立业务模块」，建仓写代码前必须触发硬停顿：对比 **2～3 个开源或成熟替代方案**（含许可证、维护状态与真实取舍），**等用户明确拍板「自研 / 复用二开 / 直接用现成」** 后方可推进。
+   - **常规修 Bug 或局部改动不阻断**，直接按 `fast` / `standard` 路由快速闭环。
+5. **UI 三段门禁与本机技能联动（详见 [ui-gate.md](ui-gate.md)）**：
+   - ① `09-build` 先用极简占位界面跑通核心逻辑与数据流，核心未通前冻结样式美化；② 动 UI 前必读 `personal-design-taste` 出 1 页视觉定调卡并等用户拍板；③ `11-polish` 全平台必调 `personal-design-taste` + `ui-refinement`，Apple 原生叠加 `apple-design` + `macos-craft-auditor`（涉玻璃材质再加 `apple-liquid-glass`），最终视觉验收权归用户。
+
 ## 二、Fast / Standard / Deep 三档路由矩阵
 
 | 维度 | `fast`（轻量快修档） | `standard`（常规迭代档） | `deep`（新立项 / 架构重构 / 不可逆与发版档） |

@@ -91,6 +91,96 @@
       "domain": "oss_distribution",
       "title": "多宿主开源分发接入清单与打包/安装校验契约完整",
       "handler": "eval_oss_multihost_contract"
+    },
+    {
+      "id": "EVAL-JWL-01",
+      "domain": "jewelry_rd",
+      "title": "jewelry-rd 领域包元数据、6 技能防误触发边界与分层渲染规范完整",
+      "handler": "eval_jwl_pack_and_isolation"
+    },
+    {
+      "id": "EVAL-JWL-02",
+      "domain": "jewelry_rd",
+      "title": "jewelry_weight_bom.py 体积×密度×损耗核算与超重/低毛利硬门禁拦截",
+      "handler": "eval_jwl_weight_and_bom_gates"
+    },
+    {
+      "id": "EVAL-JWL-03",
+      "domain": "jewelry_rd",
+      "title": "jewelry_gate_check.py 校验 BRIEF、8 槽位 HANDOFF、宝石工艺与广告法禁词",
+      "handler": "eval_jwl_brief_handoff_and_compliance"
+    },
+    {
+      "id": "EVAL-JWL-04",
+      "domain": "jewelry_rd",
+      "title": "blender_jewelry_audit.py 无 bpy 优雅降级、审计代码生成与起版单契约校验",
+      "handler": "eval_jwl_blender_audit_offline"
+    },
+    {
+      "id": "EVAL-JWL-05",
+      "domain": "jewelry_rd",
+      "title": "07-deck-composer 两级自动风格路由、5 套高定预设命中与 §7 VI 覆盖对比度检核",
+      "handler": "eval_jwl_ppt_style_routing"
+    },
+    {
+      "id": "EVAL-JWL-06",
+      "domain": "jewelry_rd",
+      "title": "jewelry_deck_plan.py 四类珠宝 PPT 大纲配方、防连续重版与零元文本泄露 16:9 样张",
+      "handler": "eval_jwl_ppt_outline_and_preview_gate"
+    },
+    {
+      "id": "EVAL-JWL-07",
+      "domain": "jewelry_rd",
+      "title": "jewelry_deck_qa.py 离线 L1 溢出/碰撞/畸变/广告法拦截、缺图留白策略与无依赖优雅降级",
+      "handler": "eval_jwl_ppt_qa_and_degradation"
+    },
+    {
+      "id": "EVAL-JWL-08",
+      "domain": "jewelry_rd",
+      "title": "循证工艺底库 Schema/source_ref 完备性与 jewelry_gate_check.py 分层 evidence_refs 溯源校验",
+      "handler": "eval_jwl_craft_evidence_grounding"
+    },
+    {
+      "id": "EVAL-JWL-09",
+      "domain": "jewelry_rd",
+      "title": "决策前置协议 01-07 全链挂接、<=90 行预算、Fast-Pass 规则与防误触发契约",
+      "handler": "eval_jwl_decision_checkpoints_contract"
+    },
+    {
+      "id": "EVAL-JWL-10",
+      "domain": "jewelry_rd",
+      "title": "目录与存量接盘规范、03A/3B 与 04 规则及 blender_jewelry_audit.py 分层壁厚审计",
+      "handler": "eval_jwl_layout_34_and_tiered_wall"
+    },
+    {
+      "id": "EVAL-JWL-11",
+      "domain": "jewelry_rd",
+      "title": "BOM --delta-check 双向触发、文案/PPT 广告法补漏防误报、05 比例门禁与决策减负",
+      "handler": "eval_jwl_delta_adlaw_ratio_and_fatigue"
+    },
+    {
+      "id": "EVAL-JWL-12",
+      "domain": "jewelry_rd",
+      "title": "5 处路径对齐、Blender 真密闭空腔与宝石近距间隙审计及 PPT 差异化版式干跑",
+      "handler": "eval_jwl_paths_audit_and_layouts"
+    },
+    {
+      "id": "EVAL-JWL-13",
+      "domain": "jewelry_rd",
+      "title": "空模板与未勾选冲突裁决表门禁、减重放行开关红线校验与偏满文件 <70% 字节预算",
+      "handler": "eval_jwl_template_conflict_weight_and_budget"
+    },
+    {
+      "id": "EVAL-JWL-14",
+      "domain": "jewelry_rd",
+      "title": "MD萃取三不搬与deck-outline.md、blender_video_reel.py离线降级与34行入口卡",
+      "handler": "eval_jwl_md_extraction_video_reel_and_entry"
+    },
+    {
+      "id": "EVAL-JWL-15",
+      "domain": "jewelry_rd",
+      "title": "高保真视觉锁版、jewelry_media_audit.py全6项正负例与开工实时锁价时效门禁",
+      "handler": "eval_jwl_media_lock_audit_and_price_freshness"
     }
   ]
 }

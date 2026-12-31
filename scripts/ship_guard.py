@@ -612,9 +612,8 @@ def handle_stop(payload: dict) -> dict:
         if leftovers:
             notes.append("检测到待清理试跑沙箱: " + ", ".join(leftovers))
 
-    if notes:
-        return {"decision": "allow", "reason": "[SHIP_STOP_ADVISORY] " + "；".join(notes)}
-    return {"decision": "allow"}
+    notes.append("阶段完成可更新 ≤40 行 HANDOFF.md，换阶段按需 /compact 或新开会话省额度")
+    return {"decision": "allow", "reason": "[SHIP_STOP_ADVISORY] " + "；".join(notes)}
 
 
 def scan_file_cli(file_path: Path, stage: str | None, workspace: Path) -> int:

@@ -605,6 +605,7 @@ def render_handoff(state_obj: dict, stage_key: str, target: str, workspace: Path
         "codex": "Codex:先写可失败验证再最小修改",
         "claude": "Claude:独立核查契约边界，禁读自评",
         "chatgpt": "ChatGPT:结构化归纳，区分宣称与实测",
+        "antigravity": "Antigravity:核对契约后最小改动并自测",
     }[target]
 
     done_keys = [k for k in route if k in records]
@@ -662,12 +663,17 @@ def render_handoff(state_obj: dict, stage_key: str, target: str, workspace: Path
             f"6.【验收编号】{must_str} | 要点：{act_text}",
             f"7.【可用命令】`python3 ship.py --root . status`；达标后总控 `done {stage_key} evidence/{STAGE_INDEX[stage_key]:02d}-{stage_key}.md \"<摘要>\"`",
             "8.【预算上限】同错两轮无新证据即停并交最小复现；长日志截首错；仅回结论、证据路径、退出码、未测与下一步（≤300字）",
+            "[交接省额度] 更新 ≤40 行 HANDOFF.md（含下阶段思考深度），换阶段按需 /compact 或新开会话。",
         ])
 
     pkg = build_pkg(action, upstream_str)
     if len(pkg.encode("utf-8")) > 1480:
-        short_act = action[:64] + "..." if len(action) > 67 else action
-        short_up = upstream_str[:96] + "..." if len(upstream_str) > 99 else upstream_str
+        short_act = action[:52] + "..." if len(action) > 55 else action
+        short_up = upstream_str[:84] + "..." if len(upstream_str) > 87 else upstream_str
+        pkg = build_pkg(short_act, short_up)
+    if len(pkg.encode("utf-8")) > 1520:
+        short_act = action[:28] + "..." if len(action) > 31 else action
+        short_up = upstream_str[:48] + "..." if len(upstream_str) > 51 else upstream_str
         pkg = build_pkg(short_act, short_up)
     return pkg
 
@@ -748,7 +754,7 @@ p.add_argument(
 )
 p.add_argument("--only", choices=stages, default=None)
 p.add_argument("--reason", default=None)
-p.add_argument("--target", choices=["codex", "claude", "chatgpt"], default="codex")
+p.add_argument("--target", choices=["codex", "claude", "chatgpt", "antigravity"], default="codex")
 p.add_argument("--out", default=None)
 p.add_argument("--model", default=None)
 p.add_argument("--effort", default=None)
@@ -1220,3 +1226,4 @@ else:
 
             save(s)
             print("已记录", k, f"（耗时 {elapsed_sec}s）。证据内容由总控负责复核。")
+            print("[交接省额度] 请更新 ≤40 行 HANDOFF.md（含下阶段建议思考深度 Low/Medium/High），换阶段按需 /compact 或新开会话。")

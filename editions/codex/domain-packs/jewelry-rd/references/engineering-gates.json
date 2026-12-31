@@ -1,0 +1,107 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "珠宝研发工程硬门禁阈值、包装公差与广告合规违禁词规则表",
+  "engineeringLimits": {
+    "minWallThicknessMm": 0.80,
+    "minFiligreeWallMm": 0.65,
+    "minFiligreeDecorWallMm": 0.15,
+    "minMainProngDiameterMm": 0.80,
+    "minPaveProngDiameterMm": 0.55,
+    "minRingShankWidthBottomMm": 1.60,
+    "minRingShankThicknessBottomMm": 1.20,
+    "maxDailyRingCrownHeightMm": 7.50,
+    "minPendantBailClearanceMm": 0.60,
+    "maxDailySingleEarringWeightG": 4.50,
+    "minFilletRadiusMm": 0.20,
+    "minGemPavilionClearanceMm": 0.25,
+    "minGemToGemClearanceMm": 0.25,
+    "minMetalJointOverlapMm": 0.20,
+    "ringSizeInnerDiameterMm": {
+      "HK-9": 15.30,
+      "HK-10": 15.60,
+      "HK-11": 16.00,
+      "HK-12": 16.50,
+      "HK-13": 16.80,
+      "HK-14": 17.20,
+      "HK-15": 17.50,
+      "HK-16": 17.80
+    }
+  },
+  "packagingGates": {
+    "minInsertClearanceMm": 2.0,
+    "maxInsertClearanceMm": 5.0,
+    "minLidCrownHeadroomMm": 4.0,
+    "minFoilTextHeightMm": 2.2,
+    "minFoilLineWidthMm": 0.25,
+    "printBleedMm": 3.0,
+    "maxPackagingCostRatio": 0.06,
+    "requiredComplianceFields": [
+      "厂家代号",
+      "纯度印记",
+      "主石规范名称",
+      "执行标准",
+      "检验合格"
+    ]
+  },
+  "bomMarginDefaults": {
+    "fineJewelryMinGrossMargin": 0.60,
+    "goldByGramMinNetProfit": 0.01
+  },
+  "advertisingForbiddenTerms": [
+    "国家级",
+    "最高级",
+    "最佳",
+    "全网第一",
+    "销量第一",
+    "行业唯一",
+    "绝无仅有",
+    "顶级奢华",
+    "永不褪色",
+    "永久保值",
+    "稳赚不赔",
+    "买就升值",
+    "防辐射",
+    "治失眠",
+    "招财改命",
+    "转运消灾"
+  ],
+  "advertisingForbiddenPatterns": [
+    {
+      "category": "exclusive_claim",
+      "label": "绝对化排他句式（市场上没有/独此一家）",
+      "pattern": "市场上(?:没有(?:同类|第二|对手|替代)|绝无仅有|找不到第二|独此一家)"
+    },
+    {
+      "category": "exclusive_claim",
+      "label": "绝对化排他句式（全方位/遥遥领先）",
+      "pattern": "(?:全方位|全面|遥遥|绝对)领先"
+    },
+    {
+      "category": "exclusive_claim",
+      "label": "绝对化排他句式（独一无二/无可替代）",
+      "pattern": "(?:独一无二|无可替代|无人能及|独一份)"
+    },
+    {
+      "category": "exclusive_claim",
+      "label": "绝对化排他句式（行业/全网首创独家）",
+      "pattern": "(?:行业|全网|业内|全国|全球|市面上)(?:首创|独家|唯一|最优|最强)"
+    },
+    {
+      "category": "competitor_disparagement",
+      "label": "竞品拉踩贬损（吊打/秒杀/碾压/完胜）",
+      "pattern": "(?:吊打|秒杀|碾压|完胜|完爆|暴打)(?:[^，。\\n]{0,8})(?:竞品|大牌|同行|友商|专柜|一线|老牌|品牌|市面上|其他|所有)"
+    },
+    {
+      "category": "competitor_disparagement",
+      "label": "嘲讽式拉踩贬损（大牌/专柜/同行智商税）",
+      "pattern": "(?:(?:大牌|专柜|同行|竞品|别家|传统品牌)[^，。\\n]{0,10}(?:都是|纯属|就是|全是)?智商税|别再(?:交|花|买)[^，。\\n]{0,8}智商税|拒绝[^，。\\n]{0,8}智商税)"
+    }
+  ],
+  "aiTellPatterns": [
+    "不只是[^，。\\n]{1,12}，更是",
+    "不是[^，。\\n]{1,12}，而是",
+    "无须[^，。\\n]{1,8}，无惧[^，。\\n]{1,8}，无需",
+    "重新定义",
+    "开启[^，。\\n]{1,10}新纪元"
+  ]
+}

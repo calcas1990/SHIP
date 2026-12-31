@@ -1,0 +1,159 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "珠宝研发标准贵金属密度、铸造损耗、国标印记及常见宝石物理与工艺约束参考表",
+  "metals": {
+    "Au999": {
+      "label": "足金999",
+      "densityGPerCm3": 19.32,
+      "polishLossDefault": 0.03,
+      "castLossDefault": 0.08,
+      "hallmark": "足金999",
+      "tarnishSensitive": false,
+      "minWallMm": 0.90,
+      "notes": "纯金偏软，实心爪镶受限；空心需标注5G/3D硬金/电铸工艺"
+    },
+    "Au750-YG": {
+      "label": "18K黄金",
+      "densityGPerCm3": 15.58,
+      "polishLossDefault": 0.07,
+      "castLossDefault": 0.11,
+      "hallmark": "Au750",
+      "tarnishSensitive": false,
+      "minWallMm": 0.80,
+      "notes": "常用综合密度15.58 g/cm3（区间15.2-15.8）"
+    },
+    "Au750-RG": {
+      "label": "18K玫瑰金",
+      "densityGPerCm3": 15.30,
+      "polishLossDefault": 0.07,
+      "castLossDefault": 0.11,
+      "hallmark": "Au750",
+      "tarnishSensitive": true,
+      "minWallMm": 0.80,
+      "notes": "含铜较高，潮湿或含硫包装易氧化变暗，建议配无硫内衬"
+    },
+    "Au750-WG": {
+      "label": "18K白金",
+      "densityGPerCm3": 14.80,
+      "polishLossDefault": 0.07,
+      "castLossDefault": 0.12,
+      "hallmark": "Au750",
+      "tarnishSensitive": false,
+      "minWallMm": 0.80,
+      "notes": "常规镍白约14.7-14.9，钯白约15.8；通常需电镀铑（Rhodium）"
+    },
+    "Au585": {
+      "label": "14K金",
+      "densityGPerCm3": 13.10,
+      "polishLossDefault": 0.07,
+      "castLossDefault": 0.10,
+      "hallmark": "Au585",
+      "tarnishSensitive": true,
+      "minWallMm": 0.80,
+      "notes": "硬度高耐磨，出口轻奢常用；建议配合防氧化密封袋"
+    },
+    "Pt950": {
+      "label": "铂金950",
+      "densityGPerCm3": 20.10,
+      "polishLossDefault": 0.08,
+      "castLossDefault": 0.14,
+      "hallmark": "Pt950",
+      "tarnishSensitive": false,
+      "minWallMm": 0.85,
+      "notes": "高熔点高密度，铸造损耗与执模工费高于18K"
+    },
+    "Ag925": {
+      "label": "925纯银",
+      "densityGPerCm3": 10.36,
+      "polishLossDefault": 0.06,
+      "castLossDefault": 0.09,
+      "hallmark": "S925",
+      "tarnishSensitive": true,
+      "minWallMm": 0.90,
+      "notes": "极易硫化发黑，强制要求无硫防氧化内衬与独立PE密封袋"
+    }
+  },
+  "gemstones": {
+    "diamond_natural": {
+      "label": "天然钻石",
+      "mohs": 10.0,
+      "ior": 2.418,
+      "heatSensitive": false,
+      "waxSettingAllowed": true,
+      "exposedProngRingAllowed": true,
+      "mandatoryDisclosure": "天然钻石须与证书编号一致"
+    },
+    "diamond_lab": {
+      "label": "培育钻石",
+      "mohs": 10.0,
+      "ior": 2.418,
+      "heatSensitive": false,
+      "waxSettingAllowed": true,
+      "exposedProngRingAllowed": true,
+      "mandatoryDisclosure": "须明确标注培育钻石/合成钻石，严禁模糊简写为钻石"
+    },
+    "ruby_sapphire": {
+      "label": "红宝石/蓝宝石",
+      "mohs": 9.0,
+      "ior": 1.77,
+      "heatSensitive": false,
+      "waxSettingAllowed": false,
+      "exposedProngRingAllowed": true,
+      "mandatoryDisclosure": "有热处理或充填须按GB/T 16552规范披露"
+    },
+    "emerald": {
+      "label": "祖母绿",
+      "mohs": 7.5,
+      "ior": 1.58,
+      "heatSensitive": true,
+      "waxSettingAllowed": false,
+      "exposedProngRingAllowed": false,
+      "mandatoryDisclosure": "多裂隙脆性高且常见注油，严禁蜡镶/超声波/高温焊，戒指宜护边或包镶"
+    },
+    "tanzanite": {
+      "label": "坦桑石",
+      "mohs": 6.5,
+      "ior": 1.69,
+      "heatSensitive": true,
+      "waxSettingAllowed": false,
+      "exposedProngRingAllowed": false,
+      "mandatoryDisclosure": "硬度<7且具解理，戒指禁露边高爪，优先吊坠/耳饰或全包镶"
+    },
+    "opal": {
+      "label": "欧泊",
+      "mohs": 6.0,
+      "ior": 1.45,
+      "heatSensitive": true,
+      "waxSettingAllowed": false,
+      "exposedProngRingAllowed": false,
+      "mandatoryDisclosure": "含水热敏怕干裂撞击，严禁蜡镶与高温，强制包镶或低磕碰品类"
+    },
+    "turquoise": {
+      "label": "绿松石",
+      "mohs": 5.5,
+      "ior": 1.61,
+      "heatSensitive": true,
+      "waxSettingAllowed": false,
+      "exposedProngRingAllowed": false,
+      "mandatoryDisclosure": "多孔怕酸碱高温，严禁蜡镶与高爪暴露镶"
+    },
+    "pearl": {
+      "label": "珍珠",
+      "mohs": 3.5,
+      "ior": 1.53,
+      "heatSensitive": true,
+      "waxSettingAllowed": false,
+      "exposedProngRingAllowed": false,
+      "mandatoryDisclosure": "有机宝石极怕高温酸碱磕碰，强制铸后冷粘/插针后装配"
+    },
+    "amber_coral": {
+      "label": "琥珀/珊瑚",
+      "mohs": 3.0,
+      "ior": 1.54,
+      "heatSensitive": true,
+      "waxSettingAllowed": false,
+      "exposedProngRingAllowed": false,
+      "mandatoryDisclosure": "有机热敏材质，严禁高温焊与蜡镶，须注明物种合规来源"
+    }
+  }
+}

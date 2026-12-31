@@ -5,8 +5,8 @@
 - **可选领域包解耦**：`ship` 内核 100% 语言与平台无关；当目标工程涉及特定技术栈（如原生桌面工程），按阶段按需挂载 `../../../domain-packs/<pack>/README.md`（例如 `../../../domain-packs/macos-swift/README.md`），跨平台通用项目零额外上下文负担。
 - **物理隔离与盲审纪律**：仅在 `deep` 档并行 `09-build`、`07-architecture` 高危探针或 `14-package` 干净重编时在 **`/tmp/<project>-wt-<task_id>/`** 建立隔离工作树，禁在云同步工作区内直建 worktree。`12-audit` 严格只读盲审（禁读自评，无真实缺陷时给出 `PASS` 0 发现完全合法）。
 
-## 2. 跨 AI / 子代理 8 槽位交接契约
-优先运行 `python3 ship.py --root "$RUN_DIR" handoff [stage] --target {codex,claude,chatgpt}` 自动读取上游证据摘要、哈希与 `MUST-` 编号渲染 `<1.5KB` 自包含交接包，禁止留空占位符：
+## 2. 跨 AI / 子代理 8 槽位交接契约与 T3 Code 双助手接力规范
+优先运行 `python3 ship.py --root "$RUN_DIR" handoff [stage] --target {codex,claude,chatgpt,antigravity}` 自动读取上游证据摘要、哈希与 `MUST-` 编号渲染 `<1.5KB` 自包含交接包，禁止留空占位符：
 ```text
 1.【角色/任务号】阶段角色、编号、推理强度与目标端执行姿态
 2.【版本/工作树差异】项目目标、Git 分支/未提交状态与脱敏根目录
@@ -19,6 +19,15 @@
 ```
 冷启动新窗口接手标准口令：
 `用 $ship 接手当前项目，先核对 .ship/PROGRESS.md、HANDOFF.md 与工作树实际差异，从第一个未完成阶段继续推进；除证据哈希失效外不重做已冻结步骤。`
+
+### T3 Code 下 Antigravity ↔ Codex 双助手接力与省额度纪律
+1. **双端接力约定**：在 T3 Code 同一项目内可按任务特长或额度在 Antigravity 与 Codex 间无损接力（例如 Antigravity 侧重调研定界、视觉定调与精修审视，Codex 侧重重编码、单测与深度重构，或互为 `12-audit` 独立盲审方）。切换时以 `handoff --target {antigravity,codex}` 与项目根 `HANDOFF.md` 为唯一交接界面，禁止复贴冗长历史聊天。
+2. **阶段末精简 `HANDOFF.md`（≤40 行硬上限）**：每个阶段完成（`done`）或准备切换助手/新开会话前，更新项目根 `HANDOFF.md` 且**严格控制在 40 行以内**，仅保留现役事实：
+   - 当前阶段与已完成证据路径/摘要；
+   - 冻结契约（`MUST-XX`）与视觉/架构锁死禁区；
+   - 未测范围与遗留问题；
+   - **下一阶段建议思考深度（`Low` / `Medium` / `High`）**及 1 句冷启动起手指令。
+3. **阶段边界主动省额度**：阶段切换或交接完成后，按需执行 `/compact` 压缩当前对话或直接新开干净会话承接下一阶段，避免高上下文滚动消耗额度。
 
 ## 3. 防空转、技能安检与 `18-learn` 五步受控进化闭环
 - **长日志截断与看门狗**：百行以上报错统一用 `ship_log_trim.py --help` 截取 `< 120` 行首错与 `Error-Signature`（全量存 `/tmp`），喂入 `ship.py watchdog`；连续 2 次同错或重试超限立即停顿换策略。

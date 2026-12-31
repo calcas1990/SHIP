@@ -1,0 +1,270 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "SHIP jewelry-rd 珠宝汇报 PPT 两级自动风格路由规则、五套高定视觉预设与反 AI 廉价装饰黑名单",
+  "canvas": {
+    "aspectRatio": "16:9",
+    "widthIn": 13.333,
+    "heightIn": 7.5,
+    "widthPx": 1920,
+    "heightPx": 1080,
+    "safeMarginIn": {
+      "top": 0.65,
+      "bottom": 0.55,
+      "left": 0.75,
+      "right": 0.75
+    }
+  },
+  "routingPolicy": {
+    "weights": {
+      "strongSignal": 3,
+      "toneSignal": 2,
+      "deckTypePrior": 2,
+      "negativeSignal": -2
+    },
+    "caps": {
+      "strongMax": 12,
+      "toneMax": 8
+    },
+    "viOverride": {
+      "sourceSection": "## 7.",
+      "minValidHexColors": 2,
+      "requireFontDeclaration": true,
+      "minBodyContrast": 4.5,
+      "minLargeTextContrast": 3.0,
+      "neverSilentlyMutateBrandColor": true
+    },
+    "deckTypeDefaults": {
+      "market-research": "executive-consulting",
+      "design-3d-proposal": "quiet-luxury-lookbook",
+      "packaging-marketing": "quiet-luxury-lookbook",
+      "collection-vi": "quiet-luxury-lookbook",
+      "master-proposal": "quiet-luxury-lookbook"
+    }
+  },
+  "typographyScalePt": {
+    "coverTitle": [38, 46],
+    "sectionNumber": [64, 84],
+    "sectionTitle": [30, 36],
+    "slideTitle": [24, 28],
+    "kicker": [11, 12],
+    "cardTitle": [16, 18],
+    "body": [13, 14],
+    "kpiCallout": [40, 52],
+    "tableCell": [11, 12],
+    "caption": [9.5, 10.5],
+    "minReadablePt": 9.5,
+    "lineSpacingRange": [1.38, 1.48]
+  },
+  "densityLimits": {
+    "editorialSlideMaxCjkChars": 90,
+    "reportSlideMaxCjkChars": 180,
+    "maxBulletsPerSlide": 4,
+    "maxTableCols": 8,
+    "maxTableRows": 7,
+    "maxConsecutiveSameLayout": 1,
+    "minEditorialWhitespace": 0.45,
+    "minReportWhitespace": 0.35
+  },
+  "antiSlopBlacklist": [
+    "title_accent_underline",
+    "purple_white_gradient",
+    "heavy_drop_shadow",
+    "centered_body_paragraphs",
+    "all_bold_body_text",
+    "stretched_product_image",
+    "promo_sticker_badge",
+    "emoji_bullet_markers"
+  ],
+  "presets": [
+    {
+      "id": "oriental-heritage",
+      "label": "东方典藏",
+      "tieBreakerPriority": 2,
+      "dimensions": {
+        "texture": "paper",
+        "mood": "warm",
+        "typography": "editorial",
+        "density": "minimal"
+      },
+      "signals": {
+        "strong": ["古法", "足金", "花丝", "点翠", "翡翠", "和田玉", "珐琅", "葫芦", "平安扣", "新中式", "传世"],
+        "tone": ["非遗", "东方", "国风", "东方美学", "婚嫁", "礼赠", "典藏"],
+        "negative": ["赛博", "机能", "多巴胺", "街头", "潮流联名"]
+      },
+      "deckTypePrior": [],
+      "palette": {
+        "bg": "#F6F1E7",
+        "surface": "#EDE4D3",
+        "textPrimary": "#1F1B18",
+        "textSecondary": "#5A5147",
+        "accent": "#8E2A23",
+        "accentAlt": "#A67C37",
+        "hairline": "#D8CCB8"
+      },
+      "typography": {
+        "zhTitle": ["Songti SC", "STSong", "SimSun"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
+        "enTitle": ["Georgia", "Baskerville", "Times New Roman"],
+        "enBody": ["Georgia", "Calibri", "Arial"]
+      },
+      "layoutStyle": {
+        "whitespaceTarget": [0.42, 0.50],
+        "cornerRadiusIn": 0.0,
+        "hairlinePt": 0.75,
+        "imageBorderOnLight": true
+      }
+    },
+    {
+      "id": "quiet-luxury-lookbook",
+      "label": "静奢画册",
+      "tieBreakerPriority": 1,
+      "dimensions": {
+        "texture": "clean",
+        "mood": "neutral",
+        "typography": "editorial",
+        "density": "minimal"
+      },
+      "signals": {
+        "strong": ["18K", "Au750", "素金", "珍珠", "Akoya", "澳白", "轻奢", "买手店", "通勤"],
+        "tone": ["静奢", "老钱", "极简", "建筑感", "留白", "画册", "日常佩戴", "克制"],
+        "negative": ["多巴胺", "霓虹", "夜店", "重金属"]
+      },
+      "deckTypePrior": ["packaging-marketing", "collection-vi"],
+      "palette": {
+        "bg": "#FAF8F4",
+        "surface": "#F0ECE3",
+        "textPrimary": "#1C1C1A",
+        "textSecondary": "#5E5B55",
+        "accent": "#9A7B4F",
+        "accentAlt": "#6F5B3E",
+        "hairline": "#DDD6C9"
+      },
+      "typography": {
+        "zhTitle": ["PingFang SC", "Microsoft YaHei", "SimHei"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
+        "enTitle": ["Didot", "Bodoni 72", "Georgia"],
+        "enBody": ["Helvetica Neue", "Calibri", "Arial"]
+      },
+      "layoutStyle": {
+        "whitespaceTarget": [0.48, 0.55],
+        "cornerRadiusIn": 0.0,
+        "hairlinePt": 0.5,
+        "imageBorderOnLight": true
+      }
+    },
+    {
+      "id": "noir-haute-joaillerie",
+      "label": "暗调高珠",
+      "tieBreakerPriority": 3,
+      "dimensions": {
+        "texture": "clean",
+        "mood": "dark",
+        "typography": "editorial",
+        "density": "minimal"
+      },
+      "signals": {
+        "strong": ["高定", "高珠", "高级珠宝", "大克拉", "天然钻", "培育钻", "钻戒", "祖母绿", "红宝石", "蓝宝石", "帕拉伊巴", "Pt950", "婚庆"],
+        "tone": ["收藏级", "晚宴", "戏剧光影", "暗调", "黑卡", "火彩", "奢华", "定制款"],
+        "negative": ["平价", "百元", "快时尚", "校园"]
+      },
+      "deckTypePrior": [],
+      "palette": {
+        "bg": "#111215",
+        "surface": "#1B1D22",
+        "textPrimary": "#F4EFE6",
+        "textSecondary": "#B4ACA0",
+        "accent": "#C9A461",
+        "accentAlt": "#8E7442",
+        "hairline": "#2F3138"
+      },
+      "typography": {
+        "zhTitle": ["Songti SC", "STSong", "SimSun"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
+        "enTitle": ["Bodoni 72", "Didot", "Georgia"],
+        "enBody": ["Helvetica Neue", "Calibri", "Arial"]
+      },
+      "layoutStyle": {
+        "whitespaceTarget": [0.45, 0.52],
+        "cornerRadiusIn": 0.0,
+        "hairlinePt": 0.5,
+        "imageBorderOnLight": false
+      }
+    },
+    {
+      "id": "editorial-fashion-zine",
+      "label": "潮流杂志",
+      "tieBreakerPriority": 4,
+      "dimensions": {
+        "texture": "grid",
+        "mood": "vibrant",
+        "typography": "geometric",
+        "density": "balanced"
+      },
+      "signals": {
+        "strong": ["Ag925", "S925", "银饰", "联名", "设计师品牌", "多巴胺", "耳骨夹", "叠戴", "潮酷"],
+        "tone": ["Z世代", "小红书爆款", "先锋", "撞色", "时尚杂志", "中性风", "个性", "潮流"],
+        "negative": ["古法传世", "传统婚嫁", "典藏博物馆"]
+      },
+      "deckTypePrior": [],
+      "palette": {
+        "bg": "#F7F6F2",
+        "surface": "#EAE7DF",
+        "textPrimary": "#141414",
+        "textSecondary": "#4F4F4F",
+        "accent": "#C83E2B",
+        "accentAlt": "#1F4E5F",
+        "hairline": "#141414"
+      },
+      "typography": {
+        "zhTitle": ["PingFang SC", "Microsoft YaHei", "SimHei"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
+        "enTitle": ["Helvetica Neue", "Arial", "Georgia"],
+        "enBody": ["Helvetica Neue", "Calibri", "Arial"]
+      },
+      "layoutStyle": {
+        "whitespaceTarget": [0.35, 0.42],
+        "cornerRadiusIn": 0.0,
+        "hairlinePt": 1.0,
+        "imageBorderOnLight": true
+      }
+    },
+    {
+      "id": "executive-consulting",
+      "label": "咨询决策",
+      "tieBreakerPriority": 5,
+      "dimensions": {
+        "texture": "clean",
+        "mood": "professional",
+        "typography": "geometric",
+        "density": "balanced"
+      },
+      "signals": {
+        "strong": ["市场调研", "TAM", "SAM", "SOM", "竞品拆解", "BOM", "毛利率", "BEP", "MOQ", "财务模型", "招商"],
+        "tone": ["理性", "数据驱动", "管理层", "商业决策", "投资汇报", "复盘", "渠道扣点"],
+        "negative": ["纯艺术展", "暗黑戏剧"]
+      },
+      "deckTypePrior": ["market-research"],
+      "palette": {
+        "bg": "#FFFFFF",
+        "surface": "#F4F5F7",
+        "textPrimary": "#141B26",
+        "textSecondary": "#4E5969",
+        "accent": "#1E3A5F",
+        "accentAlt": "#B0853D",
+        "hairline": "#D9DFE7"
+      },
+      "typography": {
+        "zhTitle": ["PingFang SC", "Microsoft YaHei", "SimHei"],
+        "zhBody": ["PingFang SC", "Microsoft YaHei", "SimHei"],
+        "enTitle": ["Calibri", "Helvetica Neue", "Arial"],
+        "enBody": ["Calibri", "Arial", "Helvetica Neue"]
+      },
+      "layoutStyle": {
+        "whitespaceTarget": [0.35, 0.40],
+        "cornerRadiusIn": 0.02,
+        "hairlinePt": 0.75,
+        "imageBorderOnLight": true
+      }
+    }
+  ]
+}

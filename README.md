@@ -103,8 +103,13 @@ Copy [`local-profile.example.json`](local-profile.example.json) to `.ship-local-
 
 In `--host codex` mode, `ship_guard.py` strictly speaks Codex's `PreToolUse` / `SessionStart` / `Stop` JSON schema (`permissionDecision: "deny"` + exit code `2`) and never emits unsupported `ask`/`force_ask` fields — lockfile edits emit a clear `systemMessage` warning by default (or deny if `envPreferences.codexLockfilePolicy` is `"deny"`).
 
-### Optional Platform Extension Pack
-The core (`skills/ship`) is 100% language- and platform-agnostic. macOS native desktop teams can mount [`domain-packs/macos-swift`](domain-packs/macos-swift/README.md) alongside read-only `scripts/ship_dmg_verify.py` (gracefully skips on non-macOS hosts).
+### Optional Domain Extension Packs
+The core (`skills/ship`) is 100% language- and platform-agnostic; domain packs stay decoupled and never trigger on unrelated tasks:
+- **macOS Native Desktop ([`domain-packs/macos-swift`](domain-packs/macos-swift/README.md))**: Apple desktop engineering guide paired with read-only `scripts/ship_dmg_verify.py` (gracefully skips on non-macOS hosts).
+- **Physical Jewelry R&D ([`domain-packs/jewelry-rd`](domain-packs/jewelry-rd/README.md))**: End-to-end 6-stage jewelry R&D workflow (`01-market-research` through `06-marketing-promotion`) plus cross-stage PPTX deck composition (`07-deck-composer`), Blender 3D pre-production audit & 15s turntable video reel specs, and stdlib L0 deterministic audit scripts (weight/BOM calculator, engineering & compliance gates, high-fidelity media/render audit, and editable deck planning/build/QA). Mount its host entry card explicitly when needed:
+  ```sh
+  python3 install.py --host all --install-pack-entry jewelry-rd --lang zh
+  ```
 
 ### Verified Benchmark Highlights (`1.0.0`)
 - Synthetic end-to-end suite in isolated `/tmp`: **Fast `0.69s`** (3 steps), **Standard `1.85s`** (irreversible auto-escalation, 7 steps), **Deep `24.79s`** (17 steps incl. dual blind audits, DMG check, and `publish` Gitleaks dual-scan).

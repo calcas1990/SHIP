@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0.0",
+  "docType": "jewelry-factory-tech-pack",
+  "collectionId": "COL-2026-01",
+  "skuCode": "SKU-RG-001",
+  "skuName": "系列名-款式名",
+  "version": "R1.0",
+  "boundaryNotice": "Blender 概念预检参考模型，工厂须按实测铸造缩水率与工艺标准用 Rhino/MatrixGold/JewelCAD 重建精修起版",
+  "evidenceRefs": [
+    "GOLD-18K-ALLOY",
+    "CAD-MIN-WALL-080",
+    "CAD-POLISH-ALLOWANCE"
+  ],
+  "metalSpec": {
+    "alloy": "Au750-YG",
+    "hallmarkStamp": "Au750 + 厂家代号（戒臂内壁 6 点位，激光深雕 >=0.08mm）",
+    "surfaceFinishZones": [
+      {
+        "zone": "主戒臂外壁",
+        "finish": "高光镜面抛光"
+      },
+      {
+        "zone": "母形凹槽",
+        "finish": "精细哑光拉丝"
+      }
+    ],
+    "electroplating": "无（18K 本色）"
+  },
+  "dimensionsMm": {
+    "sizeStandard": "HK-12（内径 16.50mm，公差 ±0.08mm）",
+    "overallLWH": [19.8, 21.4, 6.2],
+    "minWallThickness": 0.90,
+    "shankWidthBottom": 1.80,
+    "shankThicknessBottom": 1.35,
+    "crownHeight": 5.80,
+    "comfortFitInnerArc": true
+  },
+  "weightAndVolume": {
+    "blenderNetVolumeMm3": 245.6,
+    "densityGPerCm3": 15.58,
+    "polishLossRatio": 0.07,
+    "castLossRatio": 0.11,
+    "estimatedNetWeightG": 3.56,
+    "targetWeightBudgetMaxG": 3.80,
+    "castShrinkageAllowanceNote": "工厂按实际树脂/胶模体系补足 2.0%-3.0% 缩水率"
+  },
+  "bomEconomics": {
+    "metalPricePerG": 480.0,
+    "gemTotalCost": 650.0,
+    "craftCost": 180.0,
+    "settingCost": 80.0,
+    "platingCost": 0.0,
+    "certCost": 60.0,
+    "packagingCost": 95.0,
+    "retailPrice": 7800.0,
+    "minGrossMargin": 0.60
+  },
+  "gemstoneTable": [
+    {
+      "role": "主石",
+      "speciesKey": "diamond_lab",
+      "speciesLabel": "培育钻石（IGI 证书）",
+      "shapeCut": "圆形明亮式（Round Brilliant）",
+      "sizeMm": "5.15 ± 0.05",
+      "caratEach": 0.50,
+      "qty": 1,
+      "settingType": "四爪镶（爪径 >=0.85mm）",
+      "mohsHardness": 10.0,
+      "heatSensitive": false,
+      "settingStage": "铸后执模手镶"
+    }
+  ],
+  "findingsAndAssembly": [
+    {
+      "part": "无（一体铸造）",
+      "spec": "N/A",
+      "joinMethod": "N/A"
+    }
+  ],
+  "auditChecksPassed": {
+    "manifoldWatertight": true,
+    "normalsOutward": true,
+    "transformsClean": true,
+    "minWallPass": true,
+    "gemClearancePass": true,
+    "weightBudgetPass": true
+  },
+  "attachments": {
+    "referenceMesh": "04-3d-cad/SKU-RG-001/stl/SKU-RG-001_ref_mm.stl",
+    "blenderSource": "04-3d-cad/SKU-RG-001/blend/SKU-RG-001_v03_audited.blend",
+    "blenderRenderSource": "04-3d-cad/SKU-RG-001/blend/SKU-RG-001_v04_render.blend",
+    "renders": [
+      "04-3d-cad/SKU-RG-001/studio_renders/01_hero_3q.png",
+      "04-3d-cad/SKU-RG-001/studio_renders/02_front_ortho.png",
+      "04-3d-cad/SKU-RG-001/studio_renders/03_side_profile.png",
+      "04-3d-cad/SKU-RG-001/studio_renders/04_top_down.png",
+      "04-3d-cad/SKU-RG-001/studio_renders/05_bottom_gallery.png",
+      "04-3d-cad/SKU-RG-001/studio_renders/06_macro_setting.png"
+    ]
+  }
+}

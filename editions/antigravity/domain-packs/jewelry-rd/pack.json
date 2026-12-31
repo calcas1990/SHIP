@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "1.0.0",
+  "name": "jewelry-rd",
+  "version": "1.0.0",
+  "kind": "domain-pack",
+  "workflowMode": "standalone-domain-pipeline",
+  "summary": "SHIP V1.0 可选珠宝全链路研发领域包（市场调研→产品规划→产品设计→Blender MCP 3D预检起版→系列VI与包装→推广宣传）",
+  "appliesToStages": [
+    "01-market-research",
+    "02-product-planning",
+    "03-product-design",
+    "04-3d-prototyping",
+    "05-collection-vi-packaging",
+    "06-marketing-promotion"
+  ],
+  "crossStageSkills": [
+    "07-deck-composer"
+  ],
+  "deckTypes": [
+    "market-research",
+    "design-3d-proposal",
+    "packaging-marketing",
+    "master-proposal"
+  ],
+  "deckTypeAliases": {
+    "collection-vi": "packaging-marketing"
+  },
+  "companionTools": [
+    "scripts/jewelry_gate_check.py",
+    "scripts/jewelry_weight_bom.py",
+    "scripts/blender_jewelry_audit.py",
+    "scripts/blender_video_reel.py",
+    "scripts/jewelry_media_audit.py",
+    "scripts/jewelry_deck_plan.py",
+    "scripts/jewelry_pptx_build.py",
+    "scripts/jewelry_deck_qa.py"
+  ],
+  "referenceDocs": [
+    "references/jewelry-materials.json",
+    "references/engineering-gates.json",
+    "references/craft-standards-matrix.json",
+    "references/evidence-grounding.md",
+    "references/decision-checkpoints.md",
+    "references/blender-mcp-discipline.md",
+    "references/factory-cad-boundary.md",
+    "references/3d-video-turntable-spec.md",
+    "references/high-fidelity-media-lock.md",
+    "references/ppt-style-presets.json",
+    "references/ppt-layout-specs.md",
+    "references/project-layout.md"
+  ],
+  "hostSkillsOptional": [
+    "jewelry-vi-workflow",
+    "jewelry-tvc-storyboard",
+    "personal-design-taste"
+  ]
+}

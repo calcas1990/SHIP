@@ -103,8 +103,13 @@ python3 skills/ship/scripts/ship.py --root . handoff --target codex
 
 在 `--host codex` 模式下，严格输出 Codex 协议 JSON（`permissionDecision: "deny"` + exit code `2`），**绝不返回会导致 Codex 报错的 `ask`/`force_ask` 字段**；锁文件改动默认输出清晰 `systemMessage` 告警（也可通过 `envPreferences.codexLockfilePolicy: "deny"` 改为硬阻断）。
 
-### 可选平台领域包
-主内核（`skills/ship`）100% 语言与平台无关；macOS 原生桌面团队可按需挂载 [`domain-packs/macos-swift`](domain-packs/macos-swift/README.md) 及只读体检工具 `scripts/ship_dmg_verify.py`（非 macOS 环境自动优雅跳过）。
+### 可选领域扩展包
+主内核（`skills/ship`）100% 语言与平台无关，领域包按需解耦挂载，严禁跨领域误触发：
+- **macOS 原生桌面（[`domain-packs/macos-swift`](domain-packs/macos-swift/README.md)）**：Apple 桌面端工程规范与只读体检工具 `scripts/ship_dmg_verify.py`（非 macOS 环境自动优雅跳过）。
+- **实体珠宝全链路研发（[`domain-packs/jewelry-rd`](domain-packs/jewelry-rd/README.md)）**：覆盖 6 阶段珠宝研发（`01-市场调研` 至 `06-推广宣传`）+ 横向汇报 PPT 萃取出片（`07-deck-composer`）、Blender 3D 预检起版与 15 秒转台视频规范，以及纯标准库 L0 确定性审计脚本（克重 BOM 核算、工艺与广告法门禁、高保真视觉与渲染审计、可编辑 PPTX 编排/构建/质检）。需要时按以下命令显式挂载宿主入口卡：
+  ```sh
+  python3 install.py --host all --install-pack-entry jewelry-rd --lang zh
+  ```
 
 ### Phase 05 实测基准亮点（`1.0.0`）
 - `/tmp` 隔离端到端演练：**Fast `0.69s`**（3 步）、**Standard `1.85s`**（不可逆自动升档，7 步）、**Deep `24.79s`**（17 步，含双盲审阻断/0 发现放行、DMG 体检与 `publish` Gitleaks 双扫）。

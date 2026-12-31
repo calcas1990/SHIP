@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""SHIP V1.0 jewelry-rd L0 Blender 15-second 3D product video reel generator & ffmpeg assembler.
+Strictly stdlib-only at module top level: NEVER imports `bpy` unconditionally so it runs cleanly
+in offline CI / `run_evals.py` environments without Blender or ffmpeg installed.
+
+Modes:
+  1. `--check-env`: Read-only probe for local Blender, ffmpeg, and ffprobe binaries/versions.
+  2. `--emit-blender-snippet`: Prints an original, compile()-clean Blender Python (`bpy`) script
+     implementing 4 aspect ratios (9:16 / 16:9 / 3:4 / 1:1), 4 jewelry studio lighting setups,
+     3 15-second camera motion scripts, and two-stage preview-keyframes vs final-Cycles rendering.
+  3. `--assemble-mp4`: Invokes local `ffmpeg` to mux PNG sequence frames into standard H.264
+     yuv420p MP4; degrades gracefully with exit code 3 and structured JSON if `ffmpeg` is missing.
+  4. `--run-live`: Attempts in-process `bpy` execution only inside Blender; degrades gracefully
+     with exit code 3 if `bpy` is unavailable (aligned with blender_jewelry_audit.py).
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ASPECT_PRESETS: dict[str, tuple[int, int]] = {
+    "9:16": (1080, 1920),
+    "16:9": (1920, 1080),
+    "3:4": (1080, 1440),
+    "1:1": (1080, 1080),
+}
+
+LIGHTING_PRESETS: dict[str, dict] = {
+    "quiet-luxury-softbox": {
+        "label": "黑卡静奢柔光",
+        "bgRgb": (0.86, 0.84, 0.81),
+        "keyEnergy": 220.0,
+        "keyColor": (1.0, 0.98, 0.95),
+        "rimEnergy": 110.0,
+        "rimColor": (0.96, 0.98, 1.0),
+        "useBlackFlags": True,
+    },
+    "noir-haute-spot": {
+        "label": "暗调高珠聚光",
+        "bgRgb": (0.02, 0.02, 0.025),
+        "keyEnergy": 340.0,
+        "keyColor": (1.0, 0.99, 0.97),
+        "rimEnergy": 240.0,
+        "rimColor": (0.92, 0.96, 1.0),
+        "useBlackFlags": True,
+    },
+    "heritage-warm-diffuse": {
+        "label": "古法暖宣纸漫反射",
+        "bgRgb": (0.91, 0.87, 0.80),
+        "keyEnergy": 190.0,
+        "keyColor": (1.0, 0.91, 0.78),
+        "rimEnergy": 95.0,
+        "rimColor": (1.0, 0.94, 0.84),
+        "useBlackFlags": False,
+    },
+    "commercial-high-contrast": {
+        "label": "镜面高对比商业光",
+        "bgRgb": (0.95, 0.96, 0.97),
+        "keyEnergy": 290.0,
+        "keyColor": (1.0, 1.0, 1.0),
+        "rimEnergy": 180.0,
+        "rimColor": (0.96, 0.98, 1.0),
+        "useBlackFlags": True,
+    },
+}
+
+CAMERA_SCRIPTS: dict[str, str] = {
+    "orbit-360": "经典 360° 匀速环绕（首尾无缝循环）",
+    "hero-macro-push": "45° 英雄起幅 + 微距镶口推镜 + 缓拉收尾",
+    "dual-beat-tilt": "双节拍俯仰展示（前 7.5s 15° 低仰环绕 + 后 7.5s 55° 俯视环绕）",
+}
+
+DEFAULT_MAC_BLENDER = Path("/Applications/Blender.app/Contents/MacOS/Blender")
+
+
+def _probe_cmd_version(bin_path: str | None, args: list[str]) -> str | None:
+    if not bin_path:
+        return None
+    try:
+        res = subprocess.run(
+            [bin_path, *args],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        out = (res.stdout or res.stderr or "").strip()
+        return out.splitlines()[0].strip() if out else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def detect_media_env() -> dict:
+    forced_no_ffmpeg = os.environ.get("JEWELRY_FORCE_NO_FFMPEG") == "1"
+    blender_env = os.environ.get("BLENDER_BIN", "").strip()
+    blender_bin: str | None = None
+    if blender_env and Path(blender_env).is_file():
+        blender_bin = blender_env
+    elif DEFAULT_MAC_BLENDER.is_file():
+        blender_bin = str(DEFAULT_MAC_BLENDER)
+    else:
+        blender_bin = shutil.which("blender")
+
+    ffmpeg_env = os.environ.get("FFMPEG_BIN", "").strip()
+    ffmpeg_bin: str | None = None
+    if not forced_no_ffmpeg:
+        if ffmpeg_env and Path(ffmpeg_env).is_file():
+            ffmpeg_bin = ffmpeg_env
+        else:
+            ffmpeg_bin = shutil.which("ffmpeg")
+
+    ffprobe_bin = None if forced_no_ffmpeg else shutil.which("ffprobe")
+
+    return {
+        "status": "READY" if (blender_bin and ffmpeg_bin) else "PARTIAL",
+        "blenderAvailable": blender_bin is not None,
+        "blenderPath": blender_bin,
+        "blenderVersion": _probe_cmd_version(blender_bin, ["--version"]),
+        "ffmpegAvailable": ffmpeg_bin is not None,
+        "ffmpegPath": ffmpeg_bin,
+        "ffmpegVersion": _probe_cmd_version(ffmpeg_bin, ["-version"]),
+        "ffprobeAvailable": ffprobe_bin is not None,
+        "ffprobePath": ffprobe_bin,
+        "supportedAspects": list(ASPECT_PRESETS.keys()),
+        "supportedLighting": list(LIGHTING_PRESETS.keys()),
+        "supportedCameraScripts": list(CAMERA_SCRIPTS.keys()),
+    }
+
+
+def emit_blender_snippet(
+    aspect: str = "9:16",
+    lighting: str = "quiet-luxury-softbox",
+    camera_script: str = "orbit-360",
+    tier: str = "preview",
+    duration_sec: float = 15.0,
+    fps: int = 30,
+    keyframes_only: bool = False,
+    out_dir: str = "/tmp/jewelry-video-frames",
+    target_collection: str = "COL_METAL_CAST",
+    samples: int | None = None,
+) -> str:
+    """Return an original, compile()-clean Blender Python snippet for 15s product video rendering."""
+    res_x, res_y = ASPECT_PRESETS[aspect]
+    light_cfg = LIGHTING_PRESETS[lighting]
+    total_frames = max(3, int(round(duration_sec * fps)))
+    mid_frame = max(2, total_frames // 2)
+    eff_samples = int(samples) if samples is not None else (32 if tier == "preview" else 160)
+    res_pct = 50 if tier == "preview" else 100
+
+    return f'''# Auto-generated by SHIP jewelry-rd blender_video_reel.py (100% original)
+# Aspect={aspect} ({res_x}x{res_y}) | Lighting={lighting} | Script={camera_script} | Tier={tier}
+import math
+from pathlib import Path
+import bpy
+from mathutils import Vector
+
+ASPECT = {aspect!r}
+RES_X, RES_Y = {res_x}, {res_y}
+RES_PERCENTAGE = {res_pct}
+LIGHTING_ID = {lighting!r}
+LIGHT_CFG = {light_cfg!r}
+CAMERA_SCRIPT = {camera_script!r}
+RENDER_TIER = {tier!r}
+FPS = {int(fps)}
+TOTAL_FRAMES = {total_frames}
+MID_FRAME = {mid_frame}
+KEYFRAMES_ONLY = {bool(keyframes_only)}
+SAMPLES = {eff_samples}
+OUT_DIR = Path({out_dir!r}).expanduser().resolve()
+TARGET_COL_NAME = {target_collection!r}
+
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+scene = bpy.context.scene
+scene.unit_settings.system = "METRIC"
+scene.unit_settings.scale_length = 0.001
+scene.unit_settings.length_unit = "MILLIMETERS"
+scene.render.fps = FPS
+scene.frame_start = 1
+scene.frame_end = TOTAL_FRAMES
+scene.render.resolution_x = RES_X
+scene.render.resolution_y = RES_Y
+scene.render.resolution_percentage = RES_PERCENTAGE
+scene.render.image_settings.file_format = "PNG"
+scene.render.image_settings.color_mode = "RGBA"
+
+# Color management: AgX Medium High Contrast (fallback gracefully if absent)
+try:
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.look = "AgX - Medium High Contrast"
+except Exception:
+    pass
+
+def configure_render_engine():
+    engine_enum = [it.identifier for it in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+    if RENDER_TIER == "preview":
+        for cand in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE", "CYCLES"):
+            if cand in engine_enum:
+                scene.render.engine = cand
+                break
+        if scene.render.engine == "CYCLES":
+            scene.cycles.samples = SAMPLES
+            scene.cycles.use_denoising = True
+    else:
+        scene.render.engine = "CYCLES"
+        scene.cycles.samples = SAMPLES
+        scene.cycles.use_denoising = True
+        scene.cycles.max_bounces = 12
+        scene.cycles.glossy_bounces = 8
+        scene.cycles.transmission_bounces = 12
+        scene.cycles.transparent_max_bounces = 8
+        try:
+            prefs = bpy.context.preferences.addons["cycles"].preferences
+            prefs.compute_device_type = "METAL"
+            prefs.get_devices()
+            for dev in prefs.devices:
+                dev.use = True
+            scene.cycles.device = "GPU"
+        except Exception:
+            scene.cycles.device = "CPU"
+
+def get_or_create_collection(name):
+    col = bpy.data.collections.get(name)
+    if col is None:
+        col = bpy.data.collections.new(name)
+        scene.collection.children.link(col)
+    return col
+
+def compute_subject_center_and_radius():
+    target_col = bpy.data.collections.get(TARGET_COL_NAME)
+    objs = [o for o in (target_col.objects if target_col else scene.objects) if o.type == "MESH"]
+    if not objs:
+        return Vector((0.0, 0.0, 0.0)), 12.0
+    bpy.context.view_layer.update()
+    pts = []
+    for o in objs:
+        for corner in o.bound_box:
+            pts.append(o.matrix_world @ Vector(corner))
+    min_v = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    max_v = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    center = (min_v + max_v) * 0.5
+    radius = max((max_v - min_v).length * 0.5, 5.0)
+    return center, radius
+
+def setup_studio_lighting(studio_col, center, radius):
+    world = scene.world or bpy.data.worlds.new("JewelryVideoWorld")
+    scene.world = world
+    world.use_nodes = True
+    bg_node = world.node_tree.nodes.get("Background")
+    if bg_node:
+        r, g, b = LIGHT_CFG["bgRgb"]
+        bg_node.inputs[0].default_value = (r, g, b, 1.0)
+        bg_node.inputs[1].default_value = 0.35
+
+    def _add_area_light(name, loc, target, energy, color, size):
+        old = bpy.data.objects.get(name)
+        if old is not None:
+            bpy.data.objects.remove(old, do_unlink=True)
+        ldata = bpy.data.lights.new(name=name, type="AREA")
+        ldata.energy = energy
+        ldata.color = color
+        ldata.size = size
+        lobj = bpy.data.objects.new(name, ldata)
+        studio_col.objects.link(lobj)
+        lobj.location = loc
+        direction = (target - loc).normalized()
+        lobj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        return lobj
+
+    _add_area_light(
+        "REEL_KEY_SOFTBOX",
+        center + Vector((radius * 1.6, -radius * 2.1, radius * 2.6)),
+        center,
+        LIGHT_CFG["keyEnergy"],
+        LIGHT_CFG["keyColor"],
+        radius * 2.4,
+    )
+    _add_area_light(
+        "REEL_RIM_LIGHT",
+        center + Vector((-radius * 1.8, radius * 2.2, radius * 1.8)),
+        center,
+        LIGHT_CFG["rimEnergy"],
+        LIGHT_CFG["rimColor"],
+        radius * 1.6,
+    )
+    if LIGHT_CFG.get("useBlackFlags"):
+        for side_tag, sign in (("L", -1.0), ("R", 1.0)):
+            fname = f"REEL_BLACK_FLAG_{{side_tag}}"
+            old = bpy.data.objects.get(fname)
+            if old is not None:
+                bpy.data.objects.remove(old, do_unlink=True)
+            bpy.ops.mesh.primitive_plane_add(
+                size=radius * 2.2,
+                location=center + Vector((sign * radius * 2.6, -radius * 0.4, radius * 0.6)),
+            )
+            flag = bpy.context.active_object
+            flag.name = fname
+            flag.rotation_euler = (math.radians(90.0), 0.0, math.radians(sign * 78.0))
+            for c in list(flag.users_collection):
+                c.objects.unlink(flag)
+            studio_col.objects.link(flag)
+            mat = bpy.data.materials.get("MAT_REEL_BLACK_FLAG") or bpy.data.materials.new("MAT_REEL_BLACK_FLAG")
+            mat.use_nodes = True
+            bsdf = mat.node_tree.nodes.get("Principled BSDF")
+            if bsdf:
+                bsdf.inputs["Base Color"].default_value = (0.01, 0.01, 0.01, 1.0)
+                bsdf.inputs["Roughness"].default_value = 0.95
+            flag.data.materials.clear()
+            flag.data.materials.append(mat)
+
+def setup_camera_rig(studio_col, center, radius):
+    for obj_name in ("REEL_ORBIT_PIVOT", "REEL_CAMERA"):
+        old = bpy.data.objects.get(obj_name)
+        if old is not None:
+            bpy.data.objects.remove(old, do_unlink=True)
+
+    pivot = bpy.data.objects.new("REEL_ORBIT_PIVOT", None)
+    pivot.location = center
+    studio_col.objects.link(pivot)
+
+    cam_data = bpy.data.cameras.new("REEL_CAMERA")
+    cam_data.lens = 65.0
+    cam_obj = bpy.data.objects.new("REEL_CAMERA", cam_data)
+    studio_col.objects.link(cam_obj)
+    cam_obj.parent = pivot
+
+    track = cam_obj.constraints.new(type="TRACK_TO")
+    track.target = pivot
+    track.track_axis = "TRACK_NEGATIVE_Z"
+    track.up_axis = "UP_Y"
+    scene.camera = cam_obj
+
+    base_dist = radius * (4.2 if ASPECT in ("9:16", "3:4") else 3.4)
+    pivot.rotation_mode = "XYZ"
+
+    def _set_cam_pose(frame, yaw_deg, pitch_deg, dist_mult, lens_mm):
+        rad_p = math.radians(pitch_deg)
+        d = base_dist * dist_mult
+        pivot.rotation_euler = (0.0, 0.0, math.radians(yaw_deg))
+        pivot.keyframe_insert(data_path="rotation_euler", frame=frame)
+        cam_obj.location = Vector((0.0, -d * math.cos(rad_p), d * math.sin(rad_p)))
+        cam_obj.keyframe_insert(data_path="location", frame=frame)
+        cam_data.lens = lens_mm
+        cam_data.keyframe_insert(data_path="lens", frame=frame)
+
+    if CAMERA_SCRIPT == "orbit-360":
+        _set_cam_pose(1, 0.0, 22.0, 1.0, 65.0)
+        _set_cam_pose(TOTAL_FRAMES, 359.2, 22.0, 1.0, 65.0)
+        if pivot.animation_data and pivot.animation_data.action:
+            for fc in pivot.animation_data.action.fcurves:
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "LINEAR"
+    elif CAMERA_SCRIPT == "hero-macro-push":
+        f1 = max(2, int(round(TOTAL_FRAMES * 0.33)))
+        f2 = max(f1 + 1, int(round(TOTAL_FRAMES * 0.73)))
+        _set_cam_pose(1, -35.0, 24.0, 1.05, 60.0)
+        _set_cam_pose(f1, 15.0, 22.0, 0.98, 65.0)
+        _set_cam_pose(f2, 42.0, 18.0, 0.58, 85.0)
+        _set_cam_pose(TOTAL_FRAMES, -20.0, 25.0, 1.02, 62.0)
+    else:  # dual-beat-tilt
+        _set_cam_pose(1, 0.0, 15.0, 1.0, 65.0)
+        _set_cam_pose(MID_FRAME, 180.0, 15.0, 1.0, 65.0)
+        _set_cam_pose(TOTAL_FRAMES, 359.2, 55.0, 1.04, 62.0)
+
+    return pivot, cam_obj
+
+configure_render_engine()
+studio_col = get_or_create_collection("COL_STUDIO")
+center, radius = compute_subject_center_and_radius()
+setup_studio_lighting(studio_col, center, radius)
+setup_camera_rig(studio_col, center, radius)
+
+if KEYFRAMES_ONLY:
+    keyframe_map = [(1, "kf_00s.png"), (MID_FRAME, "kf_07_5s.png"), (TOTAL_FRAMES, "kf_15s.png")]
+    for fno, fname in keyframe_map:
+        scene.frame_set(fno)
+        scene.render.filepath = str(OUT_DIR / fname)
+        bpy.ops.render.render(write_still=True)
+else:
+    scene.render.filepath = str(OUT_DIR / "frame_")
+    bpy.ops.render.render(animation=True)
+'''
+
+
+def assemble_mp4(frames_dir: Path, out_mp4: Path, fps: int = 30, crf: int = 18, pattern: str = "frame_%04d.png") -> tuple[int, dict]:
+    env = detect_media_env()
+    if not env["ffmpegAvailable"]:
+        return 3, {
+            "passed": False,
+            "degraded": True,
+            "status": "RUNTIME_MISSING",
+            "missing": ["ffmpeg"],
+            "recommendedInstall": "brew install ffmpeg",
+            "message": "未检测到本机 ffmpeg，无法将 PNG 序列帧封装为 MP4；已保留原始序列帧目录。",
+        }
+
+    if not frames_dir.is_dir():
+        return 1, {"passed": False, "errors": [f"[FRAMES_DIR_MISSING] 序列帧目录不存在：{frames_dir}"]}
+
+    png_files = sorted(p for p in frames_dir.glob("*.png") if p.is_file() and p.stat().st_size > 0)
+    if not png_files:
+        return 1, {"passed": False, "errors": [f"[FRAMES_EMPTY] 序列帧目录无有效 PNG 文件：{frames_dir}"]}
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    input_spec = str(frames_dir / pattern)
+    cmd = [
+        str(env["ffmpegPath"]),
+        "-y",
+        "-framerate", str(int(fps)),
+        "-i", input_spec,
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-crf", str(int(crf)),
+        "-movflags", "+faststart",
+        str(out_mp4),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not out_mp4.is_file() or out_mp4.stat().st_size == 0:
+        return 1, {
+            "passed": False,
+            "errors": [f"[FFMPEG_FAILED] ffmpeg 合片失败 (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[:400]}"],
+        }
+
+    return 0, {
+        "passed": True,
+        "status": "ASSEMBLED",
+        "outputPath": str(out_mp4),
+        "bytes": out_mp4.stat().st_size,
+        "frameCount": len(png_files),
+        "fps": int(fps),
+        "codec": "h264",
+        "pixelFormat": "yuv420p",
+    }
+
+
+def run_live_reel(args: argparse.Namespace) -> int:
+    try:
+        import bpy  # type: ignore  # noqa: F401
+    except ImportError:
+        msg = (
+            "[DEGRADED:NO_BPY] 当前为无 bpy 的标准 Python 3 离线环境，已优雅降级跳过 live 渲染；"
+            "请使用 --emit-blender-snippet 输出脚本并通过 Blender MCP execute_blender_code 或 "
+            "`/Applications/Blender.app/Contents/MacOS/Blender --background <file.blend> --python <snippet.py>` 执行。"
+        )
+        if args.json:
+            print(json.dumps({"passed": False, "degraded": True, "reason": msg}, ensure_ascii=False, indent=2))
+        else:
+            print(msg, file=sys.stderr)
+        return 3
+
+    print("[INFO] 检测到 Blender 内置 bpy 运行环境，请通过 --emit-blender-snippet 输出并执行渲染脚本。")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="blender_video_reel.py",
+        description=(
+            "SHIP jewelry-rd L0 Blender 15 秒 3D 产品视频脚本生成器与 ffmpeg 序列帧合片器"
+            "（纯标准库单文件独立，无 bpy / 无 ffmpeg 优雅返回 exit 3）。"
+        ),
+    )
+    parser.add_argument("--check-env", action="store_true", help="只读探测本机 Blender / ffmpeg / ffprobe 环境")
+    parser.add_argument("--emit-blender-snippet", action="store_true", help="输出可 compile() 的 Blender 15s 轨道/布光/渲染代码")
+    parser.add_argument("--assemble-mp4", action="store_true", help="调用本机 ffmpeg 将 PNG 序列帧封装为 H.264 yuv420p MP4")
+    parser.add_argument("--run-live", action="store_true", help="仅在 Blender 内置 Python 环境中执行（无 bpy 优雅 exit 3）")
+    parser.add_argument("--aspect", choices=list(ASPECT_PRESETS.keys()), default="9:16", help="视频画幅（默认 9:16）")
+    parser.add_argument("--lighting", choices=list(LIGHTING_PRESETS.keys()), default="quiet-luxury-softbox", help="珠宝棚拍布光预设")
+    parser.add_argument("--camera-script", choices=list(CAMERA_SCRIPTS.keys()), default="orbit-360", help="15 秒运镜剧本")
+    parser.add_argument("--tier", choices=["preview", "final"], default="preview", help="渲染档位：preview(EEVEE快看) / final(Cycles精渲)")
+    parser.add_argument("--keyframes-only", action="store_true", help="Phase 1 锁版模式：仅输出 0s / 7.5s / 15s 三张关键帧静图")
+    parser.add_argument("--duration-sec", type=float, default=15.0, help="视频时长（秒，默认 15.0）")
+    parser.add_argument("--fps", type=int, default=30, help="帧率（默认 30）")
+    parser.add_argument("--samples", type=int, default=None, help="可选覆写渲染采样数")
+    parser.add_argument("--target-collection", default="COL_METAL_CAST", help="主体金属集合名（默认 COL_METAL_CAST）")
+    parser.add_argument("--out-dir", default="/tmp/jewelry-video-frames", help="Blender 序列帧输出目录")
+    parser.add_argument("--frames-dir", type=Path, default=None, help="--assemble-mp4 输入 PNG 序列帧目录")
+    parser.add_argument("--out", type=Path, default=None, help="--assemble-mp4 目标 .mp4 路径")
+    parser.add_argument("--crf", type=int, default=18, help="H.264 CRF 质量（默认 18）")
+    parser.add_argument("--pattern", default="frame_%04d.png", help="PNG 序列帧命名模式（默认 frame_%%04d.png）")
+    parser.add_argument("--json", action="store_true", help="以结构化 JSON 输出")
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+
+    if args.check_env:
+        info = detect_media_env()
+        if args.json:
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"[{info['status']}] blender={info['blenderAvailable']} ({info['blenderVersion'] or 'N/A'}) | "
+                f"ffmpeg={info['ffmpegAvailable']} | ffprobe={info['ffprobeAvailable']}"
+            )
+        return 0
+
+    if args.emit_blender_snippet:
+        snippet = emit_blender_snippet(
+            aspect=args.aspect,
+            lighting=args.lighting,
+            camera_script=args.camera_script,
+            tier=args.tier,
+            duration_sec=args.duration_sec,
+            fps=args.fps,
+            keyframes_only=args.keyframes_only,
+            out_dir=args.out_dir,
+            target_collection=args.target_collection,
+            samples=args.samples,
+        )
+        print(snippet)
+        return 0
+
+    if args.assemble_mp4:
+        if not args.frames_dir or not args.out:
+            print("[ERROR] --assemble-mp4 需同时传入 --frames-dir 与 --out", file=sys.stderr)
+            return 2
+        rc, rep = assemble_mp4(
+            args.frames_dir.expanduser().resolve(),
+            args.out.expanduser().resolve(),
+            fps=args.fps,
+            crf=args.crf,
+            pattern=args.pattern,
+        )
+        if args.json:
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+        else:
+            tag = "[OK]" if rep.get("passed") else ("[DEGRADED]" if rep.get("degraded") else "[BLOCKED]")
+            print(f"{tag} {rep.get('outputPath') or rep.get('message') or '; '.join(rep.get('errors', []))}")
+        return rc
+
+    if args.run_live:
+        return run_live_reel(args)
+
+    print("[ERROR] 请选择 --check-env / --emit-blender-snippet / --assemble-mp4 / --run-live（见 --help）", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

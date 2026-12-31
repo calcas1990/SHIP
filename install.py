@@ -230,11 +230,18 @@ def install_codex(bundle: Path, home: Path, dry_run: bool, lang: str) -> dict:
 
     codex_home = home / ".codex"
     skill_dst = codex_home / "skills/ship"
+    packs_dst = codex_home / "domain-packs"
     agents_dst = codex_home / "agents"
     hooks_dst = codex_home / "hooks.json"
 
     # Validate hooks.json before touching anything even in dry-run mode
     _, preserved_hooks = merge_codex_hooks(hooks_dst, dry_run=dry_run)
+
+    src_packs = src / "domain-packs"
+    pack_names = sorted(
+        p.name for p in src_packs.iterdir()
+        if p.is_dir() and not p.name.startswith(".")
+    ) if src_packs.is_dir() else []
 
     if not dry_run:
         copy_tree_real(src / "skills/ship", skill_dst)
@@ -242,6 +249,11 @@ def install_codex(bundle: Path, home: Path, dry_run: bool, lang: str) -> dict:
         dst_scripts.mkdir(parents=True, exist_ok=True)
         for py_f in sorted((src / "scripts").glob("*.py")):
             shutil.copy2(py_f, dst_scripts / py_f.name)
+
+        if pack_names:
+            packs_dst.mkdir(parents=True, exist_ok=True)
+            for pname in pack_names:
+                copy_tree_real(src_packs / pname, packs_dst / pname)
 
         agents_dst.mkdir(parents=True, exist_ok=True)
         for ag_name in CODEX_AGENT_FILES:
@@ -253,6 +265,8 @@ def install_codex(bundle: Path, home: Path, dry_run: bool, lang: str) -> dict:
     return {
         "host": "codex",
         "skill_target": str(skill_dst),
+        "domain_packs_target": str(packs_dst),
+        "domain_packs": pack_names,
         "agents_target": str(agents_dst),
         "hooks_target": str(hooks_dst),
         "preserved_existing_hook_commands": preserved_hooks,
@@ -264,6 +278,118 @@ def install_codex(bundle: Path, home: Path, dry_run: bool, lang: str) -> dict:
             else "Existing non-SHIP hooks preserved. You can also load editions/codex/ directly as a Codex plugin directory."
         ),
     }
+
+
+def render_pack_entry_card(pack_name: str, pack_meta: dict, host_pack_dir: Path) -> str:
+    """Render a compact <=40-line real SKILL.md entry card pointing to the host's real domain-pack path."""
+    p = host_pack_dir.as_posix()
+    if pack_name == "jewelry-rd":
+        lines = [
+            "---",
+            "name: jewelry-rd",
+            'description: "SHIP V1.0 珠宝全链路研发领域包入口（市场调研→产品规划→产品设计→Blender MCP 3D预检起版→系列VI与包装→推广宣传 + 横向汇报PPT自动选版出片）。仅用于实体珠宝/首饰系列研发、克重BOM核算、宝石镶嵌结构设计、Blender珠宝起版、系列VI/包装、合规推广与珠宝汇报PPT；严禁用于软件/SaaS/App/代码仓库开发、UI原型或发版推送。"',
+            "---",
+            "",
+            "# SHIP `jewelry-rd` · 珠宝全链路研发总入口",
+            "",
+            f"本技能为 SHIP `jewelry-rd` 领域包的渐进式按需路由入口，**仅在珠宝/首饰研发任务中激活**；总纲见 `{p}/README.md`。",
+            "",
+            "## 触发边界与防误触发隔离",
+            "- **正向触发**：珠宝/首饰市场调研、SKU 与克重/BOM/毛利规划、视觉哲学与宝石镶嵌工程三视图、Blender MCP 珠宝白模/审计/分层渲染与起版单、系列 VI 与包装公差/国标印记、发售叙事与广告法审校、4 类珠宝汇报 PPT 自动选版与原生 `.pptx` 出片。",
+            "- **负向排除**：软件/App/Web/SaaS 研发、代码仓库重构、UI/UX 组件或 `16-publish` 代码发版（归口 `$ship` 软件内核）；普通游戏/建筑/家具 3D 建模；软件/非珠宝通用汇报 PPT。",
+            "- **既有技能分工（零冲突）**：本包负责 `01→06` 全链路研发与 `07` 珠宝汇报原生 `.pptx` 出片；批量 VI 应用图、通用 Beautify、动效网页演示与视频分镜分别归口 `jewelry-vi-workflow`、`ppt-master`、`frontend-slides` 与 `jewelry-tvc-storyboard`。",
+            "",
+            "## 六阶段与横向出片按需加载入口（禁止一次性全量读取）",
+            f"1. 市场调研：`{p}/skills/01-market-research/SKILL.md`",
+            f"2. 产品规划：`{p}/skills/02-product-planning/SKILL.md`",
+            f"3. 产品设计：`{p}/skills/03-product-design/SKILL.md`",
+            f"4. 3D 建模与起版：`{p}/skills/04-3d-prototyping/SKILL.md`",
+            f"5. 系列 VI 与包装：`{p}/skills/05-collection-vi-packaging/SKILL.md`",
+            f"6. 推广宣传：`{p}/skills/06-marketing-promotion/SKILL.md`",
+            f"7. 汇报 PPT 出片（横向，4 类珠宝 PPT 自动选版与原生出片）：`{p}/skills/07-deck-composer/SKILL.md`",
+            "",
+            "## 单一真相源模板与 L0 确定性脚本（`--help` 先行）",
+            f"- **模板**：`{p}/templates/COLLECTION_BRIEF.md`、`HANDOFF.md`、`FACTORY_TECH_PACK.json`",
+            f"- **参考表**：`{p}/references/jewelry-materials.json`、`engineering-gates.json`、`craft-standards-matrix.json`、`evidence-grounding.md`、`decision-checkpoints.md`、`blender-mcp-discipline.md`、`factory-cad-boundary.md`、`3d-video-turntable-spec.md`、`high-fidelity-media-lock.md`、`ppt-style-presets.json`、`ppt-layout-specs.md`、`project-layout.md`",
+            "- **L0 脚本（纯标准库离线可诊断）**：",
+            f"  - `python3 -B {p}/scripts/jewelry_gate_check.py --help`",
+            f"  - `python3 -B {p}/scripts/jewelry_weight_bom.py --help`",
+            f"  - `python3 -B {p}/scripts/blender_jewelry_audit.py --help`",
+            f"  - `python3 -B {p}/scripts/blender_video_reel.py --help` ｜ `python3 -B {p}/scripts/jewelry_media_audit.py --help`",
+            f"  - `python3 -B {p}/scripts/jewelry_deck_plan.py --help`",
+            f"  - `python3 -B {p}/scripts/jewelry_pptx_build.py --check-env --json`",
+            f"  - `python3 -B {p}/scripts/jewelry_deck_qa.py --help`",
+        ]
+        return "\n".join(lines) + "\n"
+
+    summary = str(pack_meta.get("summary", f"SHIP optional domain pack {pack_name}")).replace('"', "'")
+    lines = [
+        "---",
+        f"name: {pack_name}",
+        f'description: "{summary}"',
+        "---",
+        "",
+        f"# SHIP `{pack_name}` · 领域包总入口",
+        "",
+        f"- **总纲文档**：`{p}/README.md`",
+        f"- **元数据清单**：`{p}/pack.json`",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def install_pack_entry_cards(bundle: Path, host: str, home: Path, pack_entries: list[str], dry_run: bool) -> list[dict]:
+    """Opt-in installer for host-level lightweight domain-pack SKILL.md entry cards (default off)."""
+    results: list[dict] = []
+    if not pack_entries:
+        return results
+
+    seen: list[str] = []
+    for raw in pack_entries:
+        for item in raw.split(","):
+            pname = item.strip()
+            if pname and pname not in seen:
+                seen.append(pname)
+
+    for pname in seen:
+        src_pack = bundle / "domain-packs" / pname
+        pack_json = src_pack / "pack.json"
+        if not pack_json.is_file():
+            raise FileNotFoundError(f"未找到指定领域包或其 pack.json：{pname}")
+        pack_meta = json.loads(pack_json.read_text(encoding="utf-8"))
+
+        targets: list[tuple[str, Path, Path]] = []
+        if host in ("antigravity", "all"):
+            targets.append((
+                "antigravity",
+                home / ".gemini/config/skills" / pname / "SKILL.md",
+                home / ".gemini/config/plugins/ship/domain-packs" / pname,
+            ))
+        if host in ("codex", "all"):
+            targets.append((
+                "codex",
+                home / ".codex/skills" / pname / "SKILL.md",
+                home / ".codex/domain-packs" / pname,
+            ))
+
+        for hname, entry_file, host_pack_dir in targets:
+            content = render_pack_entry_card(pname, pack_meta, host_pack_dir)
+            line_count = len(content.splitlines())
+            if line_count > 40:
+                raise ValueError(f"领域包入口卡超过 40 行预算：{pname} ({line_count} 行)")
+            if not dry_run:
+                if entry_file.is_symlink():
+                    entry_file.unlink()
+                entry_file.parent.mkdir(parents=True, exist_ok=True)
+                entry_file.write_text(content, encoding="utf-8")
+            results.append({
+                "host": hname,
+                "pack": pname,
+                "entry_target": str(entry_file),
+                "host_pack_dir": str(host_pack_dir),
+                "lines": line_count,
+                "dry_run": dry_run,
+            })
+    return results
 
 
 def uninstall_host(host: str, home: Path, dry_run: bool) -> list[dict]:
@@ -322,7 +448,7 @@ def prompt_interactive_host(lang: str) -> str:
     return mapping[choice]
 
 
-def verify_installed_targets(bundle: Path, host: str, home: Path) -> tuple[bool, list[str]]:
+def verify_installed_targets(bundle: Path, host: str, home: Path, pack_entries: list[dict] | None = None) -> tuple[bool, list[str]]:
     notes: list[str] = []
     ok = True
 
@@ -363,11 +489,29 @@ def verify_installed_targets(bundle: Path, host: str, home: Path) -> tuple[bool,
             cx_root / "hooks.json",
             *[cx_root / "agents" / a for a in CODEX_AGENT_FILES],
         ]
+        src_packs = bundle / "editions/codex/domain-packs"
+        if src_packs.is_dir():
+            for pdir in sorted(src_packs.iterdir()):
+                if pdir.is_dir() and not pdir.name.startswith(".") and (pdir / "pack.json").is_file():
+                    req.append(cx_root / "domain-packs" / pdir.name / "pack.json")
+                    req.append(cx_root / "domain-packs" / pdir.name / "README.md")
         if all(p.is_file() for p in req):
             notes.append("codex files OK")
         else:
             ok = False
             notes.append("codex files incomplete")
+
+    if pack_entries:
+        entry_ok = True
+        for pe in pack_entries:
+            ef = Path(pe["entry_target"])
+            if not ef.is_file() or ef.is_symlink() or len(ef.read_text(encoding="utf-8").splitlines()) > 40:
+                entry_ok = False
+        if entry_ok:
+            notes.append(f"pack entry cards OK ({len(pack_entries)})")
+        else:
+            ok = False
+            notes.append("pack entry cards incomplete")
     return ok, notes
 
 
@@ -381,6 +525,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--uninstall", action="store_true", help="Remove SHIP files and only SHIP entries from Codex hooks.json")
     parser.add_argument("--home", default=None, help="Override target $HOME directory (useful for isolated tests)")
     parser.add_argument("--skip-verify", action="store_true", help="Skip post-install verify_install.py self-check")
+    parser.add_argument(
+        "--install-pack-entry",
+        action="append",
+        default=[],
+        metavar="PACK",
+        help="Optional (off by default): generate/update <=40-line host skill entry SKILL.md for a domain pack (e.g. jewelry-rd)",
+    )
     parser.add_argument("--lang", choices=["zh", "en"], default="zh", help="Output language (default: zh)")
     parser.add_argument("--json", action="store_true", help="Emit structured JSON output")
     return parser
@@ -421,11 +572,14 @@ def main() -> int:
             installed.append(install_antigravity(bundle, target_home, dry_run=args.dry_run, lang=args.lang))
         if host in ("codex", "all"):
             installed.append(install_codex(bundle, target_home, dry_run=args.dry_run, lang=args.lang))
+        pack_entry_results = install_pack_entry_cards(
+            bundle, host, target_home, args.install_pack_entry, dry_run=args.dry_run
+        )
 
         verify_ok = True
         verify_notes: list[str] = []
         if not args.dry_run and not args.skip_verify:
-            verify_ok, verify_notes = verify_installed_targets(bundle, host, target_home)
+            verify_ok, verify_notes = verify_installed_targets(bundle, host, target_home, pack_entries=pack_entry_results)
 
         payload = {
             "ok": verify_ok,
@@ -434,6 +588,7 @@ def main() -> int:
             "host": host,
             "dry_run": args.dry_run,
             "installed": installed,
+            "pack_entries": pack_entry_results,
             "verify_notes": verify_notes,
         }
         if args.json:
@@ -447,12 +602,16 @@ def main() -> int:
                         print(f"  - Antigravity: {item['target']}")
                     else:
                         print(f"  - Codex 技能: {item['skill_target']}")
+                        if item.get("domain_packs"):
+                            print(f"  - Codex 领域包: {item['domain_packs_target']} ({', '.join(item['domain_packs'])})")
                         print(f"  - Codex 子代理: {item['agents_target']} (3 个 .toml)")
                         print(
                             f"  - Codex Hooks: {item['hooks_target']} "
                             f"(已安全增量合并，保留原有 {item['preserved_existing_hook_commands']} 条非 SHIP 钩子)"
                         )
                         print(f"  - 提示: {item['note']}")
+                for pe in pack_entry_results:
+                    print(f"  - 领域包入口卡 ({pe['host']}/{pe['pack']}): {pe['entry_target']} ({pe['lines']} 行)")
                 if verify_notes:
                     print(f"  - 自检结果: {', '.join(verify_notes)}")
             else:
@@ -462,12 +621,16 @@ def main() -> int:
                         print(f"  - Antigravity: {item['target']}")
                     else:
                         print(f"  - Codex skill: {item['skill_target']}")
+                        if item.get("domain_packs"):
+                            print(f"  - Codex domain packs: {item['domain_packs_target']} ({', '.join(item['domain_packs'])})")
                         print(f"  - Codex agents: {item['agents_target']} (3 .toml files)")
                         print(
                             f"  - Codex hooks: {item['hooks_target']} "
                             f"(safely merged; {item['preserved_existing_hook_commands']} non-SHIP hook commands preserved)"
                         )
                         print(f"  - Note: {item['note']}")
+                for pe in pack_entry_results:
+                    print(f"  - Pack entry card ({pe['host']}/{pe['pack']}): {pe['entry_target']} ({pe['lines']} lines)")
                 if verify_notes:
                     print(f"  - Self-check: {', '.join(verify_notes)}")
         return 0 if verify_ok else 1

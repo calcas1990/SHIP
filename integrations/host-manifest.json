@@ -11,6 +11,7 @@
     "commander/COMMANDER.zh-CN.md"
   ],
   "optionalDomainPacks": [
+    "domain-packs/jewelry-rd/pack.json",
     "domain-packs/macos-swift/pack.json"
   ],
   "hosts": {
