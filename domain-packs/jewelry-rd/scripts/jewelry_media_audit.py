@@ -42,6 +42,45 @@ from pathlib import Path
 
 PACK_DIR = Path(__file__).resolve().parents[1]
 BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
+BOM_SCRIPT = PACK_DIR / "scripts/jewelry_weight_bom.py"
+AUDIT_SCRIPT = PACK_DIR / "scripts/blender_jewelry_audit.py"
+GATE_SCRIPT = PACK_DIR / "scripts/jewelry_gate_check.py"
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def _run_sibling_json(script_path: Path, cli_args: list[str]) -> tuple[int, dict | None, str]:
+    """Run a sibling jewelry-rd script in read-only subprocess with `-B` (zero __pycache__)."""
+    if not script_path.is_file():
+        return 2, None, f"脚本不存在：{script_path}"
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-B", str(script_path), *cli_args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        return 2, None, str(exc)
+    out = (proc.stdout or "").strip()
+    err = (proc.stderr or "").strip()
+    if out:
+        try:
+            parsed = json.loads(out)
+            if isinstance(parsed, dict):
+                return proc.returncode, parsed, err
+        except ValueError:
+            pass
+    return proc.returncode, None, err or out or f"rc={proc.returncode}"
 
 OOXML_NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -167,59 +206,162 @@ def _resolve_zip_rel_target(base_part: str, target: str) -> str | None:
     return norm
 
 
-def _is_valid_jpeg_bytes(raw: bytes) -> bool:
+def _parse_jpeg_wh(raw: bytes) -> tuple[int, int] | None:
     if len(raw) < 20 or raw[:2] != b"\xff\xd8":
-        return False
+        return None
     idx = 2
     n = len(raw)
-    saw_sof = False
+    dims: tuple[int, int] | None = None
     saw_sos = False
     sof_markers = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
     while idx < n:
         if raw[idx] != 0xFF:
-            return False
+            return None
         while idx < n and raw[idx] == 0xFF:
             idx += 1
         if idx >= n:
             break
         marker = raw[idx]
         idx += 1
-        if marker == 0xD9:  # EOI
-            break
+        if marker == 0xD9:  # EOI before SOS
+            return None
         if marker == 0x00 or (0xD0 <= marker <= 0xD7) or marker == 0x01:
             continue
         if idx + 2 > n:
-            return False
+            return None
         seg_len = struct.unpack(">H", raw[idx : idx + 2])[0]
         if seg_len < 2 or idx + seg_len > n:
-            return False
+            return None
         if marker in sof_markers:
             if seg_len < 8:
-                return False
+                return None
             h, w = struct.unpack(">HH", raw[idx + 3 : idx + 7])
             if w <= 0 or h <= 0:
-                return False
-            saw_sof = True
+                return None
+            dims = (w, h)
         elif marker == 0xDA:  # SOS
             saw_sos = True
+            idx += seg_len
             break
         idx += seg_len
-    return saw_sof and saw_sos
+    if not (dims and saw_sos):
+        return None
+    # Scan entropy-coded stream after SOS for an authentic EOI (0xFF 0xD9) marker
+    saw_eoi = False
+    while idx < n - 1:
+        pos = raw.find(b"\xff", idx)
+        if pos < 0 or pos >= n - 1:
+            break
+        j = pos + 1
+        while j < n and raw[j] == 0xFF:
+            j += 1
+        if j >= n:
+            break
+        m = raw[j]
+        if m == 0xD9:
+            saw_eoi = True
+            break
+        if m == 0x00 or (0xD0 <= m <= 0xD7) or m == 0x01:
+            idx = j + 1
+            continue
+        if j + 3 > n:
+            break
+        sl = struct.unpack(">H", raw[j + 1 : j + 3])[0]
+        if sl < 2 or j + 1 + sl > n:
+            break
+        idx = j + 1 + sl
+    return dims if saw_eoi else None
 
 
-def _is_valid_webp_bytes(raw: bytes) -> bool:
+def _is_valid_jpeg_bytes(raw: bytes) -> bool:
+    return _parse_jpeg_wh(raw) is not None
+
+
+def _parse_webp_wh(raw: bytes) -> tuple[int, int] | None:
     if len(raw) < 20 or raw[:4] != b"RIFF" or raw[8:12] != b"WEBP":
-        return False
+        return None
     riff_size = struct.unpack("<I", raw[4:8])[0]
     if riff_size < 12 or riff_size + 8 > len(raw):
-        return False
+        return None
     chunk_tag = raw[12:16]
     chunk_size = struct.unpack("<I", raw[16:20])[0]
     if chunk_tag not in (b"VP8 ", b"VP8L", b"VP8X"):
-        return False
+        return None
     if chunk_size <= 0 or 20 + chunk_size > riff_size + 8:
-        return False
-    return True
+        return None
+    if chunk_tag == b"VP8 ":
+        if chunk_size < 10 or len(raw) < 30:
+            return None
+        if (raw[20] & 0x01) != 0 or raw[23:26] != b"\x9d\x01\x2a":
+            return None
+        w = struct.unpack("<H", raw[26:28])[0] & 0x3FFF
+        h = struct.unpack("<H", raw[28:30])[0] & 0x3FFF
+    elif chunk_tag == b"VP8L":
+        if chunk_size < 5 or len(raw) < 25 or raw[20] != 0x2F:
+            return None
+        bits = struct.unpack("<I", raw[21:25])[0]
+        w = (bits & 0x3FFF) + 1
+        h = ((bits >> 14) & 0x3FFF) + 1
+    else:  # VP8X
+        if chunk_size < 10 or len(raw) < 30:
+            return None
+        w = 1 + int.from_bytes(raw[24:27], "little")
+        h = 1 + int.from_bytes(raw[27:30], "little")
+    if w <= 0 or h <= 0:
+        return None
+    return (w, h)
+
+
+def _is_valid_webp_bytes(raw: bytes) -> bool:
+    return _parse_webp_wh(raw) is not None
+
+
+def _validate_image_file_and_wh(path: Path) -> tuple[bool, tuple[int, int] | None, str]:
+    """Pure-stdlib true image format decode & dimension extractor (blocks 1-byte / truncated / forged files)."""
+    if path.is_symlink():
+        return False, None, "图像路径为符号链接"
+    if not path.is_file():
+        return False, None, "图像文件不存在"
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        return False, None, f"无法读取文件元信息：{exc}"
+    if size < 12:
+        return False, None, f"图像文件体积过小（{size} 字节），非合法可解码图像"
+    ext = path.suffix.lower()
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(16)
+    except OSError as exc:
+        return False, None, f"无法读取图像字节：{exc}"
+    if head[:8] == b"\x89PNG\r\n\x1a\n" or ext == ".png":
+        try:
+            stream = PngRgbaStream(path)
+            stream.verify_full()
+            if stream.width <= 0 or stream.height <= 0:
+                return False, None, "PNG 宽高无效"
+            return True, (stream.width, stream.height), ""
+        except ValueError as exc:
+            return False, None, f"PNG 解码校验失败：{exc}"
+    if head[:3] == b"\xff\xd8\xff" or ext in (".jpg", ".jpeg"):
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            return False, None, f"读取 JPEG 失败：{exc}"
+        wh = _parse_jpeg_wh(raw)
+        if wh is None:
+            return False, None, "JPEG 帧结构或 EOI 结尾校验失败"
+        return True, wh, ""
+    if (head[:4] == b"RIFF" and head[8:12] == b"WEBP") or ext == ".webp":
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            return False, None, f"读取 WebP 失败：{exc}"
+        wh = _parse_webp_wh(raw)
+        if wh is None:
+            return False, None, "WebP 块结构或分辨率解析失败"
+        return True, wh, ""
+    return False, None, f"不支持或无法解码的图像格式（后缀={ext or '无'}）"
 
 
 def _is_valid_image_bytes(raw: bytes, ext_hint: str = "") -> bool:
@@ -747,10 +889,63 @@ def _collect_ppt_plans_and_qas(
                 norm_dt = aliases.get(raw_dt, raw_dt)
                 obj_copy = dict(obj)
                 obj_copy["_canonicalDeckType"] = norm_dt
+                obj_copy["_planSha256"] = _sha256_file(jf)
                 plans.append((jf, obj_copy))
-            elif "pptx" in obj and ("visualQaStatus" in obj or ("slideCount" in obj and "errorCount" in obj)):
+            elif (
+                obj.get("docType") == "jewelry-deck-qa-report"
+                or ("pptx" in obj and ("visualQaStatus" in obj or ("slideCount" in obj and "errorCount" in obj)))
+            ):
                 qas.append((jf, obj))
     return plans, qas
+
+
+def _collect_factory_evidence_jsons(project_root: Path, deliv_f2_root: Path) -> dict[str, list[tuple[Path, dict]]]:
+    buckets: dict[str, list[tuple[Path, dict]]] = {
+        "gate_reports": [],
+        "audit_verifies": [],
+        "raw_audits": [],
+        "bom_reports": [],
+    }
+    search_dirs = [
+        deliv_f2_root,
+        project_root / "04-3d-cad",
+        project_root / "02-product-planning",
+    ]
+    seen: set[Path] = set()
+    for sdir in search_dirs:
+        if not sdir.is_dir() or sdir.is_symlink():
+            continue
+        for jf in sorted(sdir.rglob("*.json")):
+            if jf.is_symlink() or not jf.is_file() or jf.name.startswith("."):
+                continue
+            rjf = jf.resolve()
+            if rjf in seen:
+                continue
+            seen.add(rjf)
+            try:
+                obj = json.loads(jf.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(obj, dict):
+                continue
+            dt = str(obj.get("docType") or "").strip()
+            if dt == "jewelry-gate-check-report":
+                buckets["gate_reports"].append((jf, obj))
+            elif dt in ("jewelry-blender-audit-verification", "jewelry-tech-pack-verification"):
+                buckets["audit_verifies"].append((jf, obj))
+            elif dt == "jewelry-bom-report":
+                buckets["bom_reports"].append((jf, obj))
+            elif dt == "jewelry-blender-audit-raw" or (
+                dt not in ("jewelry-factory-tech-pack", "jewelry-deck-plan", "jewelry-deck-qa-report")
+                and (
+                    "minWallThicknessMm" in obj
+                    or "metalPartCount" in obj
+                    or "gemMetalClearances" in obj
+                    or "manifoldWatertight" in obj
+                )
+            ):
+                buckets["raw_audits"].append((jf, obj))
+    return buckets
 
 
 def audit_deliverables(
@@ -762,6 +957,7 @@ def audit_deliverables(
     ppt_set: str = "auto",
     check_review_staging: bool = True,
     allow_review_staging: bool = False,
+    as_of_date: str | None = None,
 ) -> dict:
     errors: list[str] = []
     warnings: list[str] = []
@@ -855,14 +1051,13 @@ def audit_deliverables(
                     f"距新 6 份正式套件缺少：{', '.join(missing_six)}"
                 )
 
-    # Decision 1A: bind every formal PPT to its unique blueprint, final plan JSON & passed QA report JSON
+    # Decision 1A & P0-N02: bind every formal PPT to its unique blueprint, final plan JSON & SHA-256-bound QA report JSON
     ppt_trace_summary: dict[str, dict] = {}
     if active_deck_filenames:
         plans_all, qas_all = _collect_ppt_plans_and_qas(project_root, deck_aliases)
-        used_plan_paths: set[Path] = set()
-        used_qa_paths: set[Path] = set()
         for fname in active_deck_filenames:
             pf, actual_slides = valid_ppts_by_name[fname]
+            actual_ppt_sha = _sha256_file(pf)
             expected_ids = (
                 [fn_to_deck_id[fname]]
                 if ppt_set_matched == "six-decks"
@@ -872,24 +1067,38 @@ def audit_deliverables(
                 errors.append(f"[DELIVERABLE_PPTX_BLUEPRINT_UNMAPPED] 正式 PPT {fname} 未映射到任何官方蓝图")
                 continue
 
-            # Find unique matching plan JSON (prefer exact stem/filename match, then canonical deckType match)
-            matched_plan: tuple[Path, dict] | None = None
+            # Collect ALL matching plans to detect duplicate/conflicting plan JSONs
+            matched_plans: list[tuple[Path, dict]] = []
             for pp, pobj in plans_all:
-                if pp in used_plan_paths:
-                    continue
                 cdt = str(pobj.get("_canonicalDeckType") or "")
                 out_fn = str(pobj.get("filename") or pobj.get("reportFilename") or "").strip()
                 if cdt in expected_ids or (out_fn and Path(out_fn).name == fname):
-                    matched_plan = (pp, pobj)
-                    break
+                    matched_plans.append((pp, pobj))
 
-            if matched_plan is None:
+            matched_plan: tuple[Path, dict] | None = None
+            if not matched_plans:
                 errors.append(
                     f"[DELIVERABLE_PPTX_PLAN_MISSING] 正式 PPT {fname}（蓝图 {'/'.join(expected_ids)}）缺少关联规划 JSON（docType=jewelry-deck-plan）"
                 )
             else:
+                if len(matched_plans) > 1:
+                    plan_sigs = {
+                        (
+                            str(po.get("mode") or "").strip().lower(),
+                            po.get("passed") is True,
+                            po.get("slideCount"),
+                            str(po.get("planContentSha256") or "").strip().lower(),
+                            str(po.get("_planSha256") or ""),
+                        )
+                        for _, po in matched_plans
+                    }
+                    if len(plan_sigs) > 1:
+                        p_names = ", ".join(p.relative_to(project_root).as_posix() for p, _ in matched_plans)
+                        errors.append(
+                            f"[DELIVERABLE_PPTX_PLAN_CONFLICT] 正式 PPT {fname} 命中 {len(matched_plans)} 份内容/状态冲突的规划 JSON：{p_names}"
+                        )
+                matched_plan = matched_plans[0]
                 pp, pobj = matched_plan
-                used_plan_paths.add(pp)
                 p_passed = pobj.get("passed") is True
                 p_mode = str(pobj.get("mode") or "").strip().lower()
                 p_slides_raw = pobj.get("slideCount")
@@ -910,23 +1119,40 @@ def audit_deliverables(
                         f"[DELIVERABLE_PPTX_PLAN_INVALID] 正式 PPT {fname} 实际页数 {actual_slides} 与规划 {pp.name} 页数 {p_slides} 不一致"
                     )
 
-            # Find unique matching QA JSON
-            matched_qa: tuple[Path, dict] | None = None
+            # Collect ALL matching QA JSONs (never break on first match; detect conflicts & enforce pptxSha256)
+            matched_qas: list[tuple[Path, dict]] = []
             for qp, qobj in qas_all:
-                if qp in used_qa_paths:
-                    continue
                 qa_pptx_name = Path(str(qobj.get("pptx") or "")).name
                 if qa_pptx_name == fname:
-                    matched_qa = (qp, qobj)
-                    break
+                    matched_qas.append((qp, qobj))
 
-            if matched_qa is None:
+            matched_qa: tuple[Path, dict] | None = None
+            qa_sha_recorded: str | None = None
+            if not matched_qas:
                 errors.append(
                     f"[DELIVERABLE_PPTX_QA_MISSING] 正式 PPT {fname} 缺少对应 QA 质检报告 JSON（须由 jewelry_deck_qa.py 产出并匹配文件名）"
                 )
             else:
+                if len(matched_qas) > 1:
+                    qa_sigs = {
+                        (
+                            str(qo.get("pptxSha256") or "").strip().lower(),
+                            qo.get("passed") is True,
+                            str(qo.get("errorCount")),
+                            str(qo.get("slideCount")),
+                            bool(qo.get("degraded")),
+                            deck_aliases.get(str(qo.get("deckType") or "").strip(), str(qo.get("deckType") or "").strip()),
+                            str(qo.get("planSha256") or "").strip().lower(),
+                        )
+                        for _, qo in matched_qas
+                    }
+                    if len(qa_sigs) > 1:
+                        q_names = ", ".join(p.relative_to(project_root).as_posix() for p, _ in matched_qas)
+                        errors.append(
+                            f"[DELIVERABLE_PPTX_QA_CONFLICT] 正式 PPT {fname} 存在 {len(matched_qas)} 份冲突的 QA 报告：{q_names}"
+                        )
+                matched_qa = matched_qas[0]
                 qp, qobj = matched_qa
-                used_qa_paths.add(qp)
                 q_passed = qobj.get("passed") is True
                 try:
                     q_err_cnt = int(qobj.get("errorCount", 0))
@@ -945,11 +1171,28 @@ def audit_deliverables(
                         f"[DELIVERABLE_PPTX_QA_INVALID] 正式 PPT {fname} 实际页数 {actual_slides} 与 QA 报告 {qp.name} 页数 {q_slides} 不一致"
                     )
                 q_sha = str(qobj.get("pptxSha256") or "").strip().lower()
-                if q_sha:
-                    actual_sha = hashlib.sha256(pf.read_bytes()).hexdigest().lower()
-                    if q_sha != actual_sha:
+                qa_sha_recorded = q_sha or None
+                if not q_sha or not SHA256_HEX_RE.match(q_sha):
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_QA_HASH_MISSING] 正式 PPT {fname} 关联 QA 报告 {qp.name} 缺少合法 64 位 pptxSha256（禁止同名同页数换稿沿用旧 QA）"
+                    )
+                elif q_sha != actual_ppt_sha:
+                    errors.append(
+                        f"[DELIVERABLE_PPTX_QA_HASH_MISMATCH] 正式 PPT {fname} 磁盘文件 SHA-256（{actual_ppt_sha[:12]}...）与 QA 报告 {qp.name} 记录（{q_sha[:12]}...）不一致"
+                    )
+                q_dt_raw = str(qobj.get("deckType") or "").strip()
+                if q_dt_raw:
+                    q_dt_norm = deck_aliases.get(q_dt_raw, q_dt_raw)
+                    if q_dt_norm not in expected_ids:
                         errors.append(
-                            f"[DELIVERABLE_PPTX_QA_INVALID] 正式 PPT {fname} 文件 SHA-256 与 QA 报告 {qp.name} 记录不一致"
+                            f"[DELIVERABLE_PPTX_QA_INVALID] 正式 PPT {fname} 关联 QA 报告 {qp.name} 的 deckType={q_dt_raw!r} 与蓝图 {'/'.join(expected_ids)} 不一致"
+                        )
+                q_plan_sha = str(qobj.get("planSha256") or "").strip().lower()
+                if q_plan_sha and matched_plan is not None:
+                    actual_plan_sha = str(matched_plan[1].get("_planSha256") or "").strip().lower()
+                    if not SHA256_HEX_RE.match(q_plan_sha) or q_plan_sha != actual_plan_sha:
+                        errors.append(
+                            f"[DELIVERABLE_PPTX_QA_PLAN_MISMATCH] 正式 PPT {fname} 关联 QA 报告 {qp.name} 的 planSha256 与规划 {matched_plan[0].name} 不一致"
                         )
                 if qobj.get("degraded") is True and q_passed and q_err_cnt == 0:
                     degraded_reasons.append(f"ppt_qa_degraded:{fname}")
@@ -961,19 +1204,21 @@ def audit_deliverables(
             ppt_trace_summary[fname] = {
                 "blueprintIds": expected_ids,
                 "slideCount": actual_slides,
+                "pptxSha256": actual_ppt_sha,
+                "qaPptxSha256": qa_sha_recorded,
                 "planMatched": matched_plan[0].relative_to(project_root).as_posix() if matched_plan else None,
                 "qaMatched": matched_qa[0].relative_to(project_root).as_posix() if matched_qa else None,
                 "qaDegraded": bool(matched_qa[1].get("degraded")) if matched_qa else False,
             }
 
-    # 2. 02-给工厂起版包: per-SKU valid FACTORY_TECH_PACK.json, valid .stl, 6 unique-role renders (exact SKU boundary match)
+    # 2. 02-给工厂起版包: per-SKU cryptographic evidence chain (P0-N08, Decision 1A) + valid .stl + 6 renders
     f2_root = deliv_root / "02-给工厂起版包"
     f2_files = exit_files.get("02-给工厂起版包", [])
     json_files = [f for f in f2_files if f.suffix.lower() == ".json"]
     stl_files = [f for f in f2_files if f.suffix.lower() == ".stl"]
     img_files = [f for f in f2_files if f.suffix.lower() in VALID_IMAGE_EXTS]
 
-    valid_tp_by_sku: dict[str, Path] = {}
+    all_tp_by_sku: dict[str, tuple[Path, dict, bool]] = {}
     for jf in json_files:
         try:
             tp = json.loads(jf.read_text(encoding="utf-8"))
@@ -982,20 +1227,248 @@ def audit_deliverables(
         if not isinstance(tp, dict) or tp.get("docType") != "jewelry-factory-tech-pack":
             continue
         sku = str(tp.get("skuCode", "")).strip()
+        if not sku:
+            continue
         boundary = str(tp.get("boundaryNotice", ""))
         checks = tp.get("auditChecksPassed") or {}
         flags_ok = all(
             checks.get(k) is True
             for k in ("manifoldWatertight", "normalsOutward", "transformsClean", "minWallPass", "gemClearancePass", "weightBudgetPass")
         )
-        if sku and "工厂" in boundary and "缩水" in boundary and flags_ok:
-            valid_tp_by_sku[sku] = jf
+        basic_ok = ("工厂" in boundary and "缩水" in boundary and flags_ok)
+        if sku not in all_tp_by_sku or basic_ok:
+            all_tp_by_sku[sku] = (jf, tp, basic_ok)
+
+    evidence_buckets = _collect_factory_evidence_jsons(project_root, f2_root)
+    bom_budget_path = project_root / "02-product-planning/bom-budget.json"
+    bom_budget_sha = _sha256_file(bom_budget_path) if (bom_budget_path.is_file() and not bom_budget_path.is_symlink()) else None
+    factory_trace_summary: dict[str, dict] = {}
 
     for sku in skus:
-        if sku not in valid_tp_by_sku:
+        tp_entry = all_tp_by_sku.get(sku)
+        sku_trace: dict[str, object] = {
+            "techPackPath": None,
+            "techPackSha256": None,
+            "revision": None,
+            "gateReport": None,
+            "auditReport": None,
+            "auditVerifyReport": None,
+            "bomReport": None,
+        }
+        if tp_entry is None or not tp_entry[2]:
             errors.append(
                 f"[DELIVERABLE_TECH_PACK_INVALID] DELIVERABLES/02-给工厂起版包/ 缺少款号 {sku} 的合规 FACTORY_TECH_PACK.json（须含 boundaryNotice 且 6 项 auditChecksPassed 全 true）"
             )
+        if tp_entry is not None:
+            tp_path, tp_obj, _ = tp_entry
+            tp_sha = _sha256_file(tp_path)
+            tp_rev = str(tp_obj.get("version") or tp_obj.get("revision") or "").strip()
+            sku_trace["techPackPath"] = tp_path.relative_to(project_root).as_posix()
+            sku_trace["techPackSha256"] = tp_sha
+            sku_trace["revision"] = tp_rev or None
+
+            # 2a. Production gate report (jewelry-gate-check-report)
+            gate_cands = [
+                (gp, go) for gp, go in evidence_buckets["gate_reports"]
+                if str(go.get("skuCode") or "").strip() == sku
+                or str(go.get("techPackSha256") or "").strip().lower() == tp_sha
+                or _path_matches_sku(gp.relative_to(project_root), sku, skus)
+            ]
+            matched_gate: tuple[Path, dict] | None = None
+            if not gate_cands:
+                errors.append(
+                    f"[DELIVERABLE_GATE_REPORT_MISSING] 款号 {sku} 缺少关联生产门禁报告（docType=jewelry-gate-check-report，须由 jewelry_gate_check.py --production-approval 产出）"
+                )
+            else:
+                exact_gate = [
+                    (gp, go) for gp, go in gate_cands
+                    if str(go.get("techPackSha256") or "").strip().lower() == tp_sha
+                ]
+                if not exact_gate:
+                    errors.append(
+                        f"[DELIVERABLE_GATE_REPORT_STALE] 款号 {sku} 生产门禁报告的 techPackSha256 与当前 FACTORY_TECH_PACK.json（{tp_sha[:12]}...）不匹配或已过期"
+                    )
+                else:
+                    matched_gate = exact_gate[0]
+                    gp, go = matched_gate
+                    sku_trace["gateReport"] = gp.relative_to(project_root).as_posix()
+                    g_sku = str(go.get("skuCode") or "").strip()
+                    g_rev = str(go.get("revision") or "").strip()
+                    try:
+                        g_err_cnt = int(go.get("error_count", len(go.get("errors") or [])))
+                    except (TypeError, ValueError):
+                        g_err_cnt = 1
+                    if go.get("productionApproval") is not True:
+                        errors.append(
+                            f"[DELIVERABLE_GATE_REPORT_FAILED] 款号 {sku} 门禁报告 {gp.name} 未开启 --production-approval（productionApproval != true）"
+                        )
+                    if go.get("passed") is not True or g_err_cnt != 0:
+                        errors.append(
+                            f"[DELIVERABLE_GATE_REPORT_FAILED] 款号 {sku} 门禁报告 {gp.name} 未通过（passed={go.get('passed')}, error_count={g_err_cnt}）"
+                        )
+                    if g_sku != sku:
+                        errors.append(
+                            f"[DELIVERABLE_GATE_REPORT_FAILED] 款号 {sku} 门禁报告 {gp.name} 的 skuCode={g_sku!r} 不一致"
+                        )
+                    if tp_rev and g_rev != tp_rev:
+                        errors.append(
+                            f"[DELIVERABLE_GATE_REPORT_FAILED] 款号 {sku} 门禁报告 {gp.name} 的 revision={g_rev!r} 与起版单 {tp_rev!r} 不一致"
+                        )
+
+            # 2b. Raw audit.json + strict geometry verification report
+            raw_audit_cands = [
+                (ap, ao) for ap, ao in evidence_buckets["raw_audits"]
+                if str(ao.get("skuCode") or "").strip() == sku
+                or _path_matches_sku(ap.relative_to(project_root), sku, skus)
+            ]
+            raw_audit_path: Path | None = None
+            raw_audit_sha: str | None = None
+            if not raw_audit_cands:
+                errors.append(
+                    f"[DELIVERABLE_AUDIT_REPORT_MISSING] 款号 {sku} 缺少原始几何审计报告 audit.json（须由 blender_jewelry_audit.py 导出）"
+                )
+            else:
+                exact_sku_audits = [x for x in raw_audit_cands if str(x[1].get("skuCode") or "").strip() == sku]
+                raw_audit_path = (exact_sku_audits[0][0] if exact_sku_audits else raw_audit_cands[0][0])
+                raw_audit_sha = _sha256_file(raw_audit_path)
+                sku_trace["auditReport"] = raw_audit_path.relative_to(project_root).as_posix()
+
+            av_cands = [
+                (vp, vo) for vp, vo in evidence_buckets["audit_verifies"]
+                if str(vo.get("skuCode") or "").strip() == sku
+                or (raw_audit_sha and str(vo.get("auditReportSha256") or "").strip().lower() == raw_audit_sha)
+                or str(vo.get("techPackSha256") or "").strip().lower() == tp_sha
+                or _path_matches_sku(vp.relative_to(project_root), sku, skus)
+            ]
+            if not av_cands:
+                errors.append(
+                    f"[DELIVERABLE_AUDIT_REPORT_MISSING] 款号 {sku} 缺少严格几何验证报告（docType=jewelry-blender-audit-verification / jewelry-tech-pack-verification）"
+                )
+            elif raw_audit_sha is not None:
+                exact_av = [
+                    (vp, vo) for vp, vo in av_cands
+                    if str(vo.get("auditReportSha256") or "").strip().lower() == raw_audit_sha
+                    and (
+                        vo.get("docType") != "jewelry-tech-pack-verification"
+                        or str(vo.get("techPackSha256") or "").strip().lower() == tp_sha
+                    )
+                ]
+                if not exact_av:
+                    errors.append(
+                        f"[DELIVERABLE_AUDIT_REPORT_STALE] 款号 {sku} 几何验证报告的 auditReportSha256/techPackSha256 与当前 audit.json/起版单不匹配或已过期"
+                    )
+                else:
+                    vp, vo = exact_av[0]
+                    sku_trace["auditVerifyReport"] = vp.relative_to(project_root).as_posix()
+                    v_dt = str(vo.get("docType") or "")
+                    v_sku = str(vo.get("skuCode") or "").strip()
+                    v_rev = str(vo.get("revision") or "").strip()
+                    v_strict = (
+                        (vo.get("strictGemClearance") is True and vo.get("strictVolume") is True)
+                        if v_dt == "jewelry-blender-audit-verification"
+                        else (vo.get("strictMode") is True)
+                    )
+                    if vo.get("passed") is not True:
+                        errors.append(f"[DELIVERABLE_AUDIT_REPORT_FAILED] 款号 {sku} 几何验证报告 {vp.name} 未通过（passed != true）")
+                    if not v_strict:
+                        errors.append(
+                            f"[DELIVERABLE_AUDIT_REPORT_FAILED] 款号 {sku} 几何验证报告 {vp.name} 未开启严格校验标志（须 strictGemClearance+strictVolume 或 strictMode=true）"
+                        )
+                    if v_sku != sku:
+                        errors.append(f"[DELIVERABLE_AUDIT_REPORT_FAILED] 款号 {sku} 几何验证报告 {vp.name} 的 skuCode={v_sku!r} 不一致")
+                    if tp_rev and v_rev != tp_rev:
+                        errors.append(
+                            f"[DELIVERABLE_AUDIT_REPORT_FAILED] 款号 {sku} 几何验证报告 {vp.name} 的 revision={v_rev!r} 与起版单 {tp_rev!r} 不一致"
+                        )
+
+            # 2c. Official BOM report (jewelry-bom-report)
+            matched_bom_path: Path | None = None
+            bom_item_cands: list[tuple[Path, dict, dict]] = []
+            for bp, bo in evidence_buckets["bom_reports"]:
+                if isinstance(bo.get("results"), list):
+                    for item in bo["results"]:
+                        if isinstance(item, dict) and str(item.get("skuCode") or "").strip() == sku:
+                            bom_item_cands.append((bp, bo, item))
+                            break
+                elif str(bo.get("skuCode") or "").strip() == sku:
+                    bom_item_cands.append((bp, bo, bo))
+            if not bom_item_cands:
+                errors.append(
+                    f"[DELIVERABLE_BOM_REPORT_MISSING] 款号 {sku} 缺少正式 BOM 核算报告（docType=jewelry-bom-report，须由 jewelry_weight_bom.py 产出）"
+                )
+            else:
+                valid_source_shas = {tp_sha}
+                if bom_budget_sha:
+                    valid_source_shas.add(bom_budget_sha)
+                fresh_bom: list[tuple[Path, dict, dict]] = []
+                for bp, bo, bitem in bom_item_cands:
+                    b_sha = str(bo.get("bomSourceSha256") or "").strip().lower()
+                    if not b_sha or not SHA256_HEX_RE.match(b_sha) or b_sha not in valid_source_shas:
+                        continue
+                    src_p_raw = str(bo.get("bomSourcePath") or "").strip()
+                    if src_p_raw:
+                        src_p = Path(src_p_raw)
+                        if not src_p.is_absolute():
+                            src_p = (project_root / src_p).resolve()
+                        if src_p.is_file() and _sha256_file(src_p) != b_sha:
+                            continue
+                    fresh_bom.append((bp, bo, bitem))
+                if not fresh_bom:
+                    errors.append(
+                        f"[DELIVERABLE_BOM_REPORT_STALE] 款号 {sku} 的 BOM 核算报告 bomSourceSha256 与当前起版单或 02-product-planning/bom-budget.json 不匹配或已过期"
+                    )
+                else:
+                    bp, bo, bitem = fresh_bom[0]
+                    matched_bom_path = bp
+                    sku_trace["bomReport"] = bp.relative_to(project_root).as_posix()
+                    b_rev = str(bitem.get("revision") or bo.get("revision") or "").strip()
+                    if bo.get("passed") is not True or bitem.get("passed") is not True or bool(bitem.get("violations")):
+                        errors.append(
+                            f"[DELIVERABLE_BOM_REPORT_FAILED] 款号 {sku} 的 BOM 核算报告 {bp.name} 未通过（overall={bo.get('passed')}, item={bitem.get('passed')}）"
+                        )
+                    if tp_rev and b_rev and b_rev != tp_rev:
+                        errors.append(
+                            f"[DELIVERABLE_BOM_REPORT_FAILED] 款号 {sku} 的 BOM 核算报告 {bp.name} 修订号 {b_rev!r} 与起版单 {tp_rev!r} 不一致"
+                        )
+
+            # 2d. Decision 1A live read-only sibling CLI re-verification (anti-forgery)
+            gate_cmd = ["--tech-pack", str(tp_path), "--production-approval", "--json"]
+            if raw_audit_path is not None:
+                gate_cmd.extend(["--audit-report", str(raw_audit_path)])
+            if as_of_date:
+                gate_cmd.extend(["--as-of-date", as_of_date])
+            g_rc, g_live, g_raw_err = _run_sibling_json(GATE_SCRIPT, gate_cmd)
+            if g_rc != 0 or not isinstance(g_live, dict) or g_live.get("passed") is not True:
+                g_detail = "; ".join(str(x) for x in ((g_live or {}).get("errors") or [])[:3]) or g_raw_err
+                errors.append(
+                    f"[DELIVERABLE_GATE_LIVE_FAILED] 款号 {sku} 起版单实时生产门禁复算未通过（严禁凭 6 裸 true 放行）：{g_detail}"
+                )
+
+            if raw_audit_path is not None:
+                aud_cmd = [
+                    "--verify-tech-pack", str(tp_path),
+                    "--strict-audit-flags",
+                    "--audit-report", str(raw_audit_path),
+                    "--json",
+                ]
+                if matched_bom_path is not None:
+                    aud_cmd.extend(["--bom-report", str(matched_bom_path)])
+                a_rc, a_live, a_raw_err = _run_sibling_json(AUDIT_SCRIPT, aud_cmd)
+                if a_rc != 0 or not isinstance(a_live, dict) or a_live.get("passed") is not True:
+                    a_detail = "; ".join(str(x) for x in ((a_live or {}).get("errors") or [])[:3]) or a_raw_err
+                    errors.append(
+                        f"[DELIVERABLE_AUDIT_LIVE_FAILED] 款号 {sku} 起版单实时严格几何/审计复算未通过：{a_detail}"
+                    )
+
+            b_rc, b_live, b_raw_err = _run_sibling_json(BOM_SCRIPT, ["--input", str(tp_path), "--json"])
+            if b_rc != 0 or not isinstance(b_live, dict) or b_live.get("passed") is not True:
+                b_detail = "; ".join(str(x) for x in ((b_live or {}).get("violations") or [])[:3]) or b_raw_err
+                errors.append(
+                    f"[DELIVERABLE_BOM_LIVE_FAILED] 款号 {sku} 起版单实时 BOM 克重/毛利复算未通过：{b_detail}"
+                )
+
+        factory_trace_summary[sku] = sku_trace
+
         sku_stls = [s for s in stl_files if _path_matches_sku(s.relative_to(f2_root), sku, skus) and _is_valid_stl(s)]
         if not sku_stls:
             errors.append(
@@ -1081,6 +1554,7 @@ def audit_deliverables(
         "pptSetMode": ppt_set,
         "pptSetMatched": ppt_set_matched,
         "pptTrace": ppt_trace_summary,
+        "factoryTrace": factory_trace_summary,
         "skusChecked": skus,
         "switches": eff_switches,
         "exits": exit_status,
@@ -1772,6 +2246,8 @@ def audit_proportion(
         if spec.get("measuredRatio") is not None:
             spec_ratio = _require_pos_finite(spec["measuredRatio"], "ratioSpec.measuredRatio", errors, code="MEASURED_RATIO_INVALID")
         px_ratio = None
+        p_px: float | None = None
+        r_px: float | None = None
         has_prod_px = spec.get("measuredProductPx") is not None
         has_ref_px = spec.get("measuredRefPx") is not None
         if strict_spec and (not has_prod_px or not has_ref_px):
@@ -1794,31 +2270,45 @@ def audit_proportion(
         elif spec_ratio is not None and not strict_spec:
             eff_measured = spec_ratio
 
-        # Verify imageSha256 (mandatory in strict_spec mode)
+        # P0-N06 & Decision 3A: unconditionally decode image BEFORE SHA-256 / pixel checks
         expected_sha = str(spec.get("imageSha256") or "").strip().lower()
+        img_candidate = ratio_image_path
+        if img_candidate is None and spec.get("imagePath"):
+            if project_root is not None:
+                img_candidate = _resolve_job_path(
+                    project_root,
+                    ratio_spec_path.parent,
+                    spec["imagePath"],
+                    errors=errors,
+                    label="ratioSpec.imagePath",
+                )
+            else:
+                p_raw = Path(str(spec["imagePath"]))
+                img_candidate = p_raw if p_raw.is_absolute() else (ratio_spec_path.parent / p_raw)
+
         if strict_spec and (not expected_sha or not SHA256_HEX_RE.match(expected_sha)):
             errors.append("[RATIO_SPEC_IMAGE_HASH_MISSING] 严格比例核验要求 ratio-spec.json 必须提供合法 64 位十六进制 imageSha256")
-        elif expected_sha:
-            img_candidate = ratio_image_path
-            if img_candidate is None and spec.get("imagePath"):
-                if project_root is not None:
-                    img_candidate = _resolve_job_path(
-                        project_root,
-                        ratio_spec_path.parent,
-                        spec["imagePath"],
-                        errors=errors,
-                        label="ratioSpec.imagePath",
-                    )
-                else:
-                    p_raw = Path(str(spec["imagePath"]))
-                    img_candidate = p_raw if p_raw.is_absolute() else (ratio_spec_path.parent / p_raw)
-            if img_candidate is None:
-                if strict_spec:
-                    errors.append("[RATIO_SPEC_IMAGE_MISSING] 严格比例核验缺少关联成图以验证 imageSha256")
+
+        if img_candidate is None:
+            if strict_spec or expected_sha:
+                errors.append("[RATIO_SPEC_IMAGE_MISSING] 严格比例核验缺少关联成图以验证图像有效性与 imageSha256")
+        else:
+            if not img_candidate.is_file():
+                errors.append(f"[RATIO_SPEC_IMAGE_MISSING] ratio-spec 关联图片不存在：{img_candidate}")
             else:
-                if not img_candidate.is_file():
-                    errors.append(f"[RATIO_SPEC_IMAGE_MISSING] ratio-spec 关联图片不存在：{img_candidate}")
-                else:
+                ok_img, img_wh, img_reason = _validate_image_file_and_wh(img_candidate)
+                if not ok_img or img_wh is None:
+                    errors.append(
+                        f"[RATIO_SPEC_IMAGE_INVALID] ratio-spec 关联图片非真实可解码图像（禁止 1 字节或损坏假图）：{img_reason}"
+                    )
+                elif strict_spec and p_px is not None and r_px is not None:
+                    diag = math.hypot(img_wh[0], img_wh[1])
+                    if p_px > diag + 1e-6 or r_px > diag + 1e-6:
+                        errors.append(
+                            f"[RATIO_SPEC_PIXEL_OUT_OF_BOUNDS] ratio-spec 像素量测（product={p_px:.1f}px, ref={r_px:.1f}px）"
+                            f"超过成图真实对角线 {diag:.1f}px（{img_wh[0]}x{img_wh[1]}）"
+                        )
+                if expected_sha and SHA256_HEX_RE.match(expected_sha):
                     actual_sha = hashlib.sha256(img_candidate.read_bytes()).hexdigest().lower()
                     if actual_sha != expected_sha:
                         errors.append(
@@ -2194,72 +2684,80 @@ def scan_manual_jobs(
 
         if job_type not in VALID_JOB_TYPES:
             job_errs.append(f"[JOB_TYPE_INVALID] 任务 {job_id} 的 jobType 非法：{job_type!r}")
-        elif job_type == "fixed_scene_hard_mask":
-            ref_dir = jdir / "01-上传参考"
-            src_img = (
-                _resolve_job_path(root_resolved, jdir, job.get("sourceImage"), errors=job_errs, label="sourceImage")
-                if job.get("sourceImage")
-                else _resolve_job_path(root_resolved, jdir, ref_dir / "01_product_rgba.png", errors=job_errs, label="sourceImage")
-            )
-            msk_img = (
-                _resolve_job_path(root_resolved, jdir, job.get("maskImage"), errors=job_errs, label="maskImage")
-                if job.get("maskImage")
-                else _resolve_job_path(root_resolved, jdir, ref_dir / "02_product_mask.png", errors=job_errs, label="maskImage")
-            )
-            if src_img is not None and msk_img is not None and not job_errs:
-                hm = audit_hard_mask(src_img, msk_img, returned_asset)
-                audit_detail = hm
-                job_errs.extend(hm.get("errors", []))
-        elif job_type in ("wearing_shot", "display_unboxing"):
-            ref_dir = jdir / "01-上传参考"
-            if ref_dir.is_symlink():
-                job_errs.append(f"[JOB_SYMLINK_FORBIDDEN] 任务 {job_id} 的 01-上传参考 目录禁止为符号链接")
-            elif job_type == "wearing_shot":
-                proxy_cands = [
-                    f for f in (ref_dir.iterdir() if ref_dir.is_dir() else [])
-                    if not f.is_symlink() and f.is_file() and f.stat().st_size > 0 and ("anatomy" in f.name.lower() or "proxy" in f.name.lower())
-                ]
-                if not proxy_cands:
-                    job_errs.append(f"[JOB_ANATOMY_PROXY_MISSING] 佩戴任务 {job_id} 的 01-上传参考/ 缺少 1:1 素模占位图（03_anatomy_scale_proxy）")
-            tp_path = _resolve_job_path(root_resolved, jdir, job.get("techPackPath"), errors=job_errs, label="techPackPath")
-            rs_path = (
-                _resolve_job_path(root_resolved, jdir, job.get("ratioSpecPath"), errors=job_errs, label="ratioSpecPath")
-                if job.get("ratioSpecPath")
-                else _resolve_job_path(root_resolved, jdir, jdir / "ratio-spec.json", errors=job_errs, label="ratioSpecPath")
-            )
-            if not job_errs:
-                if tp_path is None or not tp_path.is_file():
-                    job_errs.append(f"[JOB_TECH_PACK_MISSING] 任务 {job_id} 缺少有效 techPackPath")
-                elif rs_path is None or not rs_path.is_file():
-                    job_errs.append(f"[JOB_RATIO_SPEC_MISSING] 任务 {job_id} 缺少 ratio-spec.json")
-                else:
-                    def_anat = "display_pedestal" if job_type == "display_unboxing" else str(job.get("anatomyRef") or "ring_finger")
-                    pr = audit_proportion(
-                        tp_path,
-                        ratio_spec_path=rs_path,
-                        ratio_image_path=returned_asset,
-                        anatomy_ref=def_anat,
-                        strict_spec=True,
-                        expected_sku=sku_code or None,
-                        project_root=root_resolved,
-                    )
-                    audit_detail = pr
-                    job_errs.extend(pr.get("errors", []))
-        elif job_type == "micro_motion_video":
-            _, v_res = audit_video(returned_asset, expected_duration=float(job.get("expectedDurationSec") or 5.0), duration_tol=3.0)
-            audit_detail = v_res
-            job_errs.extend(v_res.get("errors", []))
-            if v_res.get("degraded"):
-                job_degraded = True
-                any_degraded = True
-                if require_all_approved:
+        else:
+            # P0-N06: unconditionally validate returned image decode BEFORE proportion/hard-mask/humanReview
+            if job_type in ("fixed_scene_hard_mask", "wearing_shot", "display_unboxing"):
+                ok_ret_img, _, ret_img_reason = _validate_image_file_and_wh(returned_asset)
+                if not ok_ret_img:
                     job_errs.append(
-                        f"[JOB_AUDIT_DEGRADED_BLOCKED] 任务 {job_id} 机审处于降级态（{v_res.get('status')}），严禁进入 APPROVED 或通过严格结项"
+                        f"[JOB_RETURNED_IMAGE_INVALID] 任务 {job_id} 回传成图非真实可解码图像（禁止 1 字节或损坏假图通过审核）：{ret_img_reason}"
                     )
-                else:
-                    job_warns.append(
-                        f"[JOB_AUDIT_DEGRADED_WARN] 任务 {job_id} 机审处于降级态（{v_res.get('status')}），严禁进入 APPROVED，已留置 REVIEW_REQUIRED"
-                    )
+            if job_type == "fixed_scene_hard_mask":
+                ref_dir = jdir / "01-上传参考"
+                src_img = (
+                    _resolve_job_path(root_resolved, jdir, job.get("sourceImage"), errors=job_errs, label="sourceImage")
+                    if job.get("sourceImage")
+                    else _resolve_job_path(root_resolved, jdir, ref_dir / "01_product_rgba.png", errors=job_errs, label="sourceImage")
+                )
+                msk_img = (
+                    _resolve_job_path(root_resolved, jdir, job.get("maskImage"), errors=job_errs, label="maskImage")
+                    if job.get("maskImage")
+                    else _resolve_job_path(root_resolved, jdir, ref_dir / "02_product_mask.png", errors=job_errs, label="maskImage")
+                )
+                if src_img is not None and msk_img is not None and not job_errs:
+                    hm = audit_hard_mask(src_img, msk_img, returned_asset)
+                    audit_detail = hm
+                    job_errs.extend(hm.get("errors", []))
+            elif job_type in ("wearing_shot", "display_unboxing"):
+                ref_dir = jdir / "01-上传参考"
+                if ref_dir.is_symlink():
+                    job_errs.append(f"[JOB_SYMLINK_FORBIDDEN] 任务 {job_id} 的 01-上传参考 目录禁止为符号链接")
+                elif job_type == "wearing_shot":
+                    proxy_cands = [
+                        f for f in (ref_dir.iterdir() if ref_dir.is_dir() else [])
+                        if not f.is_symlink() and f.is_file() and f.stat().st_size > 0 and ("anatomy" in f.name.lower() or "proxy" in f.name.lower())
+                    ]
+                    if not proxy_cands:
+                        job_errs.append(f"[JOB_ANATOMY_PROXY_MISSING] 佩戴任务 {job_id} 的 01-上传参考/ 缺少 1:1 素模占位图（03_anatomy_scale_proxy）")
+                tp_path = _resolve_job_path(root_resolved, jdir, job.get("techPackPath"), errors=job_errs, label="techPackPath")
+                rs_path = (
+                    _resolve_job_path(root_resolved, jdir, job.get("ratioSpecPath"), errors=job_errs, label="ratioSpecPath")
+                    if job.get("ratioSpecPath")
+                    else _resolve_job_path(root_resolved, jdir, jdir / "ratio-spec.json", errors=job_errs, label="ratioSpecPath")
+                )
+                if not job_errs:
+                    if tp_path is None or not tp_path.is_file():
+                        job_errs.append(f"[JOB_TECH_PACK_MISSING] 任务 {job_id} 缺少有效 techPackPath")
+                    elif rs_path is None or not rs_path.is_file():
+                        job_errs.append(f"[JOB_RATIO_SPEC_MISSING] 任务 {job_id} 缺少 ratio-spec.json")
+                    else:
+                        def_anat = "display_pedestal" if job_type == "display_unboxing" else str(job.get("anatomyRef") or "ring_finger")
+                        pr = audit_proportion(
+                            tp_path,
+                            ratio_spec_path=rs_path,
+                            ratio_image_path=returned_asset,
+                            anatomy_ref=def_anat,
+                            strict_spec=True,
+                            expected_sku=sku_code or None,
+                            project_root=root_resolved,
+                        )
+                        audit_detail = pr
+                        job_errs.extend(pr.get("errors", []))
+            elif job_type == "micro_motion_video":
+                _, v_res = audit_video(returned_asset, expected_duration=float(job.get("expectedDurationSec") or 5.0), duration_tol=3.0)
+                audit_detail = v_res
+                job_errs.extend(v_res.get("errors", []))
+                if v_res.get("degraded"):
+                    job_degraded = True
+                    any_degraded = True
+                    if require_all_approved:
+                        job_errs.append(
+                            f"[JOB_AUDIT_DEGRADED_BLOCKED] 任务 {job_id} 机审处于降级态（{v_res.get('status')}），严禁进入 APPROVED 或通过严格结项"
+                        )
+                    else:
+                        job_warns.append(
+                            f"[JOB_AUDIT_DEGRADED_WARN] 任务 {job_id} 机审处于降级态（{v_res.get('status')}），严禁进入 APPROVED，已留置 REVIEW_REQUIRED"
+                        )
 
         # Decision 3A humanReview binding evaluation (runs after machine checks pass or independently detects tamper)
         if not job_errs:
@@ -3168,6 +3666,7 @@ def main() -> int:
                 ppt_set=args.ppt_set,
                 check_review_staging=("hygiene" not in checks),
                 allow_review_staging=bool(args.allow_review_staging),
+                as_of_date=args.as_of_date,
             )
             checks["deliverables"] = res
             all_errors.extend(res["errors"])

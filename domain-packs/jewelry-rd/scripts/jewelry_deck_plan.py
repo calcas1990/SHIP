@@ -25,13 +25,21 @@ import json
 import math
 import re
 import struct
+import subprocess
 import sys
 import unicodedata
+import zlib
 from pathlib import Path
 
 PACK_DIR = Path(__file__).resolve().parents[1]
 PRESETS_PATH = PACK_DIR / "references/ppt-style-presets.json"
 BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
+BOM_SCRIPT = PACK_DIR / "scripts/jewelry_weight_bom.py"
+AUDIT_SCRIPT = PACK_DIR / "scripts/blender_jewelry_audit.py"
+GATE_SCRIPT = PACK_DIR / "scripts/jewelry_gate_check.py"
+
+SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
+RASTER_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 HEX_RE = re.compile(r"#([0-9A-Fa-f]{6})\b")
 BRACKET_PLACEHOLDER_RE = re.compile(r"\[(?:如：|面向谁|列明|系列代号|系列名称|待填|小红书/|具名引用)[^\]]*\]")
@@ -189,6 +197,12 @@ def extract_collection_meta(text: str) -> dict[str, str]:
     cid_match = re.search(r"\b(COL-[A-Za-z0-9_-]+)\b", title_line or text[:400])
     collection_id = cid_match.group(1) if cid_match else ""
 
+    head_lines = "\n".join(text.splitlines()[:12])
+    rev_match = re.search(r"版本[：:]\s*`?([^`|\n]+)`?", head_lines)
+    revision_val = rev_match.group(1).strip() if rev_match else ""
+    if _is_placeholder_value(revision_val):
+        revision_val = ""
+
     gold_match = re.search(r"基准金价[：:]\s*`?([^`|\n]+)`?", text)
     gold_ref = gold_match.group(1).strip() if gold_match else ""
     if _is_placeholder_value(gold_ref):
@@ -206,6 +220,7 @@ def extract_collection_meta(text: str) -> dict[str, str]:
 
     return {
         "collectionId": collection_id,
+        "revision": revision_val,
         "collectionTitle": cleaned_title,
         "briefStatus": parse_brief_status(text),
         "goldBenchmark": gold_ref,
@@ -513,29 +528,188 @@ def route_style(brief_text: str, deck_type: str, style_override: str | None = No
     }
 
 
+def _decode_png_verified_wh(data: bytes) -> tuple[int, int] | None:
+    """Pure-stdlib full PNG verification: chunk CRC-32 + IHDR + full zlib scanline EOF + IEND."""
+    n = len(data)
+    if n < 33 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    saw_ihdr = False
+    saw_iend = False
+    w = h = bit_depth = color_type = interlace = 0
+    idat_chunks: list[bytes] = []
+    while pos < n:
+        if pos + 8 > n:
+            return None
+        length, ctype = struct.unpack(">I4s", data[pos : pos + 8])
+        pos += 8
+        if length > 64 * 1024 * 1024 or pos + length + 4 > n:
+            return None
+        payload = data[pos : pos + length]
+        pos += length
+        expected_crc = struct.unpack(">I", data[pos : pos + 4])[0]
+        pos += 4
+        if (zlib.crc32(ctype + payload) & 0xFFFFFFFF) != expected_crc:
+            return None
+        if ctype == b"IHDR":
+            if saw_ihdr or length < 13:
+                return None
+            w, h, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", payload[:13])
+            saw_ihdr = True
+        else:
+            if not saw_ihdr:
+                return None
+            if ctype == b"IDAT":
+                idat_chunks.append(payload)
+            elif ctype == b"IEND":
+                saw_iend = True
+                break
+    if not (saw_ihdr and saw_iend and idat_chunks):
+        return None
+    if w <= 0 or h <= 0 or w > 16384 or h > 16384 or (w * h) > 64_000_000:
+        return None
+    if bit_depth != 8 or interlace != 0:
+        return None
+    bpp_map = {0: 1, 2: 3, 4: 2, 6: 4}
+    if color_type not in bpp_map:
+        return None
+    expected_raw_bytes = (1 + w * bpp_map[color_type]) * h
+    decomp = zlib.decompressobj()
+    total_out = 0
+    try:
+        for idx_c, chunk in enumerate(idat_chunks):
+            if decomp.eof and len(chunk) > 0:
+                return None
+            pending = chunk
+            while pending or decomp.unconsumed_tail:
+                src_b = pending if pending else decomp.unconsumed_tail
+                pending = b""
+                piece = decomp.decompress(src_b, 65536)
+                total_out += len(piece)
+                if total_out > expected_raw_bytes:
+                    return None
+                if decomp.eof:
+                    if decomp.unused_data or decomp.unconsumed_tail:
+                        return None
+                    if any(len(c) > 0 for c in idat_chunks[idx_c + 1 :]):
+                        return None
+                    break
+                if not decomp.unconsumed_tail:
+                    break
+        tail = decomp.flush(65536)
+        total_out += len(tail)
+    except zlib.error:
+        return None
+    if not decomp.eof or decomp.unused_data or decomp.unconsumed_tail or total_out != expected_raw_bytes:
+        return None
+    return (w, h)
+
+
+def _decode_jpeg_verified_wh(data: bytes) -> tuple[int, int] | None:
+    """Pure-stdlib JPEG frame validation: SOI + SOF (w>0, h>0) + SOS + trailing EOI."""
+    n = len(data)
+    if n < 20 or data[:2] != b"\xff\xd8":
+        return None
+    idx = 2
+    w = h = 0
+    saw_sof = False
+    saw_sos = False
+    sof_markers = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+    while idx < n:
+        if data[idx] != 0xFF:
+            return None
+        while idx < n and data[idx] == 0xFF:
+            idx += 1
+        if idx >= n:
+            break
+        marker = data[idx]
+        idx += 1
+        if marker == 0xD9:
+            break
+        if marker == 0x00 or (0xD0 <= marker <= 0xD7) or marker == 0x01:
+            continue
+        if idx + 2 > n:
+            return None
+        seg_len = struct.unpack(">H", data[idx : idx + 2])[0]
+        if seg_len < 2 or idx + seg_len > n:
+            return None
+        if marker in sof_markers:
+            if seg_len < 8:
+                return None
+            h, w = struct.unpack(">HH", data[idx + 3 : idx + 7])
+            if w <= 0 or h <= 0:
+                return None
+            saw_sof = True
+        elif marker == 0xDA:
+            saw_sos = True
+            if b"\xff\xd9" not in data[idx + seg_len :]:
+                return None
+            break
+        idx += seg_len
+    return (w, h) if (saw_sof and saw_sos and w > 0 and h > 0) else None
+
+
+def _decode_webp_verified_wh(data: bytes) -> tuple[int, int] | None:
+    """Pure-stdlib WebP RIFF/VP8/VP8L/VP8X header & dimension validation."""
+    n = len(data)
+    if n < 24 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return None
+    riff_size = struct.unpack("<I", data[4:8])[0]
+    if riff_size < 12 or riff_size + 8 > n:
+        return None
+    tag = data[12:16]
+    csize = struct.unpack("<I", data[16:20])[0]
+    if csize <= 0 or 20 + csize > riff_size + 8:
+        return None
+    payload = data[20 : 20 + csize]
+    if tag == b"VP8 ":
+        if len(payload) < 10 or payload[3:6] != b"\x9d\x01\x2a":
+            return None
+        w = struct.unpack("<H", payload[6:8])[0] & 0x3FFF
+        h = struct.unpack("<H", payload[8:10])[0] & 0x3FFF
+        return (w, h) if (w > 0 and h > 0) else None
+    if tag == b"VP8L":
+        if len(payload) < 5 or payload[0] != 0x2F:
+            return None
+        bits = struct.unpack("<I", payload[1:5])[0]
+        w = (bits & 0x3FFF) + 1
+        h = ((bits >> 14) & 0x3FFF) + 1
+        return (w, h) if (w > 0 and h > 0) else None
+    if tag == b"VP8X":
+        if len(payload) < 10:
+            return None
+        w = int.from_bytes(payload[4:7], "little") + 1
+        h = int.from_bytes(payload[7:10], "little") + 1
+        return (w, h) if (w > 0 and h > 0) else None
+    return None
+
+
 def probe_image_size(img_path: Path) -> dict | None:
+    """True-decode raster image validator (PNG/JPEG/WebP); blocks 1-byte/truncated/corrupt fake images."""
     if not img_path.is_file():
         return None
-    data = img_path.read_bytes()
-    if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
-        w, h = struct.unpack(">II", data[16:24])
-        return {"width": w, "height": h, "aspect": round(w / h, 4) if h else 0.0, "format": "PNG"}
-    if len(data) >= 4 and data[:2] == b"\xff\xd8":
-        idx = 2
-        while idx + 4 < len(data):
-            if data[idx] != 0xFF:
-                break
-            marker = data[idx + 1]
-            idx += 2
-            if marker in (0xC0, 0xC1, 0xC2):
-                if idx + 7 < len(data):
-                    h, w = struct.unpack(">HH", data[idx + 3 : idx + 7])
-                    return {"width": w, "height": h, "aspect": round(w / h, 4) if h else 0.0, "format": "JPEG"}
-                break
-            if marker in (0xD8, 0xD9):
-                continue
-            seg_len = struct.unpack(">H", data[idx : idx + 2])[0]
-            idx += seg_len
+    try:
+        data = img_path.read_bytes()
+    except OSError:
+        return None
+    if len(data) < 20:
+        return None
+    ext = img_path.suffix.lower()
+    if data[:8] == b"\x89PNG\r\n\x1a\n" or ext == ".png":
+        wh = _decode_png_verified_wh(data)
+        if wh:
+            return {"width": wh[0], "height": wh[1], "aspect": round(wh[0] / wh[1], 4), "format": "PNG"}
+        return None
+    if data[:2] == b"\xff\xd8" or ext in (".jpg", ".jpeg"):
+        wh = _decode_jpeg_verified_wh(data)
+        if wh:
+            return {"width": wh[0], "height": wh[1], "aspect": round(wh[0] / wh[1], 4), "format": "JPEG"}
+        return None
+    if (data[:4] == b"RIFF" and data[8:12] == b"WEBP") or ext == ".webp":
+        wh = _decode_webp_verified_wh(data)
+        if wh:
+            return {"width": wh[0], "height": wh[1], "aspect": round(wh[0] / wh[1], 4), "format": "WEBP"}
+        return None
     return None
 
 
@@ -869,43 +1043,177 @@ def _to_float(val: object) -> float | None:
         return None
 
 
-def _derive_bom_display(bom: dict | None, wv: dict | None) -> dict:
-    """Compute display metrics & completeness for both fixed_price and gold_by_gram pricing modes."""
+def _run_sibling_json(script_path: Path, cli_args: list[str]) -> tuple[int, dict | None, str]:
+    """Invoke sibling domain-pack CLI read-only with -B (zero shared .py modules, zero __pycache__)."""
+    if not script_path.is_file():
+        return 2, None, f"未找到同级校验脚本：{script_path}"
+    proc = subprocess.run(
+        [sys.executable, "-B", str(script_path), *cli_args, "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    out = (proc.stdout or "").strip()
+    if not out:
+        return proc.returncode, None, (proc.stderr or "").strip()[:240]
+    try:
+        parsed = json.loads(out)
+    except ValueError as exc:
+        return proc.returncode, None, f"同级脚本 JSON 解析失败：{exc}"
+    return proc.returncode, parsed if isinstance(parsed, dict) else None, (proc.stderr or "").strip()[:240]
+
+
+def _index_bom_report_items(report: dict | None) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    if not isinstance(report, dict):
+        return out
+    if isinstance(report.get("results"), list):
+        for it in report["results"]:
+            if isinstance(it, dict) and str(it.get("skuCode") or "").strip():
+                out[str(it["skuCode"]).strip()] = it
+    elif str(report.get("skuCode") or "").strip():
+        out[str(report["skuCode"]).strip()] = report
+    return out
+
+
+def _verify_bom_report_chain(
+    bom_path: Path | None,
+    bom_report: dict | None,
+    bom_report_path: Path | None,
+    canonical_deck: str,
+    mode: str,
+    target_sku: str | None = None,
+) -> dict:
+    """P0-N01 / Decision 1A: Consume jewelry_weight_bom.py report with SHA-256 binding + live anti-forgery recheck."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    live_report: dict | None = None
+    live_by_sku: dict[str, dict] = {}
+
+    if bom_path is not None and bom_path.is_file():
+        _, live_report, live_err = _run_sibling_json(BOM_SCRIPT, ["--input", str(bom_path)])
+        if live_report is None:
+            msg = f"[FINAL_BOM_REPORT_FAILED] jewelry_weight_bom.py 实时财务核算失败：{live_err or '空输出'}"
+            if mode == "final" and canonical_deck in FINANCIAL_RECON_REQUIRED_DECKS:
+                errors.append(msg)
+            else:
+                warnings.append(msg)
+        else:
+            live_by_sku = _index_bom_report_items(live_report)
+
+    report_by_sku = _index_bom_report_items(bom_report)
+    need_strict = (mode == "final" and canonical_deck in FINANCIAL_RECON_REQUIRED_DECKS)
+
+    if bom_path is not None and bom_path.is_file():
+        live_src_sha = sha256_file(bom_path).lower()
+        if bom_report is None or bom_report_path is None:
+            msg = "[FINAL_BOM_REPORT_MISSING] 正式模式缺少已落盘的 jewelry_weight_bom.py 财务核算报告（--bom-report 或 02-product-planning/bom-report.json）"
+            if need_strict:
+                errors.append(msg)
+            else:
+                warnings.append(msg.replace("[FINAL_BOM_REPORT_MISSING]", "[BOM_REPORT_MISSING_WARN]"))
+        else:
+            if bom_report.get("docType") != "jewelry-bom-report":
+                errors.append(f"[FINAL_BOM_REPORT_STALE] 财务报告 {bom_report_path.name} docType 非 jewelry-bom-report")
+            rec_sha = str(bom_report.get("bomSourceSha256") or "").strip().lower()
+            if not SHA256_HEX_RE.match(rec_sha) or rec_sha != live_src_sha:
+                errors.append(
+                    f"[FINAL_BOM_REPORT_STALE] 财务报告 {bom_report_path.name} 的 bomSourceSha256 ({rec_sha[:12] or '缺失'}) "
+                    f"与当前 {bom_path.name} ({live_src_sha[:12]}) 不一致，请重跑 jewelry_weight_bom.py"
+                )
+            if bom_report.get("passed") is not True or bool(bom_report.get("violations")):
+                errors.append(
+                    f"[FINAL_BOM_REPORT_FAILED] 财务报告 {bom_report_path.name} 整体未通过（passed={bom_report.get('passed')}）"
+                )
+            # Check applicable SKUs inside bom_report
+            check_skus = (
+                [target_sku]
+                if (canonical_deck == "3d-prototyping" and target_sku and target_sku != "[UNKNOWN]")
+                else list(report_by_sku.keys())
+            )
+            for sc in check_skus:
+                item = report_by_sku.get(sc)
+                if item is None:
+                    errors.append(f"[FINAL_BOM_REPORT_FAILED] 财务报告 {bom_report_path.name} 缺少适用款号 {sc} 的核算条目")
+                elif item.get("passed") is not True or bool(item.get("violations")):
+                    v_txt = "; ".join(str(v) for v in (item.get("violations") or [])[:2])
+                    errors.append(
+                        f"[FINAL_BOM_REPORT_FAILED] 财务报告款号 {sc} 未通过核算：{v_txt or 'passed=false'}"
+                    )
+            # Anti-forgery cross-check against live jewelry_weight_bom.py output
+            if live_report is not None:
+                if live_report.get("passed") is not True:
+                    live_fail_skus = [
+                        f"{sc}({'; '.join(str(v) for v in (it.get('violations') or [])[:1])})"
+                        for sc, it in live_by_sku.items()
+                        if it.get("passed") is not True
+                    ]
+                    errors.append(
+                        f"[FINAL_BOM_REPORT_FAILED] jewelry_weight_bom.py 实时复算未通过（阻断亏损/超底线或伪造通过报告）："
+                        f"{', '.join(live_fail_skus[:4]) or '; '.join(str(v) for v in (live_report.get('violations') or [])[:2])}"
+                    )
+                else:
+                    for sc, lit in live_by_sku.items():
+                        rit = report_by_sku.get(sc)
+                        if rit is None:
+                            errors.append(f"[FINAL_BOM_REPORT_STALE] 财务报告缺少实时核算款号 {sc}")
+                            continue
+                        lb = lit.get("bom") or {}
+                        rb = rit.get("bom") or {}
+                        for fld in ("bomTotal", "retailPrice", "unitNetProfit", "grossMargin"):
+                            lv = _to_float(lb.get(fld))
+                            rv = _to_float(rb.get(fld))
+                            if lv is not None and rv is not None and abs(lv - rv) > 0.05:
+                                errors.append(
+                                    f"[FINAL_BOM_REPORT_STALE] 财务报告款号 {sc} 字段 {fld} ({rv}) 与实时核算 ({lv}) 不一致"
+                                )
+        if not need_strict and live_report is not None and live_report.get("passed") is not True:
+            # Draft mode warns on losing BOM but never blocks exploration
+            draft_fails = [sc for sc, it in live_by_sku.items() if it.get("passed") is not True]
+            warnings.append(f"[BOM_EVAL_FAILED_WARN] 草稿提示：BOM 实时核算存在未通过款号（{', '.join(draft_fails) or '整体失败'}）")
+            # Clear strict-only errors in draft mode (move to warnings)
+            warnings.extend(errors)
+            errors = []
+
+    effective_by_sku = live_by_sku if live_by_sku else report_by_sku
+    return {
+        "passed": len(errors) == 0 and (live_report.get("passed") is True if live_report is not None else (bom_report.get("passed") is True if bom_report is not None else False)),
+        "evalBySku": effective_by_sku,
+        "reportBySku": report_by_sku,
+        "liveReport": live_report,
+        "reportPath": str(bom_report_path) if bom_report_path else None,
+        "sourceSha256": sha256_file(bom_path) if (bom_path and bom_path.is_file()) else None,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+def _derive_bom_display(bom: dict | None, wv: dict | None, bom_eval_item: dict | None = None) -> dict:
+    """P0-N01: Display metrics strictly sourced from jewelry_weight_bom.py evaluated report (ZERO self-invented 5% formula)."""
     b = bom if isinstance(bom, dict) else {}
-    w = wv if isinstance(wv, dict) else {}
-    raw_mode = b.get("pricingMode")
+    ev_bom = (bom_eval_item.get("bom") if isinstance(bom_eval_item, dict) else None) or {}
+    if not isinstance(ev_bom, dict):
+        ev_bom = {}
+    raw_mode = ev_bom.get("pricingMode") or b.get("pricingMode")
     pricing_mode = "fixed_price" if (raw_mode is None or str(raw_mode).strip() == "") else str(raw_mode).strip()
 
     if pricing_mode == "gold_by_gram":
-        retail_rev = _to_float(b.get("retailRevenue"))
-        unit_profit = _to_float(b.get("unitNetProfit"))
-        min_profit = _to_float(b.get("minNetProfit"))
+        retail_rev = _to_float(ev_bom.get("retailRevenue"))
+        if retail_rev is None:
+            retail_rev = _to_float(ev_bom.get("retailPrice"))
+        if retail_rev is None:
+            retail_rev = _to_float(b.get("retailRevenue"))
+        unit_profit = _to_float(ev_bom.get("unitNetProfit"))
+        if unit_profit is None:
+            unit_profit = _to_float(b.get("unitNetProfit"))
+        min_profit = _to_float(ev_bom.get("minNetProfit"))
+        if min_profit is None:
+            min_profit = _to_float(b.get("minNetProfit"))
         if min_profit is None:
             min_profit = 0.01
-        retail_gold_pg = _to_float(b.get("retailGoldPricePerG"))
-        settle_pg = _to_float(b.get("settlementMetalPricePerG"))
-        if settle_pg is None:
-            settle_pg = _to_float(b.get("metalPricePerG"))
-        craft_flat = _to_float(b.get("retailCraftFee")) or 0.0
-        craft_pg = _to_float(b.get("retailCraftFeePerG")) or 0.0
-        comm_rate = _to_float(b.get("channelCommissionRate"))
-        net_wt = _to_float(w.get("estimatedNetWeightG"))
-        if net_wt is None:
-            net_wt = _to_float(w.get("targetWeightBudgetMaxG"))
-
-        if retail_rev is None and net_wt is not None and retail_gold_pg is not None and retail_gold_pg > 0:
-            retail_rev = net_wt * retail_gold_pg + craft_flat + net_wt * craft_pg
-
-        if unit_profit is None and retail_rev is not None and settle_pg is not None and net_wt is not None and comm_rate is not None:
-            cast_loss = _to_float(w.get("castLossRatio"))
-            if cast_loss is None:
-                cast_loss = 0.05
-            metal_cost = net_wt * (1.0 + cast_loss) * settle_pg
-            non_metal = sum(
-                (_to_float(b.get(k)) or 0.0)
-                for k in ("gemTotalCost", "craftCost", "settingCost", "platingCost", "certCost", "packagingCost")
-            )
-            unit_profit = retail_rev * (1.0 - comm_rate) - (metal_cost + non_metal)
+        retail_gold_pg = _to_float(ev_bom.get("retailGoldPricePerG"))
+        if retail_gold_pg is None:
+            retail_gold_pg = _to_float(b.get("retailGoldPricePerG"))
 
         price_disp = f"按克¥{int(round(retail_rev)):,}" if (retail_rev is not None and retail_rev > 0) else "[UNKNOWN]"
         if unit_profit is not None:
@@ -915,13 +1223,8 @@ def _derive_bom_display(bom: dict | None, wv: dict | None) -> dict:
         else:
             profit_disp = "[UNKNOWN]"
 
-        has_craft_fee = ("retailCraftFee" in b and b.get("retailCraftFee") is not None) or (
-            "retailCraftFeePerG" in b and b.get("retailCraftFeePerG") is not None
-        )
-        complete = bool(
-            (retail_rev is not None and retail_rev > 0)
-            and (unit_profit is not None or (settle_pg is not None and comm_rate is not None and has_craft_fee))
-        )
+        eval_passed = (bom_eval_item.get("passed") is True) if isinstance(bom_eval_item, dict) else False
+        complete = bool(eval_passed and retail_rev is not None and retail_rev > 0 and unit_profit is not None)
         return {
             "pricingMode": "gold_by_gram",
             "priceValue": retail_rev,
@@ -937,10 +1240,15 @@ def _derive_bom_display(bom: dict | None, wv: dict | None) -> dict:
             "complete": complete,
         }
 
-    rp_raw = _to_float(b.get("retailPrice"))
-    mg_raw = _to_float(b.get("minGrossMargin"))
+    rp_raw = _to_float(ev_bom.get("retailPrice"))
+    if rp_raw is None:
+        rp_raw = _to_float(b.get("retailPrice"))
+    mg_raw = _to_float(ev_bom.get("minGrossMargin"))
+    if mg_raw is None:
+        mg_raw = _to_float(b.get("minGrossMargin"))
     price_disp = f"¥{int(round(rp_raw)):,}" if (rp_raw is not None and rp_raw > 0) else "[UNKNOWN]"
     profit_disp = f">={int(round(mg_raw * 100))}%" if mg_raw is not None else "[UNKNOWN]"
+    eval_ok = (bom_eval_item.get("passed") is True) if isinstance(bom_eval_item, dict) else True
     return {
         "pricingMode": "fixed_price",
         "priceValue": rp_raw,
@@ -953,7 +1261,7 @@ def _derive_bom_display(bom: dict | None, wv: dict | None) -> dict:
         "profitNote": "含渠道扣点与包材",
         "retailGoldPricePerG": None,
         "minNetProfit": None,
-        "complete": bool(rp_raw is not None and rp_raw > 0 and mg_raw is not None),
+        "complete": bool(eval_ok and rp_raw is not None and rp_raw > 0 and mg_raw is not None),
     }
 
 
@@ -964,12 +1272,15 @@ def reconcile_financials(
     tech_pack: dict | None,
     canonical_deck: str = "master-proposal",
     mode: str = "draft",
+    bom_eval_by_sku: dict[str, dict] | None = None,
+    bom_chain_passed: bool = True,
 ) -> dict:
-    """Reconcile retailPrice / gold_by_gram revenue, weightBudgetMaxG and minGrossMargin / minNetProfit.
-    In final mode for financial decks, empty checkedPairs MUST NOT return passed=true.
+    """P0-N01 / Decision 2A: Strictly cross-file, same-SKU, same-field reconciliation + tiered SKU set coverage.
+    NEVER counts single-file self-calculations or unrelated SKUs in checkedPairs.
     """
     mismatches: list[str] = []
     checked_pairs: list[str] = []
+    eval_map = bom_eval_by_sku or {}
 
     bom_skus: dict[str, dict] = {}
     if isinstance(bom_budget, dict):
@@ -986,99 +1297,129 @@ def reconcile_financials(
     if m_mg:
         brief_min_margin = float(m_mg.group(1)) / 100.0
 
-    # 1. Reconcile bom-budget.json <-> FACTORY_TECH_PACK.json
+    brief_by_sku = {s["skuCode"]: s for s in brief_skus}
+    brief_sku_set = set(brief_by_sku.keys())
+    bom_sku_set = set(bom_skus.keys())
+    tp_sku = str((tech_pack or {}).get("skuCode") or "").strip()
+
+    # Decision 2A: Tiered SKU set coverage checks across BRIEF §4, bom-budget.json & FACTORY_TECH_PACK.json
+    if canonical_deck in ("product-planning", "master-proposal"):
+        if brief_sku_set and bom_sku_set:
+            missing_in_bom = sorted(brief_sku_set - bom_sku_set)
+            orphan_in_bom = sorted(bom_sku_set - brief_sku_set)
+            if missing_in_bom:
+                mismatches.append(
+                    f"[FINANCIAL_SKU_COVERAGE_MISMATCH] BRIEF §4 以下款号未覆盖于 bom-budget.json：{', '.join(missing_in_bom)}"
+                )
+            if orphan_in_bom:
+                mismatches.append(
+                    f"[FINANCIAL_SKU_COVERAGE_MISMATCH] bom-budget.json 含未在 BRIEF §4 登记的孤儿/无关款号：{', '.join(orphan_in_bom)}"
+                )
+    elif canonical_deck == "3d-prototyping":
+        if tp_sku and brief_sku_set and tp_sku not in brief_sku_set:
+            mismatches.append(
+                f"[FINANCIAL_SKU_COVERAGE_MISMATCH] 起版单款号 {tp_sku} 未在 BRIEF §4 SKU 矩阵中登记"
+            )
+
+    # 1. Cross-file same-SKU reconciliation: bom-budget.json <-> FACTORY_TECH_PACK.json
     if tech_pack and bom_skus:
-        tp_sku = str(tech_pack.get("skuCode") or "").strip()
         if tp_sku and tp_sku in bom_skus:
-            checked_pairs.append(f"bom-budget.json <-> FACTORY_TECH_PACK.json ({tp_sku})")
             b_item = bom_skus[tp_sku]
             b_be = b_item.get("bomEconomics") or {}
             t_be = tech_pack.get("bomEconomics") or {}
             b_mode = str(b_be.get("pricingMode") or "fixed_price").strip()
             t_mode = str(t_be.get("pricingMode") or "fixed_price").strip()
+            checked_pairs.append(f"bom-budget.json <-> FACTORY_TECH_PACK.json ({tp_sku}:pricingMode)")
             if b_mode != t_mode:
                 mismatches.append(
                     f"[FINANCIAL_RECONCILIATION_MISMATCH] SKU {tp_sku} 计价模式在 bom-budget.json ({b_mode}) 与起版单 ({t_mode}) 不一致"
                 )
-            b_disp = _derive_bom_display(b_be, b_item.get("weightAndVolume"))
-            t_disp = _derive_bom_display(t_be, tech_pack.get("weightAndVolume"))
+            b_disp = _derive_bom_display(b_be, b_item.get("weightAndVolume"), eval_map.get(tp_sku))
+            t_disp = _derive_bom_display(t_be, tech_pack.get("weightAndVolume"), eval_map.get(tp_sku))
             b_rp = b_disp["priceValue"]
             t_rp = t_disp["priceValue"]
-            if b_rp is not None and t_rp is not None and b_rp > 0 and abs(b_rp - t_rp) / b_rp > 0.005:
-                mismatches.append(
-                    f"[FINANCIAL_RECONCILIATION_MISMATCH] SKU {tp_sku} 零售价在 bom-budget.json (¥{b_rp:g}) 与起版单 (¥{t_rp:g}) 不一致"
-                )
+            if b_rp is not None and t_rp is not None and b_rp > 0:
+                checked_pairs.append(f"bom-budget.json <-> FACTORY_TECH_PACK.json ({tp_sku}:retailPrice)")
+                if abs(b_rp - t_rp) / b_rp > 0.005:
+                    mismatches.append(
+                        f"[FINANCIAL_RECONCILIATION_MISMATCH] SKU {tp_sku} 零售价在 bom-budget.json (¥{b_rp:g}) 与起版单 (¥{t_rp:g}) 不一致"
+                    )
             b_w = _to_float((b_item.get("weightAndVolume") or {}).get("targetWeightBudgetMaxG"))
             t_w = _to_float((tech_pack.get("weightAndVolume") or {}).get("targetWeightBudgetMaxG"))
-            if b_w is not None and t_w is not None and abs(b_w - t_w) > 0.02:
-                mismatches.append(
-                    f"[FINANCIAL_RECONCILIATION_MISMATCH] SKU {tp_sku} 净重上限在 bom-budget.json ({b_w}g) 与起版单 ({t_w}g) 不一致"
-                )
+            if b_w is not None and t_w is not None:
+                checked_pairs.append(f"bom-budget.json <-> FACTORY_TECH_PACK.json ({tp_sku}:targetWeightBudgetMaxG)")
+                if abs(b_w - t_w) > 0.02:
+                    mismatches.append(
+                        f"[FINANCIAL_RECONCILIATION_MISMATCH] SKU {tp_sku} 净重上限在 bom-budget.json ({b_w}g) 与起版单 ({t_w}g) 不一致"
+                    )
             if b_mode == "gold_by_gram":
                 b_gp = _to_float(b_be.get("retailGoldPricePerG"))
                 t_gp = _to_float(t_be.get("retailGoldPricePerG"))
-                if b_gp is not None and t_gp is not None and abs(b_gp - t_gp) > 0.5:
-                    mismatches.append(
-                        f"[FINANCIAL_RECONCILIATION_MISMATCH] SKU {tp_sku} 按克挂牌金价在 bom-budget.json (¥{b_gp:g}/g) 与起版单 (¥{t_gp:g}/g) 不一致"
-                    )
+                if b_gp is not None and t_gp is not None:
+                    checked_pairs.append(f"bom-budget.json <-> FACTORY_TECH_PACK.json ({tp_sku}:retailGoldPricePerG)")
+                    if abs(b_gp - t_gp) > 0.5:
+                        mismatches.append(
+                            f"[FINANCIAL_RECONCILIATION_MISMATCH] SKU {tp_sku} 按克挂牌金价在 bom-budget.json (¥{b_gp:g}/g) 与起版单 (¥{t_gp:g}/g) 不一致"
+                        )
             else:
                 b_mg = _to_float(b_be.get("minGrossMargin"))
                 t_mg = _to_float(t_be.get("minGrossMargin"))
-                if b_mg is not None and t_mg is not None and abs(b_mg - t_mg) > 0.005:
-                    mismatches.append(
-                        f"[FINANCIAL_RECONCILIATION_MISMATCH] SKU {tp_sku} 最低毛利门禁在 bom-budget.json ({b_mg:.1%}) 与起版单 ({t_mg:.1%}) 不一致"
-                    )
+                if b_mg is not None and t_mg is not None:
+                    checked_pairs.append(f"bom-budget.json <-> FACTORY_TECH_PACK.json ({tp_sku}:minGrossMargin)")
+                    if abs(b_mg - t_mg) > 0.005:
+                        mismatches.append(
+                            f"[FINANCIAL_RECONCILIATION_MISMATCH] SKU {tp_sku} 最低毛利门禁在 bom-budget.json ({b_mg:.1%}) 与起版单 ({t_mg:.1%}) 不一致"
+                        )
         elif tp_sku:
             mismatches.append(
                 f"[FINANCIAL_RECONCILIATION_MISMATCH] 起版单 SKU {tp_sku} 未在 bom-budget.json 中登记"
             )
 
-    # 2. Reconcile BRIEF §3–§4 <-> bom-budget.json / FACTORY_TECH_PACK.json
-    brief_by_sku = {s["skuCode"]: s for s in brief_skus}
-    for src_label, src_map in (("bom-budget.json", bom_skus), ("FACTORY_TECH_PACK.json", {str(tech_pack.get("skuCode")): tech_pack} if tech_pack and tech_pack.get("skuCode") else {})):
+    # 2. Cross-file same-SKU reconciliation: BRIEF §4 <-> bom-budget.json / FACTORY_TECH_PACK.json
+    tp_map = {tp_sku: tech_pack} if (tech_pack and tp_sku) else {}
+    for src_label, src_map in (("bom-budget.json", bom_skus), ("FACTORY_TECH_PACK.json", tp_map)):
         for sku, obj in src_map.items():
+            if sku not in brief_by_sku:
+                continue
             be = obj.get("bomEconomics") or {}
             o_mode = str(be.get("pricingMode") or "fixed_price").strip()
+            bs = brief_by_sku[sku]
             if o_mode != "gold_by_gram":
                 o_mg = _to_float(be.get("minGrossMargin"))
                 if brief_min_margin is not None and o_mg is not None:
-                    checked_pairs.append(f"BRIEF §3 <-> {src_label} ({sku} minGrossMargin)")
+                    checked_pairs.append(f"BRIEF §3 <-> {src_label} ({sku}:minGrossMargin)")
                     if o_mg + 1e-6 < brief_min_margin:
                         mismatches.append(
                             f"[FINANCIAL_RECONCILIATION_MISMATCH] {src_label} SKU {sku} 最低毛利 {o_mg:.1%} 低于 BRIEF §3 红线 {brief_min_margin:.1%}"
                         )
-            else:
-                disp = _derive_bom_display(be, obj.get("weightAndVolume"))
-                if disp["profitValue"] is not None:
-                    checked_pairs.append(f"gold_by_gram netProfit <-> {src_label} ({sku})")
-                    if disp["profitValue"] < (disp["minNetProfit"] or 0.01):
-                        mismatches.append(
-                            f"[FINANCIAL_RECONCILIATION_MISMATCH] {src_label} SKU {sku} 按克单件净利 ¥{disp['profitValue']:.2f} 低于底线 ¥{disp['minNetProfit']:g}"
-                        )
-            if sku in brief_by_sku:
-                checked_pairs.append(f"BRIEF §4 <-> {src_label} ({sku})")
-                bs = brief_by_sku[sku]
-                b_rp = _to_float(bs.get("retailPrice"))
-                o_rp = _derive_bom_display(be, obj.get("weightAndVolume"))["priceValue"]
-                if b_rp is not None and o_rp is not None and b_rp > 0 and abs(b_rp - o_rp) / b_rp > 0.005:
+            b_rp = _to_float(bs.get("retailPrice"))
+            o_rp = _derive_bom_display(be, obj.get("weightAndVolume"), eval_map.get(sku))["priceValue"]
+            if b_rp is not None and o_rp is not None and b_rp > 0:
+                checked_pairs.append(f"BRIEF §4 <-> {src_label} ({sku}:retailPrice)")
+                if abs(b_rp - o_rp) / b_rp > 0.005:
                     mismatches.append(
                         f"[FINANCIAL_RECONCILIATION_MISMATCH] BRIEF §4 与 {src_label} 在 SKU {sku} 零售价不一致 (¥{b_rp:g} vs ¥{o_rp:g})"
                     )
-                b_wm = _to_float(bs.get("weightMaxG"))
-                o_wm = _to_float((obj.get("weightAndVolume") or {}).get("targetWeightBudgetMaxG"))
-                if b_wm is not None and o_wm is not None and abs(b_wm - o_wm) > 0.02:
+            b_wm = _to_float(bs.get("weightMaxG"))
+            o_wm = _to_float((obj.get("weightAndVolume") or {}).get("targetWeightBudgetMaxG"))
+            if b_wm is not None and o_wm is not None:
+                checked_pairs.append(f"BRIEF §4 <-> {src_label} ({sku}:targetWeightBudgetMaxG)")
+                if abs(b_wm - o_wm) > 0.02:
                     mismatches.append(
                         f"[FINANCIAL_RECONCILIATION_MISMATCH] BRIEF §4 与 {src_label} 在 SKU {sku} 净重上限不一致 ({b_wm}g vs {o_wm}g)"
                     )
 
-    if mismatches:
+    if not bom_chain_passed and canonical_deck in FINANCIAL_RECON_REQUIRED_DECKS and mode == "final":
+        recon_status = "BOM_FAILED"
+        passed = False
+    elif mismatches:
         recon_status = "MISMATCH"
         passed = False
     elif not checked_pairs:
         recon_status = "NOT_VERIFIED"
         if mode == "final" and canonical_deck in FINANCIAL_RECON_REQUIRED_DECKS:
             mismatches.append(
-                f"[FINAL_FINANCIAL_RECONCILIATION_UNVERIFIED] {canonical_deck} 在 final 模式下未完成任何跨文档财务对账（checkedPairs=[]），禁止空转通过"
+                f"[FINAL_FINANCIAL_RECONCILIATION_UNVERIFIED] {canonical_deck} 在 final 模式下未完成任何跨文件同款号财务对账（checkedPairs=[]），禁止空转通过"
             )
             passed = False
         else:
@@ -1141,6 +1482,9 @@ def _resolve_stage_assets_by_tiers(
             fp = _resolve_safe_project_asset(a.get("path", ""), project_root, extra_base=doc_dir)
             if fp is None:
                 continue
+            dims = probe_image_size(fp)
+            if fp.suffix.lower() in RASTER_IMAGE_EXTS and (dims is None or dims.get("width", 0) <= 0 or dims.get("height", 0) <= 0):
+                continue
             fstr = str(fp)
             if fstr in seen_paths:
                 continue
@@ -1149,7 +1493,7 @@ def _resolve_stage_assets_by_tiers(
                 "role": str(a.get("role") or fp.stem),
                 "path": fstr,
                 "exists": True,
-                "dimensions": probe_image_size(fp),
+                "dimensions": dims,
                 "assetTier": tcode,
                 "assetTierLabel": str(a.get("tierLabel") or tcode),
                 "note": str(a.get("note") or ""),
@@ -1159,13 +1503,22 @@ def _resolve_stage_assets_by_tiers(
 
 def _evaluate_audit_evidence(
     audit_report: dict | None,
+    audit_path: Path | None,
+    audit_verify_report: dict | None,
+    audit_verify_path: Path | None,
     tech_pack: dict | None,
+    tp_path: Path | None,
+    bom_report_path: Path | None,
     min_wall_val: str,
     net_wt_val: str,
     max_wt_val: str,
+    mode: str = "draft",
 ) -> dict:
-    """Strictly verify Blender audit.json (reject {} / empty parts / missing key fields) or 6-key tech_pack checks."""
-    if audit_report is not None:
+    """P0-N04 / Decision 1A: Delegate audit verification directly to blender_jewelry_audit.py + SHA-256 binding."""
+    tp_sku = str((tech_pack or {}).get("skuCode") or "").strip()
+    tp_rev = str((tech_pack or {}).get("version") or (tech_pack or {}).get("revision") or "").strip()
+
+    if audit_path is not None and audit_path.is_file():
         if not isinstance(audit_report, dict) or not audit_report:
             return {
                 "status": "INCOMPLETE",
@@ -1176,120 +1529,122 @@ def _evaluate_audit_evidence(
                 ],
                 "issues": ["audit.json 为空对象"],
             }
-        missing_keys: list[str] = []
-        if audit_report.get("unitSystem") != "METRIC":
-            missing_keys.append("unitSystem(METRIC)")
-        scale_len = _to_float(audit_report.get("unitScaleLength"))
-        if scale_len is None or not (0.0005 <= scale_len <= 0.002):
-            missing_keys.append("unitScaleLength(0.001)")
-        total_vol = _to_float(audit_report.get("totalNetVolumeMm3"))
-        if total_vol is None or total_vol <= 0:
-            missing_keys.append("totalNetVolumeMm3")
-        raw_cav = audit_report.get("sealedHollowCavities")
-        if raw_cav is None or isinstance(raw_cav, bool) or not isinstance(raw_cav, int) or raw_cav < 0:
-            missing_keys.append("sealedHollowCavities")
-        raw_pen = audit_report.get("gemPavilionPenetrations")
-        if not isinstance(raw_pen, list):
-            missing_keys.append("gemPavilionPenetrations")
-        parts = audit_report.get("parts")
-        if not isinstance(parts, list) or len(parts) == 0:
-            missing_keys.append("parts(非空)")
-        else:
-            for idx_p, part in enumerate(parts):
-                if not isinstance(part, dict):
-                    missing_keys.append(f"parts[{idx_p}]")
-                    continue
-                for pk in ("name", "nonManifoldEdges", "boundaryEdges", "minWallThicknessMm", "normalsOutward", "transformsClean"):
-                    if pk not in part or part.get(pk) is None:
-                        missing_keys.append(f"parts[{idx_p}].{pk}")
-                mw = _to_float(part.get("minWallThicknessMm"))
-                if mw is None or mw <= 0:
-                    missing_keys.append(f"parts[{idx_p}].minWallThicknessMm(>0)")
-        if missing_keys:
-            return {
-                "status": "INCOMPLETE",
-                "bullets": [
-                    f"audit.json 缺少有效实测部件或关键字段（{', '.join(missing_keys[:3])}）",
-                    "当前几何审计处于待验证状态，严禁输出 0 非流形/0 穿透虚假结论",
-                    "请补齐 blender_jewelry_audit.py 完整实测记录后再进入正式评审",
-                ],
-                "issues": [f"audit.json 缺失关键实测字段：{', '.join(missing_keys[:6])}"],
-            }
 
-        fail_reasons: list[str] = []
-        nm_total = 0
-        bd_total = 0
-        for part in parts:
-            nm = int(part.get("nonManifoldEdges", 0))
-            bd = int(part.get("boundaryEdges", 0))
-            nm_total += nm
-            bd_total += bd
-            if nm > 0:
-                fail_reasons.append(f"{part['name']} 非流形边 {nm}")
-            if bd > 0:
-                fail_reasons.append(f"{part['name']} 边界边 {bd}")
-            if part.get("normalsOutward") is not True:
-                fail_reasons.append(f"{part['name']} 法线未朝外")
-            if part.get("transformsClean") is not True:
-                fail_reasons.append(f"{part['name']} 变换未归零")
-            if str(part.get("wallMeasurementStatus") or "").upper() == "INCONCLUSIVE":
-                fail_reasons.append(f"{part['name']} 壁厚测量 INCONCLUSIVE")
-        if raw_cav > 0:
-            fail_reasons.append(f"密闭空腔 {raw_cav} 处")
-        if len(raw_pen) > 0:
-            fail_reasons.append(f"宝石亭部穿透 {len(raw_pen)} 项")
-        if str(audit_report.get("cavityCheckStatus") or "").upper() == "INCONCLUSIVE":
-            fail_reasons.append("空腔检测 INCONCLUSIVE")
-        if audit_report.get("cavityAnomalies"):
-            fail_reasons.append(f"空腔异常 {len(audit_report['cavityAnomalies'])} 项")
-        if str(audit_report.get("volumeAccountingStatus") or "").upper() == "UNVERIFIED_OVERLAP_RISK":
-            fail_reasons.append("多部件重叠体积未核实")
-        if audit_report.get("passed") is False:
-            fail_reasons.append("audit.json passed=false")
-
-        if fail_reasons:
+        strict_mode = (mode == "final")
+        live_args = ["--verify-report", str(audit_path)]
+        if strict_mode:
+            live_args.extend(["--strict-gem-clearance", "--strict-volume"])
+        _, live_res, live_err = _run_sibling_json(AUDIT_SCRIPT, live_args)
+        if live_res is None:
             return {
                 "status": "VERIFIED_FAIL",
                 "bullets": [
-                    f"audit.json 实测未通过（部件 {len(parts)} 项，非流形 {nm_total}，空腔 {raw_cav}）",
-                    f"拦截项：{'; '.join(fail_reasons[:2])}",
-                    "须先修复几何缺陷并复跑 blender_jewelry_audit.py 全绿",
+                    "blender_jewelry_audit.py 核验调用失败",
+                    f"拦截项：{live_err or '空输出'}",
+                    "须先修复审计报告并复跑 blender_jewelry_audit.py 全绿",
+                ],
+                "issues": [f"blender_jewelry_audit.py 调用失败：{live_err or '空输出'}"],
+            }
+
+        fail_reasons: list[str] = list(live_res.get("errors") or [])
+
+        # In final mode, also verify pre-saved audit-verify.json binding (SHA-256, SKU, revision, strict flags)
+        if strict_mode:
+            live_audit_sha = sha256_file(audit_path).lower()
+            if audit_verify_report is None or audit_verify_path is None:
+                fail_reasons.append(
+                    "[FINAL_AUDIT_VERIFY_REPORT_MISSING] 正式模式缺少 blender_jewelry_audit.py --verify-report 核验报告（--audit-verify-report 或 audit-verify.json）"
+                )
+            else:
+                if audit_verify_report.get("docType") != "jewelry-blender-audit-verification":
+                    fail_reasons.append(f"[FINAL_AUDIT_VERIFY_REPORT_STALE] {audit_verify_path.name} docType 非法")
+                av_sha = str(audit_verify_report.get("auditReportSha256") or "").strip().lower()
+                if not SHA256_HEX_RE.match(av_sha) or av_sha != live_audit_sha:
+                    fail_reasons.append(
+                        f"[FINAL_AUDIT_VERIFY_REPORT_STALE] {audit_verify_path.name} 的 auditReportSha256 与当前 audit.json 不一致"
+                    )
+                if audit_verify_report.get("passed") is not True or bool(audit_verify_report.get("errors")):
+                    fail_reasons.append(f"[FINAL_AUDIT_FAILED] {audit_verify_path.name} 核验未通过")
+                if audit_verify_report.get("strictGemClearance") is not True or audit_verify_report.get("strictVolume") is not True:
+                    fail_reasons.append(
+                        f"[FINAL_AUDIT_VERIFY_REPORT_STALE] {audit_verify_path.name} 须开启 --strict-gem-clearance 与 --strict-volume"
+                    )
+                av_sku = str(audit_verify_report.get("skuCode") or "").strip()
+                av_rev = str(audit_verify_report.get("revision") or "").strip()
+                if tp_sku and (not av_sku or av_sku != tp_sku):
+                    fail_reasons.append(f"[FINAL_AUDIT_VERIFY_REPORT_STALE] 审计核验报告 skuCode ({av_sku or '空'}) 与起版单 ({tp_sku}) 不一致")
+                if tp_rev and (not av_rev or av_rev != tp_rev):
+                    fail_reasons.append(f"[FINAL_AUDIT_VERIFY_REPORT_STALE] 审计核验报告 revision ({av_rev or '空'}) 与起版单 ({tp_rev}) 不一致")
+
+            # Also cross-check tech pack against audit & bom via blender_jewelry_audit.py --verify-tech-pack
+            if tp_path is not None and tp_path.is_file():
+                vtp_args = ["--verify-tech-pack", str(tp_path), "--strict-audit-flags", "--audit-report", str(audit_path)]
+                if bom_report_path is not None and bom_report_path.is_file():
+                    vtp_args.extend(["--bom-report", str(bom_report_path)])
+                _, vtp_res, vtp_err = _run_sibling_json(AUDIT_SCRIPT, vtp_args)
+                if vtp_res is None:
+                    fail_reasons.append(f"[FINAL_TECH_PACK_VERIFY_FAILED] 起版单严格核验失败：{vtp_err}")
+                elif vtp_res.get("passed") is not True:
+                    fail_reasons.extend(vtp_res.get("errors") or ["[FINAL_TECH_PACK_VERIFY_FAILED] 起版单与审计/BOM 联合核验未通过"])
+
+        parts = audit_report.get("parts") if isinstance(audit_report.get("parts"), list) else []
+        if fail_reasons:
+            nm_total = sum(int(p.get("nonManifoldEdges", 0)) for p in parts if isinstance(p, dict) and isinstance(p.get("nonManifoldEdges"), int))
+            raw_cav = audit_report.get("sealedHollowCavities", 0)
+            return {
+                "status": "VERIFIED_FAIL",
+                "bullets": [
+                    f"blender_jewelry_audit.py 实测未通过（部件 {len(parts)} 项，非流形 {nm_total}，空腔 {raw_cav}）",
+                    f"拦截项：{'; '.join(str(x) for x in fail_reasons[:2])}",
+                    "须先修复几何/身份缺陷并复跑 blender_jewelry_audit.py 全绿",
                 ],
                 "issues": fail_reasons,
             }
+
+        total_vol = _to_float(audit_report.get("totalNetVolumeMm3")) or 0.0
+        raw_pen = audit_report.get("gemPavilionPenetrations") if isinstance(audit_report.get("gemPavilionPenetrations"), list) else []
+        raw_cav = audit_report.get("sealedHollowCavities", 0)
+        nm_total = sum(int(p.get("nonManifoldEdges", 0)) for p in parts if isinstance(p, dict))
+        bd_total = sum(int(p.get("boundaryEdges", 0)) for p in parts if isinstance(p, dict))
         return {
             "status": "VERIFIED_PASS",
             "bullets": [
                 f"实测部件 {len(parts)} 项：非流形边 {nm_total}，边界边 {bd_total}，密闭空腔 {raw_cav}",
                 f"宝石亭部穿透 {len(raw_pen)} 项，净体积 {total_vol:g}mm3",
-                "数据来源：已核验完整 audit.json 实测报告",
+                "数据来源：经 blender_jewelry_audit.py 核验通过的完整 audit.json 实测报告",
             ],
             "issues": [],
         }
 
+    # Without audit.json: final mode NEVER accepts bare tech_pack booleans as VERIFIED_PASS!
     checks = (tech_pack or {}).get("auditChecksPassed")
     if isinstance(checks, dict):
         missing_ck = [k for k in REQUIRED_AUDIT_CHECK_KEYS if k not in checks]
         false_ck = [k for k in REQUIRED_AUDIT_CHECK_KEYS if k in checks and checks.get(k) is not True]
-        if not missing_ck and not false_ck:
+        if not missing_ck and not false_ck and mode != "final":
             return {
-                "status": "VERIFIED_PASS",
+                "status": "DRAFT_SELF_REPORTED",
                 "bullets": [
-                    f"起版单 6 项几何审计标志实测全通过（6/6）",
+                    "起版单 6 项几何审计标志已勾选（草稿态，待附 audit.json 核验）",
                     f"最小壁厚 {min_wall_val}，净重 {net_wt_val}（上限 {max_wt_val}）",
-                    "请随起版单附带 audit.json 原件留档复核",
+                    "正式出片前须补跑 blender_jewelry_audit.py --verify-report 并绑定摘要",
                 ],
-                "issues": [],
+                "issues": ["缺少 audit.json 与 blender_jewelry_audit.py 核验报告"],
             }
         bad = missing_ck + false_ck
+        issue_msg = (
+            f"起版单 auditChecksPassed 缺失或未通过：{', '.join(bad)}"
+            if bad
+            else "正式模式禁止仅凭起版单 6 项裸布尔值放行，须提供 audit.json 与 audit-verify.json"
+        )
         return {
             "status": "INCOMPLETE",
             "bullets": [
-                f"起版单尚有 {len(bad)}/6 项审计未实测通过（待检：{', '.join(bad[:3])}）",
-                "待运行 blender_jewelry_audit.py --verify-report 回填实测结果",
-                f"当前最小壁厚登记值 {min_wall_val}，严禁未经实测宣称全绿",
+                f"几何审计尚未闭环（{'缺/假项：' + ', '.join(bad[:3]) if bad else '缺少 audit.json 实测核验'}）",
+                "待运行 blender_jewelry_audit.py --verify-report 输出实测核验报告",
+                f"当前最小壁厚登记值 {min_wall_val}，严禁未经专业门禁宣称 PASS",
             ],
-            "issues": [f"起版单 auditChecksPassed 缺失或未通过：{', '.join(bad)}"],
+            "issues": [issue_msg],
         }
     return {
         "status": "MISSING",
@@ -1298,7 +1653,7 @@ def _evaluate_audit_evidence(
             "待执行 blender_jewelry_audit.py 核验水密/三层壁厚/空腔与间隙",
             "未完成 L0 几何实测前严禁进入正式发厂阶段",
         ],
-        "issues": ["缺少 audit.json 与起版单 auditChecksPassed"],
+        "issues": ["缺少 audit.json 与 blender_jewelry_audit.py 核验报告"],
     }
 
 
@@ -1310,7 +1665,9 @@ def _evaluate_v2_sample_return(
     project_root: Path | None,
     expected_sku: str,
 ) -> dict:
-    """Decision 2A dual-entry V2 sample return evaluator: verifies SKU, revision, measured weight, fit/benchTests & T08 photos."""
+    """Decision 2A + P0-N06 dual-entry V2 sample return evaluator: verifies SKU, revision, measured weight,
+    fit/benchTests & true-decoded T08 raster photos (blocks 1-byte/corrupt fake images).
+    """
     src = sample_return if isinstance(sample_return, dict) else (
         tech_pack.get("sampleReturn") if isinstance((tech_pack or {}).get("sampleReturn"), dict) else None
     )
@@ -1324,18 +1681,33 @@ def _evaluate_v2_sample_return(
             raw_p = ph.get("path") if isinstance(ph, dict) else str(ph)
             role = (ph.get("role") if isinstance(ph, dict) else None) or "sample_return_t08"
             fp = _resolve_safe_project_asset(raw_p, project_root, extra_base=extra_base)
-            if fp and str(fp) not in seen_p:
+            if fp is None:
+                issues.append(f"[V2_SAMPLE_PHOTO_INVALID] V2 样品实拍图不存在或路径越界：{raw_p}")
+                continue
+            if fp.suffix.lower() not in RASTER_IMAGE_EXTS:
+                issues.append(f"[V2_SAMPLE_PHOTO_INVALID] V2 样品实拍图非有效光栅图像格式（仅支持 PNG/JPEG/WebP）：{fp.name}")
+                continue
+            dims = probe_image_size(fp)
+            if dims is None or dims.get("width", 0) <= 0 or dims.get("height", 0) <= 0:
+                issues.append(
+                    f"[V2_SAMPLE_PHOTO_INVALID] V2 样品实拍图真解码失败或为 1 字节/损坏假图，严禁获得 T08 资格：{fp.name}"
+                )
+                continue
+            if str(fp) not in seen_p:
                 seen_p.add(str(fp))
                 t08_photos.append({
                     "role": str(role),
                     "path": str(fp),
                     "exists": True,
-                    "dimensions": probe_image_size(fp),
+                    "dimensions": dims,
                     "assetTier": "T08",
                     "assetTierLabel": "样品实拍",
                 })
-    # Also accept real T08 sample photos declared in 04-prototyping-review.md ## 精选素材
+    # Also accept real true-decoded T08 sample photos declared in 04-prototyping-review.md ## 精选素材
     for a in _resolve_stage_assets_by_tiers(stage_summaries, project_root, ("04",), {"T08"}):
+        dims_a = a.get("dimensions")
+        if Path(a["path"]).suffix.lower() not in RASTER_IMAGE_EXTS or not isinstance(dims_a, dict) or dims_a.get("width", 0) <= 0 or dims_a.get("height", 0) <= 0:
+            continue
         if a["path"] not in seen_p:
             seen_p.add(a["path"])
             t08_photos.append(a)
@@ -1343,7 +1715,7 @@ def _evaluate_v2_sample_return(
     if not isinstance(src, dict) or not src:
         issues.append("缺少 V2 样品回版实测记录（--sample-return / sample-return.json / techPack.sampleReturn）")
         if not t08_photos:
-            issues.append("缺少本地实存 T08 样品实拍图")
+            issues.append("缺少本地实存真解码 T08 样品实拍图")
         return {
             "passed": False,
             "skuCode": "[UNKNOWN]",
@@ -1395,7 +1767,7 @@ def _evaluate_v2_sample_return(
             issues.append(f"V2 尚有未达成 BENCH_APPROVED 的试版项：{', '.join(unapproved[:4])}")
 
     if not t08_photos:
-        issues.append("V2 缺少至少 1 张本地实存 T08 样品实拍图")
+        issues.append("V2 缺少至少 1 张本地实存且真解码通过的 T08 样品实拍图")
 
     return {
         "passed": len(issues) == 0,
@@ -1410,72 +1782,164 @@ def _evaluate_v2_sample_return(
     }
 
 
-def _evaluate_packaging_and_gb_gate(sections: dict[str, str], packaging_spec: dict | None) -> tuple[bool, list[str]]:
-    """Verify real packaging-spec numeric thresholds and Stage 05 GB 5-element hallmark values (no fake PASS)."""
+def _evaluate_packaging_and_gb_gate(
+    brief_path: Path,
+    pkg_path: Path | None,
+    tp_path: Path | None,
+    pkg_gate_report: dict | None,
+    pkg_gate_report_path: Path | None,
+    as_of_date: date,
+    mode: str = "draft",
+) -> tuple[bool, list[str]]:
+    """P0-N04 / Decision 1A: Delegate Stage 05 GB 5-element & packagingSpec verification directly to jewelry_gate_check.py."""
     issues: list[str] = []
-    if not isinstance(packaging_spec, dict) or not packaging_spec:
+    if pkg_path is None or not pkg_path.is_file():
         issues.append("缺少 packaging-spec.json 实测记录")
-    else:
-        bleed = _to_float(packaging_spec.get("printBleedMm"))
-        foil_h = _to_float(packaging_spec.get("foilTextHeightMm"))
-        foil_w = _to_float(packaging_spec.get("foilLineWidthMm"))
-        pkg_c = _to_float(packaging_spec.get("packagingCost"))
-        pkg_rp = _to_float(packaging_spec.get("retailPrice"))
-        if bleed is None or bleed < 3.0:
-            issues.append("包装出血 <3.0mm 或未填")
-        if foil_h is None or foil_h < 2.2:
-            issues.append("烫金字高 <2.2mm 或未填")
-        if foil_w is None or foil_w < 0.25:
-            issues.append("烫金线宽 <0.25mm 或未填")
-        if pkg_c is None or pkg_rp is None or pkg_rp <= 0 or (pkg_c / pkg_rp) > 0.06:
-            issues.append("包装成本占比 >6% 或未填")
-        alloy_s = str(packaging_spec.get("alloy") or "")
-        if any(tok in alloy_s for tok in ("Ag", "S925", "Au750", "18K")) and packaging_spec.get("sulfurFreeLiner") is not True:
-            issues.append("易氧化材质缺少无硫内衬确认")
+        return False, issues
 
-    sec7 = sections.get("7", "")
-    req_gb = ("厂家代号", "纯度印记", "主石规范名称", "执行标准", "检验合格")
-    for elem in req_gb:
-        if elem not in sec7:
-            issues.append(f"§7 缺少国标要素：{elem}")
-            continue
-        m_val = re.search(rf"{re.escape(elem)}\s*[：:]\s*([^\n；;|]+)", sec7)
-        if m_val and _is_placeholder_value(m_val.group(1)):
-            issues.append(f"§7 国标要素 {elem} 为未填占位")
+    cli_args = [
+        "--brief", str(brief_path),
+        "--stage", "05",
+        "--packaging-spec", str(pkg_path),
+        "--as-of-date", as_of_date.isoformat(),
+    ]
+    if tp_path is not None and tp_path.is_file():
+        cli_args.extend(["--tech-pack", str(tp_path)])
+    _, gate_res, gate_err = _run_sibling_json(GATE_SCRIPT, cli_args)
+    if gate_res is None:
+        issues.append(f"[FINAL_PACKAGING_GATE_FAILED] jewelry_gate_check.py 包装与国标核验调用失败：{gate_err or '空输出'}")
+    elif gate_res.get("passed") is not True:
+        issues.extend(gate_res.get("errors") or ["[FINAL_PACKAGING_GATE_FAILED] 包装或阶段 05 国标门禁未通过"])
+
+    if mode == "final":
+        live_pkg_sha = sha256_file(pkg_path).lower()
+        live_brief_sha = sha256_file(brief_path).lower()
+        if pkg_gate_report is None or pkg_gate_report_path is None:
+            issues.append(
+                "[FINAL_PACKAGING_GATE_REPORT_MISSING] 正式模式缺少阶段 05 jewelry_gate_check.py 核验报告（--packaging-gate-report 或 05-vi-packaging/packaging/gate-report.json）"
+            )
+        else:
+            if pkg_gate_report.get("docType") != "jewelry-gate-check-report":
+                issues.append(f"[FINAL_PACKAGING_GATE_REPORT_STALE] {pkg_gate_report_path.name} docType 非法")
+            if pkg_gate_report.get("passed") is not True or int(pkg_gate_report.get("error_count", 0)) != 0:
+                issues.append(f"[FINAL_PACKAGING_GATE_FAILED] {pkg_gate_report_path.name} 核验未通过")
+            if str(pkg_gate_report.get("stage") or "") != "05":
+                issues.append(f"[FINAL_PACKAGING_GATE_REPORT_STALE] {pkg_gate_report_path.name} stage 非 '05'")
+            r_pkg_sha = str(pkg_gate_report.get("packagingSpecSha256") or (pkg_gate_report.get("inputs") or {}).get("packagingSpecSha256") or "").strip().lower()
+            r_brf_sha = str(pkg_gate_report.get("briefSha256") or (pkg_gate_report.get("inputs") or {}).get("briefSha256") or "").strip().lower()
+            if not SHA256_HEX_RE.match(r_pkg_sha) or r_pkg_sha != live_pkg_sha:
+                issues.append(f"[FINAL_PACKAGING_GATE_REPORT_STALE] {pkg_gate_report_path.name} packagingSpecSha256 与当前 packaging-spec.json 不一致")
+            if not SHA256_HEX_RE.match(r_brf_sha) or r_brf_sha != live_brief_sha:
+                issues.append(f"[FINAL_PACKAGING_GATE_REPORT_STALE] {pkg_gate_report_path.name} briefSha256 与当前 BRIEF 不一致")
+
+    return len(issues) == 0, issues
+
+
+def _evaluate_tp_production_gate(
+    tp_path: Path | None,
+    tech_pack: dict | None,
+    audit_path: Path | None,
+    gate_report: dict | None,
+    gate_report_path: Path | None,
+    as_of_date: date,
+    mode: str = "draft",
+) -> tuple[bool, list[str]]:
+    """P0-N04 / Decision 1A: Verify tech_pack via jewelry_gate_check.py --production-approval + gate-report.json binding."""
+    issues: list[str] = []
+    if tp_path is None or not tp_path.is_file() or not isinstance(tech_pack, dict):
+        return False, ["缺少 FACTORY_TECH_PACK.json"]
+
+    tp_sku = str(tech_pack.get("skuCode") or "").strip()
+    tp_rev = str(tech_pack.get("version") or tech_pack.get("revision") or "").strip()
+    cli_args = ["--tech-pack", str(tp_path), "--production-approval", "--as-of-date", as_of_date.isoformat()]
+    if audit_path is not None and audit_path.is_file():
+        cli_args.extend(["--audit-report", str(audit_path)])
+    _, gres, gerr = _run_sibling_json(GATE_SCRIPT, cli_args)
+    if gres is None:
+        issues.append(f"[FINAL_TECH_PACK_GATE_FAILED] jewelry_gate_check.py 生产门禁调用失败：{gerr or '空输出'}")
+    elif gres.get("passed") is not True:
+        issues.extend(gres.get("errors") or ["[FINAL_TECH_PACK_GATE_FAILED] 起版单未通过 jewelry_gate_check.py --production-approval"])
+
+    if mode == "final":
+        live_tp_sha = sha256_file(tp_path).lower()
+        if gate_report is None or gate_report_path is None:
+            issues.append(
+                "[FINAL_GATE_REPORT_MISSING] 正式模式缺少起版单生产门禁报告（--gate-report 或 04-3d-cad/<sku>/gate-report.json）"
+            )
+        else:
+            if gate_report.get("docType") != "jewelry-gate-check-report":
+                issues.append(f"[FINAL_GATE_REPORT_STALE] {gate_report_path.name} docType 非法")
+            if gate_report.get("passed") is not True or int(gate_report.get("error_count", 0)) != 0:
+                issues.append(f"[FINAL_TECH_PACK_GATE_FAILED] {gate_report_path.name} 核验未通过")
+            if gate_report.get("productionApproval") is not True:
+                issues.append(f"[FINAL_GATE_REPORT_STALE] {gate_report_path.name} 未开启 --production-approval 严格生产门禁")
+            r_tp_sha = str(gate_report.get("techPackSha256") or (gate_report.get("inputs") or {}).get("techPackSha256") or "").strip().lower()
+            if not SHA256_HEX_RE.match(r_tp_sha) or r_tp_sha != live_tp_sha:
+                issues.append(f"[FINAL_GATE_REPORT_STALE] {gate_report_path.name} techPackSha256 与当前起版单不一致")
+            r_sku = str(gate_report.get("skuCode") or "").strip()
+            r_rev = str(gate_report.get("revision") or "").strip()
+            if tp_sku and (not r_sku or r_sku != tp_sku):
+                issues.append(f"[FINAL_GATE_REPORT_STALE] {gate_report_path.name} skuCode ({r_sku or '空'}) 与起版单 ({tp_sku}) 不一致")
+            if tp_rev and (not r_rev or r_rev != tp_rev):
+                issues.append(f"[FINAL_GATE_REPORT_STALE] {gate_report_path.name} revision ({r_rev or '空'}) 与起版单 ({tp_rev}) 不一致")
+
     return len(issues) == 0, issues
 
 
 def _evaluate_domain_gates(
     sections: dict[str, str],
+    brief_path: Path,
     stage_summaries: dict[str, dict],
     bom_budget: dict | None,
+    bom_chain: dict,
     reconciliation: dict,
     tech_pack: dict | None,
+    tp_path: Path | None,
+    audit_path: Path | None,
     audit_eval: dict,
     v2_eval: dict | None,
-    packaging_spec: dict | None,
+    pkg_path: Path | None,
+    gate_report: dict | None,
+    gate_report_path: Path | None,
+    pkg_gate_report: dict | None,
+    pkg_gate_report_path: Path | None,
     prototype_variant: str,
+    as_of_date: date,
+    mode: str = "draft",
 ) -> dict[str, dict]:
-    """Derive real audit checkStatus per domain (NEVER substitutes text length for audit evidence)."""
+    """P0-N04: Derive real audit checkStatus strictly from authoritative professional gate scripts."""
     doc01 = stage_summaries.get("01")
     sec2 = sections.get("2", "")
     ip_has_blacklist = bool(re.search(r"外观侵权避雷|高维权|规避|严禁", sec2)) and not UNFILLED_HINT_RE.search(sec2)
     ip_ok = bool(ip_has_blacklist and doc01 and doc01.get("sources"))
 
-    plan_ok = bool(bom_budget and reconciliation.get("reconciliationStatus") == "VERIFIED")
+    plan_ok = bool(bom_budget and bom_chain.get("passed") and reconciliation.get("reconciliationStatus") == "VERIFIED")
 
     doc03 = stage_summaries.get("03")
     sec5 = sections.get("5", "")
     has_ev_refs = bool(re.search(r"evidence_refs\s*[：:]\s*\[[^\]]+\]", sec5)) or bool((tech_pack or {}).get("evidenceRefs"))
     design_ok = bool(doc03 and not doc03.get("missingHeadings") and has_ev_refs)
 
+    tp_gate_ok, tp_gate_issues = _evaluate_tp_production_gate(
+        tp_path, tech_pack, audit_path, gate_report, gate_report_path, as_of_date, mode=mode
+    )
     proto_ok = bool(
         tech_pack is not None
         and audit_eval.get("status") == "VERIFIED_PASS"
+        and tp_gate_ok
         and (prototype_variant != "v2_sample_return" or bool(v2_eval and v2_eval.get("passed")))
     )
+    proto_issues = list(audit_eval.get("issues") or []) + tp_gate_issues
 
-    gb_ok, gb_issues = _evaluate_packaging_and_gb_gate(sections, packaging_spec)
+    gb_ok, gb_issues = _evaluate_packaging_and_gb_gate(
+        brief_path=brief_path,
+        pkg_path=pkg_path,
+        tp_path=tp_path,
+        pkg_gate_report=pkg_gate_report,
+        pkg_gate_report_path=pkg_gate_report_path,
+        as_of_date=as_of_date,
+        mode=mode,
+    )
 
     doc06 = stage_summaries.get("06")
     mkt_ok = bool(doc06 and not doc06.get("missingHeadings") and doc06.get("sources") and doc06.get("conclusions"))
@@ -1485,7 +1949,7 @@ def _evaluate_domain_gates(
         "ip_clearance": {"passed": ip_ok, "status": "PASS" if ip_ok else "PENDING"},
         "planning_gate": {"passed": plan_ok, "status": "PASS" if plan_ok else "PENDING"},
         "design_gate": {"passed": design_ok, "status": "PASS" if design_ok else "PENDING"},
-        "factory_boundary": {"passed": proto_ok, "status": "PASS" if proto_ok else "PENDING"},
+        "factory_boundary": {"passed": proto_ok, "status": "PASS" if proto_ok else "PENDING", "issues": proto_issues},
         "gb_packaging": {"passed": gb_ok, "status": "PASS" if gb_ok else "PENDING", "issues": gb_issues},
         "marketing_gate": {"passed": mkt_ok, "status": "PASS" if mkt_ok else "PENDING"},
         "master_closure": {"passed": master_ok, "status": "PASS" if master_ok else "PENDING"},
@@ -1528,11 +1992,14 @@ def _resolve_six_angles(
                 candidates.append(Path(rel_path))
         for cand in candidates:
             if cand.is_file():
+                dims = probe_image_size(cand)
+                if cand.suffix.lower() in RASTER_IMAGE_EXTS and (dims is None or dims.get("width", 0) <= 0 or dims.get("height", 0) <= 0):
+                    continue
                 return {
                     "role": role_id,
                     "path": str(cand),
                     "exists": True,
-                    "dimensions": probe_image_size(cand),
+                    "dimensions": dims,
                     "assetTier": "T05",
                     "assetTierLabel": "3D 精渲",
                 }
@@ -1742,15 +2209,28 @@ def build_slides_for_deck(
     deck_bp: dict,
     meta: dict[str, str],
     sections: dict[str, str],
+    brief_path: Path,
     stage_summaries: dict[str, dict],
     brief_skus: list[dict],
     bom_budget: dict | None,
+    bom_chain: dict,
     tech_pack: dict | None,
+    tp_path: Path | None,
     audit_report: dict | None,
+    audit_path: Path | None,
+    audit_verify_report: dict | None,
+    audit_verify_path: Path | None,
     packaging_spec: dict | None,
+    pkg_path: Path | None,
+    gate_report: dict | None,
+    gate_report_path: Path | None,
+    pkg_gate_report: dict | None,
+    pkg_gate_report_path: Path | None,
+    bom_report_path: Path | None,
     renders_dir: Path | None,
     project_root: Path | None,
     presets_cfg: dict,
+    as_of_date: date,
     prototype_variant: str = "v1_pre_mold",
     mode: str = "draft",
     reconciliation: dict | None = None,
@@ -1840,7 +2320,8 @@ def build_slides_for_deck(
         if not wv:
             wv = bom_skus_list[0].get("weightAndVolume") or {}
 
-    bom_disp = _derive_bom_display(bom, wv)
+    bom_eval_by_sku = bom_chain.get("evalBySku") or {}
+    bom_disp = _derive_bom_display(bom, wv, bom_eval_by_sku.get(sku_code))
     alloy_val = _fmt_val(
         ((tech_pack or {}).get("metalSpec") or {}).get("alloy")
         or (brief_skus[0]["alloy"] if brief_skus else None)
@@ -1859,28 +2340,50 @@ def build_slides_for_deck(
     price_label = bom_disp["priceLabel"]
     profit_label = bom_disp["profitLabel"]
 
-    # Real audit evaluation (NEVER fabricates 0 defects from {} or 0/6 from {})
-    audit_eval = _evaluate_audit_evidence(audit_report, tech_pack, min_wall_val, net_wt_val, max_wt_val)
+    # Real audit evaluation delegated to blender_jewelry_audit.py (P0-N04)
+    audit_eval = _evaluate_audit_evidence(
+        audit_report=audit_report,
+        audit_path=audit_path,
+        audit_verify_report=audit_verify_report,
+        audit_verify_path=audit_verify_path,
+        tech_pack=tech_pack,
+        tp_path=tp_path,
+        bom_report_path=bom_report_path,
+        min_wall_val=min_wall_val,
+        net_wt_val=net_wt_val,
+        max_wt_val=max_wt_val,
+        mode=mode,
+    )
     audit_bullets = audit_eval["bullets"]
 
-    # Real V2 sample return evaluation (Decision 2A)
+    # Real V2 sample return evaluation (Decision 2A + P0-N06)
     v2_eval = (
         _evaluate_v2_sample_return(sample_return, sample_return_path, tech_pack, stage_summaries, project_root, sku_code)
         if (canonical_deck == "3d-prototyping" and prototype_variant == "v2_sample_return")
         else None
     )
 
-    # Real domain gate evaluation (NEVER uses rich_* text length for checkStatus="PASS")
+    # Real domain gate evaluation strictly delegated to professional gate scripts (P0-N04)
     domain_gates = _evaluate_domain_gates(
         sections=sections,
+        brief_path=brief_path,
         stage_summaries=stage_summaries,
         bom_budget=bom_budget,
+        bom_chain=bom_chain,
         reconciliation=reconciliation or {"passed": False, "reconciliationStatus": "NOT_VERIFIED", "checkedPairs": [], "mismatches": []},
         tech_pack=tech_pack,
+        tp_path=tp_path,
+        audit_path=audit_path,
         audit_eval=audit_eval,
         v2_eval=v2_eval,
-        packaging_spec=packaging_spec,
+        pkg_path=pkg_path,
+        gate_report=gate_report,
+        gate_report_path=gate_report_path,
+        pkg_gate_report=pkg_gate_report,
+        pkg_gate_report_path=pkg_gate_report_path,
         prototype_variant=prototype_variant,
+        as_of_date=as_of_date,
+        mode=mode,
     )
 
     # Build real SKU table rows (supports both fixed_price & gold_by_gram)
@@ -1901,7 +2404,7 @@ def build_slides_for_deck(
             row_price = s["retailPrice"]
             row_profit = s["grossMargin"]
             if b_obj:
-                d_row = _derive_bom_display(b_obj.get("bomEconomics"), b_obj.get("weightAndVolume"))
+                d_row = _derive_bom_display(b_obj.get("bomEconomics"), b_obj.get("weightAndVolume"), bom_eval_by_sku.get(sc))
                 if d_row["pricingMode"] == "gold_by_gram":
                     row_price = d_row["priceDisplay"]
                     row_profit = d_row["profitDisplay"]
@@ -1920,7 +2423,7 @@ def build_slides_for_deck(
         for item in bom_skus_list:
             sc = str(item.get("skuCode", "[UNKNOWN]"))
             wvv = item.get("weightAndVolume") or {}
-            d_row = _derive_bom_display(item.get("bomEconomics"), wvv)
+            d_row = _derive_bom_display(item.get("bomEconomics"), wvv, bom_eval_by_sku.get(sc))
             role_txt = str(item.get("role") or item.get("productCategory") or "[UNKNOWN]")
             sku_table_rows.append([
                 sc,
@@ -2280,7 +2783,7 @@ def build_slides_for_deck(
             note_parts.append(f"过程日志已过滤 {len(all_logs)} 条（不上正文页）")
         merged_unlocks = list(dict.fromkeys(slide_unlocks + (all_unlocks if idx == len(raw_slides) else [])))
         if merged_unlocks:
-            note_parts.append("待解锁项（完整声明）：" + "；".join(merged_unlocks[:8]))
+            note_parts.append("待解锁项（完整声明）：" + "；".join(merged_unlocks))
         notes_summary = " | ".join(note_parts)
 
         selected_assets = [str(ref.get("path", "")) for ref in (sanitized.get("imageRefs") or []) if ref.get("path")]
@@ -2575,8 +3078,11 @@ def _validate_final_approval(
     tech_pack: dict | None,
     stage_summaries: dict[str, dict],
     as_of_date: date,
+    pre_approval_content_sha: str,
+    upstream_evidence_sha: str,
+    blueprints: dict | None = None,
 ) -> tuple[str, list[str], dict]:
-    """Decision 1A: FINAL_APPROVED MUST bind a real structured approval JSON receipt (never auto-promoted from LOCKED-S6)."""
+    """Decision 1A + P0-N03: FINAL_APPROVED MUST bind scope (collectionId, deckType, revision) + content/evidence SHA-256."""
     errors: list[str] = []
     if mode == "draft":
         if requested_build_state in ("FORMAL_PROPOSAL", "FINAL_APPROVED"):
@@ -2616,14 +3122,46 @@ def _validate_final_approval(
     if meta.get("briefStatus") != "LOCKED-S6":
         errors.append(f"[FINAL_APPROVAL_INVALID] FINAL_APPROVED 要求 BRIEF 状态为 LOCKED-S6，当前为 {meta.get('briefStatus')}")
 
-    rec_deck = str(approval_record.get("deckType") or "").strip()
-    if rec_deck and rec_deck != canonical_deck:
-        errors.append(f"[FINAL_APPROVAL_INVALID] 终签回执 deckType ({rec_deck}) 与当前目标 ({canonical_deck}) 不一致")
+    # Mandatory scope binding: collectionId, deckType, revision (empty scope FORBIDDEN)
+    raw_rec_deck = str(approval_record.get("deckType") or "").strip()
+    rec_deck = normalize_deck_type(raw_rec_deck, blueprints) if raw_rec_deck else ""
+    if not rec_deck:
+        errors.append("[FINAL_APPROVAL_SCOPE_MISSING] 终签审批回执缺少必填 deckType 绑定（禁止空范围跨方案复用）")
+    elif rec_deck != canonical_deck:
+        errors.append(f"[FINAL_APPROVAL_INVALID] 终签回执 deckType ({raw_rec_deck}) 与当前目标 ({canonical_deck}) 不一致")
 
     rec_cid = str(approval_record.get("collectionId") or "").strip()
     expected_cid = str(meta.get("collectionId") or (tech_pack or {}).get("collectionId") or "").strip()
-    if rec_cid and expected_cid and rec_cid != expected_cid:
-        errors.append(f"[FINAL_APPROVAL_INVALID] 终签回执 collectionId ({rec_cid}) 与本系列 ({expected_cid}) 不一致")
+    if not rec_cid:
+        errors.append("[FINAL_APPROVAL_SCOPE_MISSING] 终签审批回执缺少必填 collectionId 绑定（禁止跨系列复用）")
+    elif not expected_cid or rec_cid != expected_cid:
+        errors.append(f"[FINAL_APPROVAL_INVALID] 终签回执 collectionId ({rec_cid}) 与本系列 ({expected_cid or '未声明'}) 不一致")
+
+    rec_rev = str(approval_record.get("revision") or "").strip()
+    expected_rev = str(meta.get("revision") or (tech_pack or {}).get("version") or "").strip()
+    if not rec_rev:
+        errors.append("[FINAL_APPROVAL_SCOPE_MISSING] 终签审批回执缺少必填项目 revision 绑定")
+    elif not expected_rev or rec_rev != expected_rev:
+        errors.append(f"[FINAL_APPROVAL_INVALID] 终签回执 revision ({rec_rev}) 与当前项目版本 ({expected_rev or '未声明'}) 不一致")
+
+    # Mandatory content & upstream evidence digest binding (auto-invalidates on any upstream MD/data edit)
+    rec_pre_sha = str(approval_record.get("preApprovalContentSha256") or "").strip().lower()
+    if not SHA256_HEX_RE.match(rec_pre_sha):
+        errors.append("[FINAL_APPROVAL_DIGEST_MISSING] 终签审批回执缺少合法 64 位 preApprovalContentSha256 内容摘要绑定")
+    elif rec_pre_sha != pre_approval_content_sha.lower():
+        errors.append(
+            f"[FINAL_APPROVAL_CONTENT_DRIFT] 终签回执 preApprovalContentSha256 ({rec_pre_sha[:12]}) "
+            f"与当前规范化正文 ({pre_approval_content_sha[:12]}) 不一致，上游文案或数据变更后旧回执自动失效"
+        )
+
+    rec_ev_sha = str(approval_record.get("upstreamEvidenceSha256") or "").strip().lower()
+    if not SHA256_HEX_RE.match(rec_ev_sha):
+        errors.append("[FINAL_APPROVAL_DIGEST_MISSING] 终签审批回执缺少合法 64 位 upstreamEvidenceSha256 上游证据摘要绑定")
+    elif rec_ev_sha != upstream_evidence_sha.lower():
+        errors.append(
+            f"[FINAL_APPROVAL_EVIDENCE_DRIFT] 终签回执 upstreamEvidenceSha256 ({rec_ev_sha[:12]}) "
+            f"与当前上游证据集 ({upstream_evidence_sha[:12]}) 不一致，请基于最新稿重新签署"
+        )
 
     missing_all_stages = [
         st for st in ("01", "02", "03", "04", "05", "06")
@@ -2641,11 +3179,20 @@ def _validate_final_approval(
         "path": str(approval_path) if approval_path else None,
         "approvedBy": approver,
         "approvedDate": adate_str,
+        "collectionId": rec_cid,
+        "deckType": rec_deck,
+        "revision": rec_rev,
+        "preApprovalContentSha256": rec_pre_sha,
+        "upstreamEvidenceSha256": rec_ev_sha,
     }
 
 
-def compute_plan_content_sha256(plan: dict, asset_hashes: dict[str, str] | None = None) -> str:
-    """Canonical SHA-256 digest over deck plan visible content, layout, status, style & referenced media digests."""
+def _canonical_plan_payload(
+    plan: dict,
+    asset_hashes: dict[str, str] | None = None,
+    *,
+    include_build_state: bool = True,
+) -> dict:
     ah = {
         str(k): str(v).lower()
         for k, v in (asset_hashes if asset_hashes is not None else (plan.get("assetHashes") or {})).items()
@@ -2678,24 +3225,45 @@ def compute_plan_content_sha256(plan: dict, asset_hashes: dict[str, str] | None 
             "kpis": sl.get("kpis"),
             "table": sl.get("table"),
             "checkStatus": sl.get("checkStatus"),
+            "notesSource": sl.get("notesSource"),
             "notesSummary": sl.get("notesSummary"),
             "imageRefs": norm_imgs,
         })
     style = plan.get("style") or {}
-    payload = {
+    meta = plan.get("collectionMeta") or {}
+    payload: dict = {
         "deckType": plan.get("deckType"),
         "mode": plan.get("mode"),
-        "buildState": plan.get("buildState"),
         "prototypeVariant": plan.get("prototypeVariant"),
+        "collectionTitle": meta.get("collectionTitle"),
         "sourceSkuOrder": plan.get("sourceSkuOrder") or [],
         "style": {
             "routingLevel": style.get("routingLevel"),
             "basePresetId": style.get("basePresetId"),
             "palette": style.get("palette"),
             "typography": style.get("typography"),
+            "layoutStyle": style.get("layoutStyle"),
         },
         "slides": norm_slides,
     }
+    if include_build_state:
+        payload["buildState"] = plan.get("buildState")
+    else:
+        payload["collectionId"] = meta.get("collectionId")
+        payload["revision"] = meta.get("revision")
+    return payload
+
+
+def compute_pre_approval_content_sha256(plan: dict, asset_hashes: dict[str, str] | None = None) -> str:
+    """P0-N03: Canonical digest BEFORE approval binding (excludes buildState & finalApproval to prevent circular dependency)."""
+    payload = _canonical_plan_payload(plan, asset_hashes, include_build_state=False)
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def compute_plan_content_sha256(plan: dict, asset_hashes: dict[str, str] | None = None) -> str:
+    """P0-N07: Canonical SHA-256 digest over ALL rendered slide & style fields (byte-identical to jewelry_pptx_build.py)."""
+    payload = _canonical_plan_payload(plan, asset_hashes, include_build_state=True)
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
@@ -2888,8 +3456,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--build-state", choices=["INTERNAL_REVIEW", "FORMAL_PROPOSAL", "FINAL_APPROVED"], default=None, help="可选出片状态标签（内部评审版 / 正式提案版 / 最终批准版）")
     parser.add_argument("--tech-pack", type=Path, default=None, help="可选：FACTORY_TECH_PACK.json 路径")
     parser.add_argument("--bom-budget", type=Path, default=None, help="可选：bom-budget.json 路径（默认自动探测 02-product-planning/bom-budget.json）")
+    parser.add_argument("--bom-report", type=Path, default=None, help="可选：jewelry_weight_bom.py 输出的核算报告 JSON 路径（默认自动探测 02-product-planning/bom-report.json）")
     parser.add_argument("--audit-report", type=Path, default=None, help="可选：Blender 几何审计 audit.json 路径")
+    parser.add_argument("--audit-verify-report", type=Path, default=None, help="可选：blender_jewelry_audit.py --verify-report 输出的核验报告 JSON 路径（默认自动探测 audit-verify.json）")
+    parser.add_argument("--gate-report", type=Path, default=None, help="可选：jewelry_gate_check.py 起版生产门禁报告 JSON 路径（默认自动探测 04-3d-cad/<sku>/gate-report.json）")
     parser.add_argument("--packaging-spec", type=Path, default=None, help="可选：packaging-spec.json 路径（默认自动探测 05-vi-packaging/packaging/packaging-spec.json）")
+    parser.add_argument("--packaging-gate-report", type=Path, default=None, help="可选：jewelry_gate_check.py 阶段 05 包装国标门禁报告 JSON 路径（默认自动探测 05-vi-packaging/packaging/gate-report.json）")
     parser.add_argument("--renders-dir", type=Path, default=None, help="可选：6 视角 Blender 渲染图目录")
     parser.add_argument("--sample-return", type=Path, default=None, help="可选（2A）：04 V2 样品回版实测 JSON 路径（默认自动探测 04-3d-cad/<sku>/sample-return.json 或读起版单 sampleReturn）")
     parser.add_argument("--approval-record", type=Path, default=None, help="可选（1A）：FINAL_APPROVED 真实终签审批回执 JSON 路径（默认自动探测 07-deck/final-approval.json）")
@@ -2929,13 +3501,52 @@ def main() -> int:
             return json.loads(p.read_text(encoding="utf-8")), p
         return None, None
 
+    def _load_optional_json_multi(explicit: Path | None, auto_cands: list[Path | None]) -> tuple[dict | None, Path | None]:
+        if explicit is not None:
+            p = explicit.expanduser().resolve()
+            if not p.is_file():
+                raise FileNotFoundError(f"未找到指定 JSON 文件：{p}")
+            return json.loads(p.read_text(encoding="utf-8")), p
+        for cand in auto_cands:
+            if cand is not None and cand.is_file():
+                return json.loads(cand.read_text(encoding="utf-8")), cand.resolve()
+        return None, None
+
     try:
         tech_pack, tp_path = _load_optional_json(args.tech_pack, None)
         bom_budget, bom_path = _load_optional_json(args.bom_budget, "02-product-planning/bom-budget.json")
+        bom_report, bom_report_path = _load_optional_json_multi(
+            args.bom_report,
+            [
+                (bom_path.parent / "bom-report.json") if bom_path is not None else None,
+                project_root / "02-product-planning/bom-report.json",
+            ],
+        )
         audit_report, audit_path = _load_optional_json(args.audit_report, None)
-        packaging_spec, pkg_path = _load_optional_json(args.packaging_spec, "05-vi-packaging/packaging/packaging-spec.json")
-        approval_record, approval_path = _load_optional_json(args.approval_record, "07-deck/final-approval.json")
         tp_sku_hint = str((tech_pack or {}).get("skuCode") or "").strip()
+        audit_verify_report, audit_verify_path = _load_optional_json_multi(
+            args.audit_verify_report,
+            [
+                (audit_path.parent / "audit-verify.json") if audit_path is not None else None,
+                (project_root / f"04-3d-cad/{tp_sku_hint}/audit-verify.json") if tp_sku_hint else None,
+            ],
+        )
+        gate_report, gate_report_path = _load_optional_json_multi(
+            args.gate_report,
+            [
+                (tp_path.parent / "gate-report.json") if tp_path is not None else None,
+                (project_root / f"04-3d-cad/{tp_sku_hint}/gate-report.json") if tp_sku_hint else None,
+            ],
+        )
+        packaging_spec, pkg_path = _load_optional_json(args.packaging_spec, "05-vi-packaging/packaging/packaging-spec.json")
+        pkg_gate_report, pkg_gate_report_path = _load_optional_json_multi(
+            args.packaging_gate_report,
+            [
+                (pkg_path.parent / "gate-report.json") if pkg_path is not None else None,
+                project_root / "05-vi-packaging/packaging/gate-report.json",
+            ],
+        )
+        approval_record, approval_path = _load_optional_json(args.approval_record, "07-deck/final-approval.json")
         sample_auto_rel = f"04-3d-cad/{tp_sku_hint}/sample-return.json" if tp_sku_hint else None
         sample_return, sample_return_path = _load_optional_json(args.sample_return, sample_auto_rel)
     except (FileNotFoundError, ValueError) as exc:
@@ -2969,23 +3580,51 @@ def main() -> int:
                     stage_summaries[st_key] = parsed
                     stage_doc_paths.append(cand)
 
+    bom_chain = _verify_bom_report_chain(
+        bom_path=bom_path,
+        bom_report=bom_report,
+        bom_report_path=bom_report_path,
+        canonical_deck=canonical_deck,
+        mode=args.mode,
+        target_sku=tp_sku_hint or None,
+    )
     reconciliation = reconcile_financials(
-        sections, brief_skus, bom_budget, tech_pack, canonical_deck=canonical_deck, mode=args.mode
+        sections,
+        brief_skus,
+        bom_budget,
+        tech_pack,
+        canonical_deck=canonical_deck,
+        mode=args.mode,
+        bom_eval_by_sku=bom_chain["evalBySku"],
+        bom_chain_passed=bom_chain["passed"],
     )
     built = build_slides_for_deck(
         canonical_deck=canonical_deck,
         deck_bp=deck_bp,
         meta=meta,
         sections=sections,
+        brief_path=brief_path,
         stage_summaries=stage_summaries,
         brief_skus=brief_skus,
         bom_budget=bom_budget,
+        bom_chain=bom_chain,
         tech_pack=tech_pack,
+        tp_path=tp_path,
         audit_report=audit_report,
+        audit_path=audit_path,
+        audit_verify_report=audit_verify_report,
+        audit_verify_path=audit_verify_path,
         packaging_spec=packaging_spec,
+        pkg_path=pkg_path,
+        gate_report=gate_report,
+        gate_report_path=gate_report_path,
+        pkg_gate_report=pkg_gate_report,
+        pkg_gate_report_path=pkg_gate_report_path,
+        bom_report_path=bom_report_path,
         renders_dir=renders_dir,
         project_root=project_root,
         presets_cfg=presets_cfg,
+        as_of_date=as_of_date,
         prototype_variant=args.prototype_variant,
         mode=args.mode,
         reconciliation=reconciliation,
@@ -3025,6 +3664,10 @@ def main() -> int:
     warnings: list[str] = list(style_info.get("warnings") or [])
     verified_checks = ["style_routing", "blueprint_schema", "need_unlock_isolation", "anti_consecutive_layout", "sku_continuation_preservation"]
     skipped_checks: list[str] = []
+
+    warnings.extend(bom_chain.get("warnings") or [])
+    if args.mode == "final" and canonical_deck in FINANCIAL_RECON_REQUIRED_DECKS:
+        errors.extend(bom_chain.get("errors") or [])
 
     if not reconciliation["passed"]:
         if args.mode == "final":
@@ -3068,9 +3711,9 @@ def main() -> int:
             errors.append(f"[FINAL_CORE_DATA_MISSING] final 模式禁止核心数据缺失（[UNKNOWN]）：{', '.join(missing_facts)}")
         # Real audit gate for 04 / 06
         if canonical_deck in ("3d-prototyping", "master-proposal"):
-            if audit_eval["status"] == "INCOMPLETE" or audit_eval["status"] == "MISSING":
+            if audit_eval["status"] in ("INCOMPLETE", "MISSING", "DRAFT_SELF_REPORTED"):
                 errors.append(
-                    f"[FINAL_AUDIT_EVIDENCE_INVALID] {canonical_deck} 缺少完整实测 audit.json 或 6 项起版审计记录：{'; '.join(audit_eval['issues'])}"
+                    f"[FINAL_AUDIT_EVIDENCE_INVALID] {canonical_deck} 缺少完整实测 audit.json 或 blender_jewelry_audit.py 核验报告：{'; '.join(audit_eval['issues'])}"
                 )
             elif audit_eval["status"] == "VERIFIED_FAIL":
                 errors.append(
@@ -3081,7 +3724,7 @@ def main() -> int:
             errors.append(
                 f"[FINAL_V2_SAMPLE_EVIDENCE_MISSING] 04 V2 样品回版评审缺少真实实测/SKU/修订号或 T08 实拍证据：{'; '.join(v2_eval['issues'])}"
             )
-        # Domain real gate checks (no fake PASS from text richness)
+        # Domain real gate checks (no fake PASS from shallow existence)
         gate_key_by_deck = {
             "market-research": "ip_clearance",
             "product-planning": "planning_gate",
@@ -3092,8 +3735,13 @@ def main() -> int:
         }
         gkey = gate_key_by_deck.get(canonical_deck)
         if gkey and not domain_gates[gkey]["passed"]:
+            detail_issues = domain_gates[gkey].get("issues") or []
+            if gkey == "master_closure":
+                for sub_k in ("factory_boundary", "gb_packaging"):
+                    detail_issues.extend(domain_gates.get(sub_k, {}).get("issues") or [])
+            suffix_d = f"（{'; '.join(str(x) for x in detail_issues[:3])}）" if detail_issues else ""
             errors.append(
-                f"[FINAL_GATE_UNVERIFIED] {canonical_deck} 对应真实审核门禁 ({gkey}) 未获实测依据证实，禁止标 PASS 或正式出片"
+                f"[FINAL_GATE_UNVERIFIED] {canonical_deck} 对应真实审核门禁 ({gkey}) 未获专业门禁核验通过，禁止标 PASS 或正式出片{suffix_d}"
             )
         # Check required images for slides with visual slots
         missing_imgs = []
@@ -3122,7 +3770,42 @@ def main() -> int:
         if audit_eval["status"] in ("INCOMPLETE", "VERIFIED_FAIL") and audit_report is not None:
             warnings.append(f"[AUDIT_EVIDENCE_INCOMPLETE_WARN] {'; '.join(audit_eval['issues'])}")
 
-    # Decision 1A: Resolve buildState (NEVER auto-promote to FINAL_APPROVED without real approval receipt!)
+    # Compute deterministic upstream evidence & media asset digests BEFORE approval validation (P0-N03 zero circular dependency)
+    upstream_files: list[Path] = [brief_path, PRESETS_PATH, BLUEPRINTS_PATH, *stage_doc_paths]
+    for opt_p in (
+        tp_path, bom_path, bom_report_path, audit_path, audit_verify_path,
+        gate_report_path, pkg_path, pkg_gate_report_path, sample_return_path,
+    ):
+        if opt_p is not None and opt_p.is_file():
+            upstream_files.append(opt_p)
+
+    asset_hashes: dict[str, str] = {}
+    for sl in slides:
+        for ref in sl.get("imageRefs") or []:
+            if isinstance(ref, dict) and ref.get("exists") and ref.get("path"):
+                ap = Path(str(ref["path"]))
+                if ap.is_file():
+                    ap_str = str(ap)
+                    asset_hashes[ap_str] = sha256_file(ap)
+                    upstream_files.append(ap)
+
+    upstream_hashes: dict[str, str] = {}
+    for fp in sorted(set(upstream_files), key=lambda x: str(x)):
+        upstream_hashes[str(fp)] = sha256_file(fp)
+    upstream_evidence_sha = sha256_bytes(json.dumps(upstream_hashes, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+
+    pre_plan_stub = {
+        "deckType": canonical_deck,
+        "mode": args.mode,
+        "prototypeVariant": args.prototype_variant if canonical_deck == "3d-prototyping" else None,
+        "sourceSkuOrder": source_sku_order,
+        "collectionMeta": meta,
+        "style": style_info,
+        "slides": slides,
+    }
+    pre_approval_content_sha = compute_pre_approval_content_sha256(pre_plan_stub, asset_hashes)
+
+    # Decision 1A + P0-N03: Resolve buildState with mandatory scope + content/evidence digest binding
     build_state, approval_errs, approval_meta = _validate_final_approval(
         approval_record=approval_record,
         approval_path=approval_path,
@@ -3133,6 +3816,9 @@ def main() -> int:
         tech_pack=tech_pack,
         stage_summaries=stage_summaries,
         as_of_date=as_of_date,
+        pre_approval_content_sha=pre_approval_content_sha,
+        upstream_evidence_sha=upstream_evidence_sha,
+        blueprints=blueprints,
     )
     errors.extend(approval_errs)
     if approval_meta.get("verified"):
@@ -3140,25 +3826,10 @@ def main() -> int:
     state_labels = {s["code"]: s["label"] for s in (blueprints.get("deckBuildStates") or [])}
     build_state_label = state_labels.get(build_state, "内部评审版")
 
-    # P0-R05: Compute deterministic input hashes INCLUDING all referenced media assets + canonical planContentSha256
-    input_files: list[Path] = [brief_path, PRESETS_PATH, BLUEPRINTS_PATH, *stage_doc_paths]
-    for opt_p in (tp_path, bom_path, audit_path, pkg_path, sample_return_path, approval_path):
-        if opt_p is not None and opt_p.is_file():
-            input_files.append(opt_p)
-
-    asset_hashes: dict[str, str] = {}
-    for sl in slides:
-        for ref in sl.get("imageRefs") or []:
-            if isinstance(ref, dict) and ref.get("exists") and ref.get("path"):
-                ap = Path(str(ref["path"]))
-                if ap.is_file():
-                    ap_str = str(ap)
-                    asset_hashes[ap_str] = sha256_file(ap)
-                    input_files.append(ap)
-
-    input_hashes: dict[str, str] = {}
-    for fp in sorted(set(input_files), key=lambda x: str(x)):
-        input_hashes[str(fp)] = sha256_file(fp)
+    # Full inputHashes (includes approval_path if present) for previewLockGate drift checks
+    input_hashes = dict(upstream_hashes)
+    if approval_path is not None and approval_path.is_file():
+        input_hashes[str(approval_path)] = sha256_file(approval_path)
     plan_inputs_sha = sha256_bytes(json.dumps(input_hashes, sort_keys=True, ensure_ascii=False).encode("utf-8"))
 
     passed = len(errors) == 0
@@ -3177,6 +3848,15 @@ def main() -> int:
         "buildState": build_state,
         "buildStateLabel": build_state_label,
         "finalApproval": approval_meta,
+        "preApprovalContentSha256": pre_approval_content_sha,
+        "upstreamEvidenceSha256": upstream_evidence_sha,
+        "evidenceChain": {
+            "bomReportPath": bom_chain.get("reportPath"),
+            "bomSourceSha256": bom_chain.get("sourceSha256"),
+            "auditVerifyReportPath": str(audit_verify_path) if audit_verify_path else None,
+            "gateReportPath": str(gate_report_path) if gate_report_path else None,
+            "packagingGateReportPath": str(pkg_gate_report_path) if pkg_gate_report_path else None,
+        },
         "prototypeVariant": args.prototype_variant if canonical_deck == "3d-prototyping" else None,
         "v2SampleReturn": v2_eval,
         "deckType": canonical_deck,

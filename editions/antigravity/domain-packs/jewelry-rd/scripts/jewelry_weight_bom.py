@@ -9,6 +9,7 @@ Supports:
      frozen budget cap protection, and BOM-gated `--ack-weight-reduction`.
 """
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -40,6 +41,10 @@ GOLD_BY_GRAM_COST_KEYS = (
 
 def load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _parse_finite_float(
@@ -435,6 +440,7 @@ def evaluate_weight_and_bom(
         "hallmark": m["hallmark"],
         "densityGPerCm3": density,
         "netVolumeCm3": round(vol_cm3, 4),
+        "netVolumeMm3": round(vol_cm3 * 1000.0, 4),
         "rawCastWeightG": round(raw_cast_weight_g, 3),
         "estimatedNetWeightG": round(net_weight_g, 3),
         "castInputWeightG": round(cast_input_weight_g, 3),
@@ -455,11 +461,18 @@ def _strip_internal_fields(report: dict) -> dict:
 
 
 def evaluate_file(input_path: Path) -> dict:
+    bom_source_sha = sha256_file(input_path)
     data = load_json(input_path)
+    top_revision = str(data.get("version") or data.get("revision") or "").strip() or None
     if "skus" in data:
         skus = data["skus"]
         if not isinstance(skus, list) or len(skus) == 0:
             return {
+                "schemaVersion": "1.0.0",
+                "docType": "jewelry-bom-report",
+                "bomSourcePath": str(input_path),
+                "bomSourceSha256": bom_source_sha,
+                "revision": top_revision,
                 "passed": False,
                 "mode": "batch",
                 "count": 0,
@@ -480,11 +493,13 @@ def evaluate_file(input_path: Path) -> dict:
             alloy = ms.get("alloy") or sku.get("alloy")
             sku_code_raw = str(sku.get("skuCode", "")).strip()
             sku_code = sku_code_raw or f"SKU#{idx}"
+            sku_rev = str(sku.get("version") or sku.get("revision") or top_revision or "").strip() or None
             if not alloy:
                 all_ok = False
                 res = {
                     "passed": False,
                     "skuCode": sku_code,
+                    "revision": sku_rev,
                     "alloy": None,
                     "estimatedNetWeightG": 0.0,
                     "castInputWeightG": 0.0,
@@ -503,6 +518,7 @@ def evaluate_file(input_path: Path) -> dict:
                     strict_financial=True,
                 )
                 res["skuCode"] = sku_code
+                res["revision"] = sku_rev
 
             if sku_code_raw:
                 if sku_code_raw in seen_skus:
@@ -522,6 +538,11 @@ def evaluate_file(input_path: Path) -> dict:
                 all_ok = False
             items.append(res)
         return {
+            "schemaVersion": "1.0.0",
+            "docType": "jewelry-bom-report",
+            "bomSourcePath": str(input_path),
+            "bomSourceSha256": bom_source_sha,
+            "revision": top_revision,
             "passed": all_ok and len(top_violations) == 0,
             "mode": "batch",
             "count": len(items),
@@ -544,7 +565,13 @@ def evaluate_file(input_path: Path) -> dict:
         bom=data.get("bomEconomics"),
         strict_financial=True,
     )
+    res["schemaVersion"] = "1.0.0"
+    res["docType"] = "jewelry-bom-report"
+    res["mode"] = "single"
+    res["bomSourcePath"] = str(input_path)
+    res["bomSourceSha256"] = bom_source_sha
     res["skuCode"] = data.get("skuCode", input_path.stem)
+    res["revision"] = top_revision
     return res
 
 

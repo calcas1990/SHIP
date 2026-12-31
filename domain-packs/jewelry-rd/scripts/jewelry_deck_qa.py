@@ -4,6 +4,7 @@
 with stale PNG cleanup, page-count reconciliation & unified degradation output contract.
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -20,6 +21,7 @@ from pathlib import Path
 PACK_DIR = Path(__file__).resolve().parents[1]
 GATES_PATH = PACK_DIR / "references/engineering-gates.json"
 PRESETS_PATH = PACK_DIR / "references/ppt-style-presets.json"
+BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
 
 NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -51,6 +53,28 @@ RESEARCH_SLIDE_HINT_RE = re.compile(r"(?:市场调研|市场分析|竞品拆解|
 
 def load_presets() -> dict:
     return json.loads(PRESETS_PATH.read_text(encoding="utf-8"))
+
+
+def _resolve_deck_type_for_qa(pptx_path: Path, plan: dict | None) -> str | None:
+    aliases: dict[str, str] = {}
+    fn_to_id: dict[str, str] = {}
+    if BLUEPRINTS_PATH.is_file():
+        try:
+            bp = json.loads(BLUEPRINTS_PATH.read_text(encoding="utf-8"))
+            aliases = dict(bp.get("legacyDeckAliases") or {})
+            for d in bp.get("decks") or []:
+                if isinstance(d, dict) and d.get("filename") and d.get("deckId"):
+                    fn_to_id[str(d["filename"])] = str(d["deckId"])
+            for lfn, mapped in (bp.get("legacyDeliverableSetMap") or {}).items():
+                if isinstance(mapped, list) and len(mapped) == 1:
+                    fn_to_id.setdefault(str(lfn), str(mapped[0]))
+        except (OSError, ValueError):
+            pass
+    if isinstance(plan, dict):
+        raw_dt = str(plan.get("deckType") or "").strip()
+        if raw_dt:
+            return aliases.get(raw_dt, raw_dt)
+    return fn_to_id.get(pptx_path.name)
 
 
 def probe_image_bytes_wh(data: bytes) -> tuple[int, int] | None:
@@ -292,9 +316,19 @@ def _make_l1_result(
     effective_contexts: dict[str, str],
     verified_checks: list[str],
     skipped_checks: list[str],
+    pptx_sha256: str | None = None,
+    deck_type: str | None = None,
+    plan_path: Path | None = None,
+    plan_sha256: str | None = None,
+    plan_content_sha256: str | None = None,
 ) -> dict:
     return {
         "passed": len(errors) == 0,
+        "pptxSha256": pptx_sha256,
+        "deckType": deck_type,
+        "planPath": str(plan_path) if plan_path else None,
+        "planSha256": plan_sha256,
+        "planContentSha256": plan_content_sha256,
         "slideCount": slide_count,
         "copyContextMode": copy_context,
         "slideCopyContexts": effective_contexts,
@@ -317,6 +351,18 @@ def _extract_txbody_text(tx_elem: ET.Element) -> str:
 def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str = "auto") -> dict:
     errors: list[str] = []
     warnings: list[str] = []
+    plan: dict | None = None
+    plan_sha256: str | None = None
+    plan_content_sha256: str | None = None
+    if plan_path and plan_path.is_file():
+        plan_bytes = plan_path.read_bytes()
+        plan_sha256 = hashlib.sha256(plan_bytes).hexdigest()
+        plan = json.loads(plan_bytes.decode("utf-8"))
+        if isinstance(plan, dict):
+            raw_pc = str(plan.get("planContentSha256") or "").strip().lower()
+            plan_content_sha256 = raw_pc or None
+    deck_type = _resolve_deck_type_for_qa(pptx_path, plan)
+
     if not pptx_path.is_file():
         return _make_l1_result(
             [f"[PPTX_MISSING] 文件不存在：{pptx_path}"],
@@ -326,9 +372,16 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
             {},
             [],
             ["l1_ooxml_static_qa"],
+            pptx_sha256=None,
+            deck_type=deck_type,
+            plan_path=plan_path,
+            plan_sha256=plan_sha256,
+            plan_content_sha256=plan_content_sha256,
         )
 
-    plan = json.loads(plan_path.read_text(encoding="utf-8")) if (plan_path and plan_path.is_file()) else None
+    import io
+    raw_pptx_bytes = pptx_path.read_bytes()
+    pptx_sha256 = hashlib.sha256(raw_pptx_bytes).hexdigest()
     gates = json.loads(GATES_PATH.read_text(encoding="utf-8"))
     presets = load_presets()
     dlim = presets.get("densityLimits") or {}
@@ -342,7 +395,7 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
         allowed_hex = {v.lstrip("#").upper() for v in plan["style"]["palette"].values()} | {"FFFFFF", "000000"}
 
     try:
-        zf = zipfile.ZipFile(pptx_path, "r")
+        zf = zipfile.ZipFile(io.BytesIO(raw_pptx_bytes), "r")
     except (zipfile.BadZipFile, OSError):
         return _make_l1_result(
             ["[PPTX_CORRUPT] 非合法 OOXML ZIP 文件"],
@@ -352,6 +405,11 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
             {},
             [],
             ["l1_ooxml_static_qa"],
+            pptx_sha256=pptx_sha256,
+            deck_type=deck_type,
+            plan_path=plan_path,
+            plan_sha256=plan_sha256,
+            plan_content_sha256=plan_content_sha256,
         )
 
     effective_contexts: dict[str, str] = {}
@@ -673,6 +731,11 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
         effective_contexts,
         verified_checks,
         [],
+        pptx_sha256=pptx_sha256,
+        deck_type=deck_type,
+        plan_path=plan_path,
+        plan_sha256=plan_sha256,
+        plan_content_sha256=plan_content_sha256,
     )
 
 
@@ -867,6 +930,7 @@ def main() -> int:
 
     report = {
         "schemaVersion": "1.0.0",
+        "docType": "jewelry-deck-qa-report",
         "pptx": str(pptx_path),
         **l1,
         **l2,

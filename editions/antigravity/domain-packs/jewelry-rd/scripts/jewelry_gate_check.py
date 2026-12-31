@@ -5,6 +5,7 @@ Pure Python 3 standard library; zero external dependencies.
 """
 import argparse
 from datetime import date
+import hashlib
 import json
 import math
 import re
@@ -134,6 +135,12 @@ STAGE_BRIEF_ANCHORS: dict[str, list[str]] = {
 
 def load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _sha256_file_if_exists(path: Path | None) -> str | None:
+    if path is None or not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def load_craft_index() -> tuple[set[str], set[str], set[str]]:
@@ -1990,6 +1997,13 @@ def main() -> int:
     }
 
     resolved_brief: Path | None = None
+    resolved_tp: Path | None = None
+    resolved_audit: Path | None = None
+    resolved_pkg: Path | None = None
+    resolved_conflict: Path | None = None
+    resolved_evidence: Path | None = None
+    resolved_copy: Path | None = None
+    resolved_handoff: Path | None = None
     price_freshness: dict | None = None
     project_mode = "new"
     brief_is_template_mode = False
@@ -2025,8 +2039,9 @@ def main() -> int:
         merge_evidence_summary(ev_summary, b_sum)
 
     if args.conflict_doc:
+        resolved_conflict = args.conflict_doc.expanduser().resolve()
         cf_errs, cf_warns, conflict_summary = check_conflict_decisions(
-            args.conflict_doc.expanduser().resolve(),
+            resolved_conflict,
             as_of_date=args.as_of_date,
         )
         errors.extend(cf_errs)
@@ -2041,6 +2056,7 @@ def main() -> int:
                 found_cf = cand
                 break
         if found_cf is not None:
+            resolved_conflict = found_cf
             cf_errs, cf_warns, conflict_summary = check_conflict_decisions(found_cf, as_of_date=args.as_of_date)
             errors.extend(cf_errs)
             warnings.extend(cf_warns)
@@ -2052,15 +2068,17 @@ def main() -> int:
             )
 
     if args.tech_pack:
+        resolved_tp = args.tech_pack.expanduser().resolve()
+        resolved_audit = args.audit_report.expanduser().resolve() if args.audit_report else None
         t_errs, t_warns, t_sum, loaded_tech_pack = check_tech_pack_engineering(
-            args.tech_pack.expanduser().resolve(),
+            resolved_tp,
             args.require_evidence_refs,
             valid_ids,
             bench_ids,
             override_ids,
             production_approval=is_production_mode,
             as_of_date=args.as_of_date,
-            audit_report_path=args.audit_report.expanduser().resolve() if args.audit_report else None,
+            audit_report_path=resolved_audit,
         )
         errors.extend(t_errs)
         warnings.extend(t_warns)
@@ -2069,11 +2087,11 @@ def main() -> int:
     # Decision 1A: structured packagingSpec validation when --packaging-spec provided or embedded in --tech-pack
     pkg_spec_obj: dict | None = None
     if args.packaging_spec:
-        ps_path = args.packaging_spec.expanduser().resolve()
-        if not ps_path.is_file():
-            errors.append(f"[PACKAGING_SPEC_MISSING] 未找到结构化包装规格文件：{ps_path}")
+        resolved_pkg = args.packaging_spec.expanduser().resolve()
+        if not resolved_pkg.is_file():
+            errors.append(f"[PACKAGING_SPEC_MISSING] 未找到结构化包装规格文件：{resolved_pkg}")
         else:
-            pkg_spec_obj = load_json(ps_path)
+            pkg_spec_obj = load_json(resolved_pkg)
     elif loaded_tech_pack and isinstance(loaded_tech_pack.get("packagingSpec"), dict):
         pkg_spec_obj = loaded_tech_pack["packagingSpec"]
 
@@ -2093,13 +2111,13 @@ def main() -> int:
         )
 
     if args.evidence_doc:
-        ev_path = args.evidence_doc.expanduser().resolve()
-        if not ev_path.is_file():
-            errors.append(f"[EVIDENCE_DOC_MISSING] 未找到待检工艺文档：{ev_path}")
+        resolved_evidence = args.evidence_doc.expanduser().resolve()
+        if not resolved_evidence.is_file():
+            errors.append(f"[EVIDENCE_DOC_MISSING] 未找到待检工艺文档：{resolved_evidence}")
         else:
             d_errs, d_warns, d_sum = check_markdown_evidence(
-                ev_path.read_text(encoding="utf-8"),
-                ev_path.name,
+                resolved_evidence.read_text(encoding="utf-8"),
+                resolved_evidence.name,
                 args.require_evidence_refs,
                 valid_ids,
                 bench_ids,
@@ -2110,7 +2128,8 @@ def main() -> int:
             merge_evidence_summary(ev_summary, d_sum)
 
     if args.copy:
-        c_errs, c_warns = check_marketing_copy(args.copy.expanduser().resolve(), copy_context=args.copy_context)
+        resolved_copy = args.copy.expanduser().resolve()
+        c_errs, c_warns = check_marketing_copy(resolved_copy, copy_context=args.copy_context)
         errors.extend(c_errs)
         if args.strict_ai_tells:
             for w in c_warns:
@@ -2122,20 +2141,60 @@ def main() -> int:
             warnings.extend(c_warns)
 
     if args.handoff:
+        resolved_handoff = args.handoff.expanduser().resolve()
         h_errs, h_warns = check_handoff(
-            args.handoff.expanduser().resolve(),
+            resolved_handoff,
             allow_template=args.allow_template,
             strict_placeholders=args.strict_placeholders,
         )
         errors.extend(h_errs)
         warnings.extend(h_warns)
 
+    brief_sha = _sha256_file_if_exists(resolved_brief)
+    tp_sha = _sha256_file_if_exists(resolved_tp)
+    audit_sha = _sha256_file_if_exists(resolved_audit)
+    pkg_sha = _sha256_file_if_exists(resolved_pkg)
+    conflict_sha = _sha256_file_if_exists(resolved_conflict)
+    evidence_sha = _sha256_file_if_exists(resolved_evidence)
+    copy_sha = _sha256_file_if_exists(resolved_copy)
+    handoff_sha = _sha256_file_if_exists(resolved_handoff)
+
+    report_sku = str((loaded_tech_pack or {}).get("skuCode") or "").strip() or None
+    report_rev = str((loaded_tech_pack or {}).get("version") or (loaded_tech_pack or {}).get("revision") or "").strip() or None
+
     passed = len(errors) == 0
     report = {
+        "schemaVersion": "1.0.0",
+        "docType": "jewelry-gate-check-report",
         "passed": passed,
         "stage": args.stage,
+        "productionApproval": is_production_mode,
         "projectMode": project_mode,
         "copyContext": args.copy_context if args.copy else None,
+        "skuCode": report_sku,
+        "revision": report_rev,
+        "briefSha256": brief_sha,
+        "techPackSha256": tp_sha,
+        "packagingSpecSha256": pkg_sha,
+        "auditReportSha256": audit_sha,
+        "inputs": {
+            "briefPath": str(resolved_brief) if resolved_brief else None,
+            "briefSha256": brief_sha,
+            "conflictDocPath": str(resolved_conflict) if resolved_conflict else None,
+            "conflictDocSha256": conflict_sha,
+            "techPackPath": str(resolved_tp) if resolved_tp else None,
+            "techPackSha256": tp_sha,
+            "auditReportPath": str(resolved_audit) if resolved_audit else None,
+            "auditReportSha256": audit_sha,
+            "packagingSpecPath": str(resolved_pkg) if resolved_pkg else None,
+            "packagingSpecSha256": pkg_sha,
+            "evidenceDocPath": str(resolved_evidence) if resolved_evidence else None,
+            "evidenceDocSha256": evidence_sha,
+            "copyPath": str(resolved_copy) if resolved_copy else None,
+            "copySha256": copy_sha,
+            "handoffPath": str(resolved_handoff) if resolved_handoff else None,
+            "handoffSha256": handoff_sha,
+        },
         "error_count": len(errors),
         "warning_count": len(warnings),
         "errors": errors,

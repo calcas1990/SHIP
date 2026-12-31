@@ -172,6 +172,7 @@ def compute_plan_content_sha256(plan: dict, asset_hashes: dict[str, str] | None 
             "kpis": sl.get("kpis"),
             "table": sl.get("table"),
             "checkStatus": sl.get("checkStatus"),
+            "notesSource": sl.get("notesSource"),
             "notesSummary": sl.get("notesSummary"),
             "imageRefs": norm_imgs,
         })
@@ -181,12 +182,14 @@ def compute_plan_content_sha256(plan: dict, asset_hashes: dict[str, str] | None 
         "mode": plan.get("mode"),
         "buildState": plan.get("buildState"),
         "prototypeVariant": plan.get("prototypeVariant"),
+        "collectionTitle": (plan.get("collectionMeta") or {}).get("collectionTitle"),
         "sourceSkuOrder": plan.get("sourceSkuOrder") or [],
         "style": {
             "routingLevel": style.get("routingLevel"),
             "basePresetId": style.get("basePresetId"),
             "palette": style.get("palette"),
             "typography": style.get("typography"),
+            "layoutStyle": style.get("layoutStyle"),
         },
         "slides": norm_slides,
     }
