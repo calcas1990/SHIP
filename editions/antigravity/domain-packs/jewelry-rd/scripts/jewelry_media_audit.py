@@ -1952,8 +1952,12 @@ class PngRgbaStream:
                 if len(hdr) < 8:
                     raise ValueError(f"PNG chunk 头部截断：{self.path}")
                 length, ctype = struct.unpack(">I4s", hdr)
-                if length > MAX_PNG_CHUNK_BYTES:
+                if length > 0x7FFFFFFF or length > MAX_PNG_CHUNK_BYTES:
                     raise ValueError(f"PNG chunk 尺寸超上限 ({length}B)：{self.path}")
+                if not ctype.isalpha():
+                    raise ValueError(f"PNG chunk 类型名非法（须为 4 字节纯 ASCII 字母，当前 {ctype!r}）：{self.path}")
+                if not (ctype[0] & 0x20) and ctype not in (b"IHDR", b"PLTE", b"IDAT", b"IEND"):
+                    raise ValueError(f"PNG 含未知关键块（critical chunk {ctype.decode('ascii')}）：{self.path}")
                 data_pos = fh.tell()
                 if data_pos + length + 4 > file_size:
                     raise ValueError(f"PNG chunk 长度越界截断 ({ctype!r}, len={length})：{self.path}")

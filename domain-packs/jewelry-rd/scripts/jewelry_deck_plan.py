@@ -651,7 +651,11 @@ def _decode_png_verified_wh(data: bytes) -> tuple[int, int] | None:
             return None
         length, ctype = struct.unpack(">I4s", data[pos : pos + 8])
         pos += 8
-        if length > 64 * 1024 * 1024 or pos + length + 4 > n:
+        if length > 0x7FFFFFFF or length > 64 * 1024 * 1024 or pos + length + 4 > n:
+            return None
+        if not ctype.isalpha():
+            return None
+        if not (ctype[0] & 0x20) and ctype not in (b"IHDR", b"PLTE", b"IDAT", b"IEND"):
             return None
         payload = data[pos : pos + length]
         pos += length
