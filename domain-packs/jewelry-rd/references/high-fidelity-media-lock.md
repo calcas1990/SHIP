@@ -1,19 +1,19 @@
-# 高保真推广视觉锁定与统一媒体审计规范
+# 高保真推广视觉锁定、零 API 人工生图任务包与统一媒体审计规范
 
-本规范服务阶段 `04`–`06`（[04-3d-prototyping](../skills/04-3d-prototyping/SKILL.md)、[05-collection-vi-packaging](../skills/05-collection-vi-packaging/SKILL.md)、[06-marketing-promotion](../skills/06-marketing-promotion/SKILL.md)）与纯标准库审计脚本 `scripts/jewelry_media_audit.py`，确保 AI 生成场景图、佩戴图、海报与短视频绝不篡改真实珠宝几何结构与物理比例。
+本规范服务阶段 `04`–`06`（[04-3d-prototyping](../skills/04-3d-prototyping/SKILL.md)、[05-collection-vi-packaging](../skills/05-collection-vi-packaging/SKILL.md)、[06-marketing-promotion](../skills/06-marketing-promotion/SKILL.md)）与纯标准库审计脚本 `scripts/jewelry_media_audit.py`，确保 AI 生成场景图、佩戴图、陈列图与短视频绝不篡改真实珠宝几何结构与物理比例。
 
 ## 1. 阶段 04 视觉锚点四项标准交接物（`04-3d-cad/<sku>/media_anchors/`）
 
-阶段 04 通过几何与克重审计后，须同步冻结并输出以下 4 项交接物供阶段 05/06 复用：
+阶段 04 通过几何与克重审计后，须同步冻结以下 4 项交接物供阶段 05/06 复用（仅静图项目按 `videoRequired=false` 豁免第 4 项）：
 
 1. **`01_product_rgba.png`**：Blender Cycles 透明底（`film_transparent=True`）无变形产品实体 RGBA 图。
-2. **`02_product_mask.png`**：与 `01_product_rgba.png` 严格同分辨率的黑白二值掩码 PNG——**极性强制锁死：`#000000`（纯黑，RGB ≤ 16）= 锁死珠宝实体（绝对禁重绘/禁变形），`#FFFFFF`（纯白，RGB ≥ 239）= 可重绘场景背景与氛围光区**。
-3. **`03_anatomy_scale_proxy.png`**：1:1 真实毫米人体素模佩戴占位图（标注参照部位与起版单 `overallLWH`），用于锚定 AI 佩戴图真实大小。
+2. **`02_product_mask.png`**：严格同分辨率黑白二值掩码 PNG——**极性强制锁死：`#000000`（RGB ≤ 16）= 锁死珠宝实体（禁重绘/禁透明消失），`#FFFFFF`（RGB ≥ 239）= 可重绘背景与氛围光区**。
+3. **`03_anatomy_scale_proxy.png`**：1:1 真实毫米人体素模佩戴占位图（标注参照部位与起版单 `overallLWH`），用于锚定佩戴图真实大小。
 4. **`04_turntable_360.mp4`**：由 [3d-video-turntable-spec.md](3d-video-turntable-spec.md) 与 `blender_video_reel.py` 渲染的真 3D 15 秒 360° 轨道视频（唯一合法 360° 旋转源）。
 
 ## 2. 人体解剖与展台毫米比例基线表
 
-用于 AI 佩戴/陈列图比例约束与 `jewelry_media_audit.py` 自动化误差复算（亚洲成年女性商业棚拍均值）：
+用于佩戴/陈列图比例约束与 `jewelry_media_audit.py` 自动化误差复算（亚洲成年女性商业棚拍均值）：
 
 | 参照部位键（`--anatomy-ref`） | 解剖 / 道具指标 | 常规区间（mm） | 审计基线（mm） | 适用首饰品类 |
 |---|---|---:|---:|---|
@@ -23,23 +23,26 @@
 | `wrist` | 女性手腕正视横径 | `48.0–55.0` | `51.5` | 手链 / 手镯 |
 | `display_pedestal` | 单体圆台口径 / 常规戒指盒面宽 | `60.0–80.0` / `65.0–75.0` | `70.0` | 静物棚拍 / 开箱 / 终端陈列 |
 
-## 3. AI 视觉模型路由规则与 360° 绝对禁令
+## 3. 能力契约路由（去商业模型硬绑定）与三套验收机制
 
-| 视觉任务类型 | 指定模型路由 | 硬约束与质量门禁 |
+| 视觉任务类型 | 能力契约要求（不绑定单一厂商/API） | 分类型验收硬门禁 |
 |---|---|---|
-| Hard Mask 零变形场景图 | **Nano Banana 3** | 强制输入 `01_product_rgba.png` + `02_product_mask.png`，产后必跑 `jewelry_media_audit.py` 黑区像素保真校验（默认 `MAE <= 8.0` 且 `PSNR >= 28.0 dB`） |
-| 真实比例人体佩戴图 | **Nano Banana 3** | 多参考图（`<=3` 张）+ 必带 `03_anatomy_scale_proxy.png` 1:1 素模占位图，产后必复核 `<= 25%` 视觉比例门禁 |
-| 品牌主视觉 / 详情海报 | **GPT Image 2.5 / 2.6** | 构图试错阶段先跑 **`flare` 快速草稿档** 确认版式，拍板后再切精修档出终稿；文案区同步过中国广告法零禁词审校 |
-| 氛围微动短视频 | **Veo 3.1** | 仅允许**首尾帧 + 最多 3 张参考图**的微动氛围表达（柔光掠过、丝绸微拂、手腕微转 `<=15°`）；**一票否决硬禁任何 AI 视频模型执行 360° 翻转或全周旋转** |
+| 固定机位场景图（`fixed_scene_hard_mask`） | **带 Hard Mask 的精确局部重绘引擎**（可选示例：Nano Banana 3 等） | 必入 `01_product_rgba.png` + `02_product_mask.png`；过流式 RGBA Alpha 防消失 + 局部网格块最大误差 + `driftedPixelRatio <= 5%` + `MAE <= 8.0 / PSNR >= 28.0 dB` |
+| 真实比例佩戴图（`wearing_shot`） | **多图参考主体一致性生图引擎**（可选示例：Nano Banana 3 等） | 必带 `03_anatomy_scale_proxy.png` 1:1 素模占位图；过 `<= 25%` 投影比例门禁 + `ratio-spec.json` 对账 + 人工结构核对签字 |
+| 终端陈列/开箱与海报（`display_unboxing`） | **高分辨率排版/精修生图引擎**（可选示例：GPT Image 2.5 / 2.6，试错可用 `flare` 快速草稿档） | 陈列/开箱图过展台/盒体毫米比例 `<= 25%` 门禁；海报文案同步过中国广告法 0 禁词审校 |
+| 氛围微动短视频 | **首尾帧微动视频引擎**（可选示例：Veo 3.1 等） | 仅允许首尾帧 + `<=3` 参考图微动（柔光掠过、手腕微转 `<=15°`）；**一票否决硬禁任何 AI 视频模型执行 360° 翻转或全周旋转** |
 
-- **为什么硬禁 AI 360° 翻转**：生成式视频在大幅旋转中极易导致镶爪融化、副石颗数漂移、母形不对称与刻字失真；凡需 360° 产品展示，一律使用本机 Blender `blender_video_reel.py` 渲染真 3D 轨道视频。
+## 4. 实物视觉比例 `<= 25%` 门禁与 `ratio-spec.json` 对账
 
-## 4. 实物视觉比例 `<= 25%` 门禁（统一承接阶段 05/06）
+- 读取 `FACTORY_TECH_PACK.json` 实测 `overallLWH` 与第 2 节基线得 $R_{\text{exp}} = L_{\text{product}} / L_{\text{ref}}$；所有毫米/像素/比例参数须有限且严格 `> 0`。
+- `ratio-spec.json` 支持绑定 `skuCode`、`imageSha256`、`projectionAxis`（`L/W/H/max/min`），同时含像素测量值与 `measuredRatio` 时强制重算对账；误差超 `25%` 返 `PROPORTION_DRIFT_EXCEEDED`（`exit 1`），旧图移入 `_archive_and_scripts/`。
 
-1. **计算口径**：读取阶段 4 `FACTORY_TECH_PACK.json` 实测 `dimensionsMm.overallLWH` 与第 2 节参照部位基线毫米值，得理论视觉占比 $R_{\text{exp}} = L_{\text{product}} / L_{\text{ref}}$；与成图实测占比 $R_{\text{meas}}$ 比较，误差 $\Delta = |R_{\text{meas}} - R_{\text{exp}}| / R_{\text{exp}} \times 100\%$。
-2. **一票否决红线**：凡佩戴场景图、包装开箱图与终端陈列图实物视觉比例误差 **超过 `25%`**，由 `jewelry_media_audit.py` 返回 `PROPORTION_DRIFT_EXCEEDED`（`exit 1`）强制打回重生成，旧图移入 `_archive_and_scripts/`，严禁交付宣发或置入汇报 PPT。
+## 5. 零 API 人工生图任务包与 `--scan-jobs` 批量审核清单
 
-## 5. 统一离线媒体审计命令（`scripts/jewelry_media_audit.py`）
+所有任务包落盘在现有阶段素材子目录内（严禁新增项目根目录）：`05-vi-packaging/display/<job-id>/`、`06-marketing/wearing_shots/<job-id>/`、`06-marketing/scene_shots/<job-id>/`：
 
-- 交付前一键核验项目目录卫生（禁 `.blend1`/`.tmp`）、`DELIVERABLES/` 4 出口完整度与 3A/3B 产物存在性：`python3 -B scripts/jewelry_media_audit.py --project-root <dir> --json`
-- 核验 15 秒视频、Hard Mask 像素保真与 `<=25%` 比例复算：`python3 -B scripts/jewelry_media_audit.py --help`
+- **固定目录内容**：`01-上传参考/`（参考图）、`02-网页提示词.md`（零 API 可直接粘贴网页提示词）、`03-人工回传/`（回传候选图）、`job.json`（元数据与人工审批）、`ratio-spec.json`（佩戴/陈列用）、`audit.json`（自动审计回执）。
+- **六态状态机**：`WAITING_RETURN`（待回传）/ `RETURNED`（已回传待审）/ `AUDIT_FAILED`（自动门禁不通过）/ `REVIEW_REQUIRED`（机审过关待人工终签）/ `APPROVED`（机审+人工双通过）/ `SUPERSEDED`（已被新任务替代）。
+- **统一离线命令**：
+  - 批量扫描任务包：`python3 -B scripts/jewelry_media_audit.py --scan-jobs <project_root> [--require-all-approved] --json`（默认仅 `AUDIT_FAILED` 返 `exit 1`，`--require-all-approved` 结项强制非 `SUPERSEDED` 全 `APPROVED`）。
+  - 正式四大交付出口真核验：`python3 -B scripts/jewelry_media_audit.py --project-root <dir> --formal-deliverables [--brief COLLECTION_BRIEF.md] --json`。

@@ -22,12 +22,12 @@ description: "SHIP jewelry-rd 阶段 4：本机 Blender + MCP 珠宝概念白模
 
 ## 珠宝硬门禁（一票否决项）
 1. **水密与变换归零**：`COL_METAL_CAST` 与 `COL_FILIGREE_DECOR` 金属件必须 `non_manifold_edges == 0`、`boundary_edges == 0`、`signed_volume > 0`，全场景 `rot=(0,0,0)` 且 `scale=(1,1,1)`。
-2. **分层可铸造壁厚与爪径**：承力主体（`structural`）壁厚 `>= 0.80mm`（非承力镂空骨架 `>= 0.65mm`），细金丝/微倒角装饰件（`filigree_decor`）下限 `>= 0.15mm`（`0.15–0.79mm` 放行并记试版提醒，不触发承力假薄壁阻断）；主石爪径 `>= 0.80mm`、副石微钉 `>= 0.55mm`、戒臂底厚 `>= 1.20mm`；禁止无排蜡孔的密闭空腔。
-3. **宝石零穿透与结构零悬空**：主副石亭部/尖底与金属底托间隙 `>= 0.25mm`（零撞托）；金属铸件拼接搭接量 `>= 0.20mm`。
-4. **实测克重与毛利双过关**：$W_{\text{net}} = (V_{\text{mm}^3}/1000) \times \rho_{\text{metal}} \times (1 - s_{\text{polish}})$ 不超 `COLLECTION_BRIEF.md` 克重上限且 BOM 毛利率达标，否则强制掏底减重。
+2. **三层壁厚与空腔分级**：承力主体（`structural`）壁厚 `>= 0.80mm`、非承力镂空骨架（`hollow_skeleton`）`>= 0.65mm`、细金丝/微倒角装饰件（`filigree_decor`）`>= 0.15mm`（须由集合或 `jewelry_wall_tier` 显式声明，命名前缀仅告警不覆写）；主石爪径 `>= 0.80mm`、副石微钉 `>= 0.55mm`、戒臂底厚 `>= 1.20mm`；同铸造组禁 `SEALED_CAVITY` / `NESTED_SOLID` / `INTERSECTING_SHELLS` 且采样有效率须达标。
+3. **宝石局部坐标分区间隙与零悬空**：按宝石局部坐标/顶点组分离腰棱咬合区（`girdle_seat`）与亭部（`pavilion_or_seat`），主副石亭部/尖底与底托强制硬门禁 `>= 0.25mm`（有宝石缺间隙报 `NOT_VERIFIED`）；金属铸件拼接搭接量 `>= 0.20mm`。
+4. **装配布尔净重与三方对账**：同铸造组优先快速布尔并集算净体积（超面数/失败标 `UNVERIFIED_OVERLAP_RISK`），净重不超预算且毛利达标；量产终签须以 `BENCH_APPROVED` 闭环极限工艺（`--production-approval`）。
 5. **责任边界显式声明**：起版单必须包含 `boundaryNotice`，明确缩水率（1.5%–3.5%）与水口由工厂 Rhino/MatrixGold/JewelCAD 精修承担。
 
 ## 验证与交接
-- 运行：`python3 -B scripts/blender_jewelry_audit.py --verify-report audit.json`、`python3 -B scripts/jewelry_weight_bom.py --input FACTORY_TECH_PACK.json` 与 `python3 -B scripts/blender_video_reel.py --check-env --json`（15s 3D 视频成片须过 `jewelry_media_audit.py --video`）；实测克重或石数相对冻结基线变动超 `±10%` 时，即刻跑 `jewelry_weight_bom.py --delta-check` 反推新 BOM、毛利率与建议零售价并申请确认。
-- 产物落盘 `04-3d-cad/<sku>/{blend,stl,studio_renders,media_anchors,videos}/`，终稿同步归集至 `DELIVERABLES/02-给工厂起版包/` 与 `DELIVERABLES/04-视觉与视频资产包/`（见 [project-layout.md](../../references/project-layout.md)），严禁留存 `.blend1`。
-- 经决策者拍板 6 视角精图与起版单后，刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [05-collection-vi-packaging](../05-collection-vi-packaging/SKILL.md)。
+- 运行：`python3 -B scripts/blender_jewelry_audit.py --verify-report audit.json`、`--verify-tech-pack FACTORY_TECH_PACK.json --audit-report audit.json --bom-report bom.json --project-root <dir>`、`jewelry_weight_bom.py --input FACTORY_TECH_PACK.json` 与 `blender_video_reel.py --check-env --json`；实测克重或石数变动超 `±10%` 即跑 `--delta-check` 反推新 BOM 与建议零售价并申请确认。
+- 正式底稿落盘 `04-3d-cad/04-prototyping-review.md`（附固定 5 段汇报摘要），单款产物落盘 `04-3d-cad/<sku>/{blend,stl,studio_renders,media_anchors,videos}/`，终稿归集至 `DELIVERABLES/02-给工厂起版包/` 与 `DELIVERABLES/04-视觉与视频资产包/`（见 [project-layout.md](../../references/project-layout.md)），严禁留存 `.blend1`。
+- 经决策者拍板 6 视角精图与起版单后，刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [05-collection-vi-packaging](../05-collection-vi-packaging/SKILL.md)；可选调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「04-产品工程与起版评审方案」（`--deck-type 3d-prototyping`，支持 `V1` 起版前/`V2` 样品回版双态，兼容别名 `design-3d-proposal`）。

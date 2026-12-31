@@ -18,12 +18,16 @@
   ],
   "deckTypes": [
     "market-research",
-    "design-3d-proposal",
-    "packaging-marketing",
+    "product-planning",
+    "product-design",
+    "3d-prototyping",
+    "vi-packaging-marketing",
     "master-proposal"
   ],
   "deckTypeAliases": {
-    "collection-vi": "packaging-marketing"
+    "design-3d-proposal": "3d-prototyping",
+    "packaging-marketing": "vi-packaging-marketing",
+    "collection-vi": "vi-packaging-marketing"
   },
   "companionTools": [
     "scripts/jewelry_gate_check.py",
@@ -46,6 +50,7 @@
     "references/3d-video-turntable-spec.md",
     "references/high-fidelity-media-lock.md",
     "references/ppt-style-presets.json",
+    "references/ppt-deck-blueprints.json",
     "references/ppt-layout-specs.md",
     "references/project-layout.md"
   ],

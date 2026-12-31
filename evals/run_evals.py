@@ -401,6 +401,51 @@ def eval_jwl_pack_and_isolation(ctx: EvalContext) -> str:
     meta = json.loads(pack_json.read_text(encoding="utf-8"))
     if meta.get("name") != "jewelry-rd" or meta.get("version") != "1.0.0" or len(meta.get("appliesToStages", [])) != 6:
         raise AssertionError(f"jewelry-rd pack.json 元数据异常: {meta}")
+    expected_decks = [
+        "market-research",
+        "product-planning",
+        "product-design",
+        "3d-prototyping",
+        "vi-packaging-marketing",
+        "master-proposal",
+    ]
+    if meta.get("deckTypes") != expected_decks:
+        raise AssertionError(f"pack.json deckTypes 未对齐 6 份正式蓝图: {meta.get('deckTypes')}")
+    aliases = meta.get("deckTypeAliases") or {}
+    if aliases.get("design-3d-proposal") != "3d-prototyping" or aliases.get("packaging-marketing") != "vi-packaging-marketing" or aliases.get("collection-vi") != "vi-packaging-marketing":
+        raise AssertionError(f"pack.json deckTypeAliases 旧 4 份兼容映射异常: {aliases}")
+    if "references/ppt-deck-blueprints.json" not in (meta.get("referenceDocs") or []):
+        raise AssertionError("pack.json referenceDocs 未登记 references/ppt-deck-blueprints.json")
+
+    bp_path = jwl_dir / "references/ppt-deck-blueprints.json"
+    if not bp_path.is_file():
+        raise AssertionError("缺少 references/ppt-deck-blueprints.json")
+    bp = json.loads(bp_path.read_text(encoding="utf-8"))
+    decks = bp.get("decks") or []
+    if [d.get("filename") for d in decks] != [
+        "01-市场洞察与研发立项方案.pptx",
+        "02-系列商品规划与商业可行性方案.pptx",
+        "03-系列创意与产品设计方案.pptx",
+        "04-产品工程与起版评审方案.pptx",
+        "05-品牌体验与上市推广方案.pptx",
+        "06-系列研发与商业上市总方案.pptx",
+    ]:
+        raise AssertionError(f"ppt-deck-blueprints.json 6 份正式文件名与锁定口径不符: {[d.get('filename') for d in decks]}")
+    if len(bp.get("assetAuthenticityTiers") or []) != 10 or [t.get("code") for t in bp["assetAuthenticityTiers"]] != [f"T{i:02d}" for i in range(1, 11)]:
+        raise AssertionError("ppt-deck-blueprints.json 缺少完整 T01..T10 10 级素材分级")
+    if [s.get("label") for s in (bp.get("deckBuildStates") or [])] != ["内部评审版", "正式提案版", "最终批准版"]:
+        raise AssertionError("ppt-deck-blueprints.json 3 种出片状态与锁定口径不符")
+    if len(bp.get("engineeringMaturityLevels") or []) != 7:
+        raise AssertionError("ppt-deck-blueprints.json 缺少 7 级工程成熟度")
+    d04 = next(d for d in decks if d["deckId"] == "3d-prototyping")
+    if set((d04.get("prototypeVariants") or {}).keys()) != {"v1_pre_mold", "v2_sample_return"}:
+        raise AssertionError("04 蓝图缺少 V1/V2 双态定义")
+    d06 = next(d for d in decks if d["deckId"] == "master-proposal")
+    if [c.get("title") for c in (d06.get("masterChapters") or [])] != [
+        "开篇摘要", "01研发目标", "02市场分析", "03研发方向", "04产品设计",
+        "05商品规划", "06工艺验证", "07VI包装终端", "08上市推广", "09实施计划与决策", "封底",
+    ] or len(d06.get("masterExclusionRules") or []) != 10:
+        raise AssertionError("06 九章总方案顺序或 10 类剔除项与锁定口径不符")
 
     expected_skills = [
         "01-market-research",
@@ -452,7 +497,105 @@ def eval_jwl_weight_and_bom_gates(ctx: EvalContext) -> str:
     joined = " ".join(rep_bad.get("violations", []))
     if "WEIGHT_BUDGET_EXCEEDED" not in joined or "GROSS_MARGIN_BLOCKED" not in joined:
         raise AssertionError(f"未同时检出超重与低毛利违例: {joined}")
-    return f"模板净重 {rep_ok['estimatedNetWeightG']}g 通过，超重与低毛利均确定性阻断"
+
+    # P0-04: strict financial mode guards (empty skus, missing budget, missing cost fake 100% margin, NaN, negative, duplicate sku)
+    r_pure = run_py(bom_cli, "--alloy", "Au750-YG", "--volume-mm3", "245.6", "--json", cwd=ctx.sandbox)
+    if r_pure.returncode != 0:
+        raise AssertionError(f"纯估重模式不应强制要求 BOM: {r_pure.stdout} {r_pure.stderr}")
+
+    empty_skus = ctx.sandbox / "empty-skus.json"
+    empty_skus.write_text(json.dumps({"skus": []}), encoding="utf-8")
+    r_emp = run_py(bom_cli, "--input", str(empty_skus), "--json", cwd=ctx.sandbox)
+    if r_emp.returncode == 0 or "BOM_SKUS_EMPTY" not in r_emp.stdout:
+        raise AssertionError(f"空 skus[] 未被拦截: {r_emp.stdout}")
+
+    fake_margin_tp = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    del fake_margin_tp["weightAndVolume"]["targetWeightBudgetMaxG"]
+    fake_margin_tp["bomEconomics"] = {"retailPrice": 5000.0}
+    fake_margin_f = ctx.sandbox / "fake-margin.json"
+    fake_margin_f.write_text(json.dumps(fake_margin_tp, ensure_ascii=False), encoding="utf-8")
+    r_fm = run_py(bom_cli, "--input", str(fake_margin_f), "--json", cwd=ctx.sandbox)
+    if r_fm.returncode == 0 or "WEIGHT_BUDGET_MISSING" not in r_fm.stdout or "BOM_REQUIRED_FIELD_MISSING" not in r_fm.stdout:
+        raise AssertionError(f"缺克重上限或缺成本 100% 假毛利未被拦截: {r_fm.stdout}")
+
+    nan_neg_tp = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    nan_neg_tp["bomEconomics"]["craftCost"] = -50.0
+    nan_neg_f = ctx.sandbox / "neg-bom.json"
+    nan_neg_f.write_text(json.dumps(nan_neg_tp, ensure_ascii=False), encoding="utf-8")
+    r_neg = run_py(bom_cli, "--input", str(nan_neg_f), "--json", cwd=ctx.sandbox)
+    if r_neg.returncode == 0 or "BOM_NEGATIVE_VALUE" not in r_neg.stdout:
+        raise AssertionError(f"负数成本未被拦截: {r_neg.stdout}")
+
+    nan_txt = tpl_tp.read_text(encoding="utf-8").replace('"craftCost": 180.0', '"craftCost": NaN')
+    nan_f = ctx.sandbox / "nan-bom.json"
+    nan_f.write_text(nan_txt, encoding="utf-8")
+    r_nan = run_py(bom_cli, "--input", str(nan_f), "--json", cwd=ctx.sandbox)
+    if r_nan.returncode == 0 or "BOM_NON_FINITE_VALUE" not in r_nan.stdout:
+        raise AssertionError(f"NaN 非有限数值未被拦截: {r_nan.stdout}")
+
+    dup_sku = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    dup_batch = ctx.sandbox / "dup-batch.json"
+    dup_batch.write_text(json.dumps({"skus": [dup_sku, dup_sku]}, ensure_ascii=False), encoding="utf-8")
+    r_dup = run_py(bom_cli, "--input", str(dup_batch), "--json", cwd=ctx.sandbox)
+    if r_dup.returncode == 0 or "BOM_DUPLICATE_SKU" not in r_dup.stdout:
+        raise AssertionError(f"重复 skuCode 未被拦截: {r_dup.stdout}")
+
+    # Explicit zero for gemTotalCost/platingCost on plain gold is valid
+    plain_tp = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    plain_tp["bomEconomics"]["gemTotalCost"] = 0.0
+    plain_tp["bomEconomics"]["platingCost"] = 0.0
+    plain_f = ctx.sandbox / "plain-zero-ok.json"
+    plain_f.write_text(json.dumps(plain_tp, ensure_ascii=False), encoding="utf-8")
+    if run_py(bom_cli, "--input", str(plain_f), "--json", cwd=ctx.sandbox).returncode != 0:
+        raise AssertionError("素金显式填 gemTotalCost=0/platingCost=0 被误拦")
+
+    # P0-05 (2A): pricingMode="gold_by_gram" positive & negative & missing channelCommissionRate
+    gbg_ok = {
+        "skuCode": "SKU-AU999-001",
+        "metalSpec": {"alloy": "Au999"},
+        "weightAndVolume": {"estimatedNetWeightG": 10.0, "targetWeightBudgetMaxG": 10.5},
+        "bomEconomics": {
+            "pricingMode": "gold_by_gram",
+            "settlementMetalPricePerG": 600.0,
+            "retailGoldPricePerG": 760.0,
+            "retailCraftFeePerG": 60.0,
+            "channelCommissionRate": 0.10,
+            "gemTotalCost": 0.0,
+            "craftCost": 180.0,
+            "settingCost": 0.0,
+            "platingCost": 0.0,
+            "certCost": 30.0,
+            "packagingCost": 80.0,
+        },
+    }
+    gbg_ok_f = ctx.sandbox / "gbg-ok.json"
+    gbg_ok_f.write_text(json.dumps(gbg_ok, ensure_ascii=False), encoding="utf-8")
+    r_gbg_ok = run_py(bom_cli, "--input", str(gbg_ok_f), "--json", cwd=ctx.sandbox)
+    if r_gbg_ok.returncode != 0:
+        raise AssertionError(f"合法足金按克被一口价红线误杀: {r_gbg_ok.stdout} {r_gbg_ok.stderr}")
+    j_gbg = json.loads(r_gbg_ok.stdout)
+    if (j_gbg.get("bom") or {}).get("pricingMode") != "gold_by_gram" or float(j_gbg["bom"].get("unitNetProfit", 0)) <= 0:
+        raise AssertionError(f"足金按克输出字段异常: {j_gbg}")
+
+    gbg_bad = json.loads(json.dumps(gbg_ok))
+    gbg_bad["bomEconomics"]["retailGoldPricePerG"] = 630.0
+    gbg_bad["bomEconomics"]["retailCraftFeePerG"] = 10.0
+    gbg_bad["bomEconomics"]["channelCommissionRate"] = 0.15
+    gbg_bad_f = ctx.sandbox / "gbg-bad.json"
+    gbg_bad_f.write_text(json.dumps(gbg_bad, ensure_ascii=False), encoding="utf-8")
+    r_gbg_bad = run_py(bom_cli, "--input", str(gbg_bad_f), "--json", cwd=ctx.sandbox)
+    if r_gbg_bad.returncode == 0 or "GOLD_BY_GRAM_NET_PROFIT_BLOCKED" not in r_gbg_bad.stdout:
+        raise AssertionError(f"亏损足金按克未被阻断: {r_gbg_bad.stdout}")
+
+    gbg_nocomm = json.loads(json.dumps(gbg_ok))
+    del gbg_nocomm["bomEconomics"]["channelCommissionRate"]
+    gbg_nocomm_f = ctx.sandbox / "gbg-nocomm.json"
+    gbg_nocomm_f.write_text(json.dumps(gbg_nocomm, ensure_ascii=False), encoding="utf-8")
+    r_gbg_nc = run_py(bom_cli, "--input", str(gbg_nocomm_f), "--json", cwd=ctx.sandbox)
+    if r_gbg_nc.returncode == 0 or "BOM_REQUIRED_FIELD_MISSING" not in r_gbg_nc.stdout:
+        raise AssertionError(f"足金按克缺 channelCommissionRate 未被阻断: {r_gbg_nc.stdout}")
+
+    return f"模板净重 {rep_ok['estimatedNetWeightG']}g 通过，假毛利/NaN/负数/空重SKU/足金按克正负例全验证"
 
 
 def eval_jwl_brief_handoff_and_compliance(ctx: EvalContext) -> str:
@@ -495,7 +638,165 @@ def eval_jwl_brief_handoff_and_compliance(ctx: EvalContext) -> str:
     for code in ("GEM_HEAT_VIOLATION", "GEM_MOHS_SETTING_VIOLATION", "AD_LAW_FORBIDDEN_TERM", "HANDOFF_LINES_EXCEEDED"):
         if code not in errs_txt:
             raise AssertionError(f"缺少预期门禁拦截码 {code}: {errs_txt}")
-    return "BRIEF/HANDOFF 模板放行，软热敏石误镶、广告法禁词与超行交接全拦截"
+
+    # P0-02b: real project unfilled HANDOFF.md blocked while builtin template passes
+    proj_ho_unfilled = ctx.sandbox / "HANDOFF.md"
+    proj_ho_unfilled.write_text(tpl_handoff.read_text(encoding="utf-8"), encoding="utf-8")
+    r_ho_bad = run_py(gate_cli, "--handoff", str(proj_ho_unfilled), "--json", cwd=ctx.sandbox)
+    if r_ho_bad.returncode == 0 or "HANDOFF_UNFILLED_PLACEHOLDER" not in r_ho_bad.stdout:
+        raise AssertionError(f"真实项目未填 HANDOFF 占位符未被拦截: {r_ho_bad.stdout}")
+
+    # P0-14 (1A): Stage 05 hallmark value extraction (blocks 待确认/暂无/TBD, allows plain gold NOT_APPLICABLE) + packagingSpec 7 numeric checks
+    s5_bad_brief = ctx.sandbox / "s5-hallmark-bad.md"
+    s5_bad_brief.write_text(
+        "# COLLECTION_BRIEF · COL-2026-S5 挂牌测试\n\n"
+        "> 状态：`LOCKED-S5` | 模式：`new` | 基准金价：`Au9999 ¥620/g (2026-12-30)` | 版本：`v1.0`\n\n"
+        "## 1. 边界\n- **目标赛道与品类**：日常轻奢素金\n"
+        "## 7. 系列 VI、包装与国标合规\n"
+        "- **色彩与字体**：Pantone 871C + PingFang SC\n"
+        "- **国标印记与标签**：厂家代号：待确认；纯度印记：暂无；主石规范名称：TBD；执行标准：未定；检验合格：缺失\n",
+        encoding="utf-8",
+    )
+    r_s5_bad = run_py(gate_cli, "--brief", str(s5_bad_brief), "--stage", "05", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
+    if r_s5_bad.returncode == 0 or "COMPLIANCE_LABEL_UNFILLED" not in r_s5_bad.stdout:
+        raise AssertionError(f"阶段 05 挂牌填待确认/暂无/TBD 未被拦截: {r_s5_bad.stdout}")
+
+    s5_plain_brief = ctx.sandbox / "s5-hallmark-plain-ok.md"
+    s5_plain_brief.write_text(
+        "# COLLECTION_BRIEF · COL-2026-S5 素金挂牌\n\n"
+        "> 状态：`LOCKED-S5` | 模式：`new` | 基准金价：`Au9999 ¥620/g (2026-12-30)` | 版本：`v1.0`\n\n"
+        "## 1. 边界\n- **目标赛道与品类**：日常轻奢 18K 素金\n"
+        "## 7. 系列 VI、包装与国标合规\n"
+        "- **色彩与字体**：Pantone 871C + PingFang SC\n"
+        "- **国标印记与标签**：厂家代号：SH01；纯度印记：Au750；主石规范名称：NOT_APPLICABLE；执行标准：GB 11887；检验合格：NGTC 复检合格\n",
+        encoding="utf-8",
+    )
+    pkg_ok = ctx.sandbox / "pkg-ok.json"
+    pkg_ok.write_text(
+        json.dumps({
+            "alloy": "Au750-RG",
+            "productOverallLWHMm": [19.8, 21.4, 6.2],
+            "crownHeightMm": 5.8,
+            "insertSlotLWMm": [22.8, 24.4],
+            "lidInnerHeadroomMm": 10.5,
+            "foilTextHeightMm": 2.5,
+            "foilLineWidthMm": 0.30,
+            "printBleedMm": 3.0,
+            "sulfurFreeLiner": True,
+            "packagingCost": 95.0,
+            "retailPrice": 7800.0,
+        }),
+        encoding="utf-8",
+    )
+    r_s5_ok = run_py(
+        gate_cli, "--brief", str(s5_plain_brief), "--stage", "05",
+        "--packaging-spec", str(pkg_ok), "--as-of-date", "2026-12-31", "--json",
+        cwd=ctx.sandbox,
+    )
+    if r_s5_ok.returncode != 0:
+        raise AssertionError(f"素金 NOT_APPLICABLE 挂牌与合规 packagingSpec 被误拦: {r_s5_ok.stdout}")
+
+    pkg_bad = ctx.sandbox / "pkg-bad.json"
+    pkg_bad.write_text(
+        json.dumps({
+            "alloy": "Ag925",
+            "productOverallLWHMm": [20.0, 20.0, 6.0],
+            "crownHeightMm": 6.0,
+            "insertSlotLWMm": [21.0, 27.0],
+            "lidInnerHeadroomMm": 9.0,
+            "foilTextHeightMm": 1.8,
+            "foilLineWidthMm": 0.15,
+            "printBleedMm": 2.0,
+            "sulfurFreeLiner": False,
+            "packagingCost": 80.0,
+            "retailPrice": 1000.0,
+        }),
+        encoding="utf-8",
+    )
+    r_pkg_bad = run_py(gate_cli, "--packaging-spec", str(pkg_bad), "--json", cwd=ctx.sandbox)
+    if r_pkg_bad.returncode == 0:
+        raise AssertionError("7 项 packagingSpec 违规未被阻断")
+    pkg_errs = " ".join(json.loads(r_pkg_bad.stdout).get("errors", []))
+    for code in (
+        "PACKAGING_INSERT_CLEARANCE_VIOLATION",
+        "PACKAGING_LID_HEADROOM_VIOLATION",
+        "PACKAGING_FOIL_TEXT_TOO_SMALL",
+        "PACKAGING_FOIL_LINE_TOO_THIN",
+        "PACKAGING_BLEED_INSUFFICIENT",
+        "PACKAGING_SULFUR_FREE_LINER_REQUIRED",
+        "PACKAGING_COST_RATIO_EXCEEDED",
+    ):
+        if code not in pkg_errs:
+            raise AssertionError(f"packagingSpec 缺少预期错误码 {code}: {pkg_errs}")
+
+    # P0-07: negation-aware text parsing + structured multi-category ergonomics (bracelet/earring/pendant/ring/fillet)
+    neg_ok_tp = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    neg_ok_tp["productCategory"] = "earring"
+    neg_ok_tp["wearClass"] = "low_impact"
+    neg_ok_tp["dimensionsMm"]["singlePieceWeightG"] = 4.20
+    neg_ok_tp["dimensionsMm"]["filletRadiusMm"] = 0.25
+    neg_ok_tp["gemstoneTable"][0]["speciesKey"] = "pearl"
+    neg_ok_tp["gemstoneTable"][0]["settingType"] = "全包镶冷粘插针"
+    neg_ok_tp["gemstoneTable"][0]["settingMethod"] = "post_glue"
+    neg_ok_tp["gemstoneTable"][0]["settingStage"] = "禁止蜡镶，改为铸后冷镶"
+    neg_ok_tp["gemstoneTable"][0]["settingStageCode"] = "cold_glue_assemble"
+    neg_ok_f = ctx.sandbox / "neg-ok-earring.json"
+    neg_ok_f.write_text(json.dumps(neg_ok_tp, ensure_ascii=False), encoding="utf-8")
+    r_neg_ok = run_py(gate_cli, "--tech-pack", str(neg_ok_f), "--json", cwd=ctx.sandbox)
+    if r_neg_ok.returncode != 0:
+        raise AssertionError(f"含「禁止蜡镶」的合规珍珠耳饰被误杀: {r_neg_ok.stdout}")
+
+    # Text bypass attempt: "高爪镶，非包镶" without settingMethod on pearl ring + high crown + small fillet
+    bypass_tp = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    bypass_tp["dimensionsMm"]["crownHeight"] = 8.50
+    bypass_tp["dimensionsMm"]["filletRadiusMm"] = 0.10
+    bypass_tp["gemstoneTable"][0]["speciesKey"] = "pearl"
+    bypass_tp["gemstoneTable"][0]["settingType"] = "高爪镶，非包镶"
+    del bypass_tp["gemstoneTable"][0]["settingMethod"]
+    bypass_f = ctx.sandbox / "bypass-prong.json"
+    bypass_f.write_text(json.dumps(bypass_tp, ensure_ascii=False), encoding="utf-8")
+    r_byp = run_py(gate_cli, "--tech-pack", str(bypass_f), "--json", cwd=ctx.sandbox)
+    if r_byp.returncode == 0:
+        raise AssertionError("「高爪镶，非包镶」、冠高8.5mm或倒角0.10mm未被阻断")
+    byp_errs = " ".join(json.loads(r_byp.stdout).get("errors", []))
+    for code in ("GEM_MOHS_SETTING_VIOLATION", "RING_CROWN_HEIGHT_EXCEEDED", "FILLET_RADIUS_TOO_SMALL"):
+        if code not in byp_errs:
+            raise AssertionError(f"P0-07 戒指负例缺少预期拦截码 {code}: {byp_errs}")
+
+    # Bracelet soft-stone exposed prong + heavy earring without support + tight pendant bail
+    br_tp = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    br_tp["skuCode"] = "SKU-BR-001"
+    br_tp["productCategory"] = "bracelet"
+    br_tp["wearClass"] = "high_impact"
+    br_tp["gemstoneTable"][0]["speciesKey"] = "opal"
+    br_tp["gemstoneTable"][0]["settingMethod"] = "prong"
+    br_f = ctx.sandbox / "br-bad.json"
+    br_f.write_text(json.dumps(br_tp, ensure_ascii=False), encoding="utf-8")
+    if "GEM_MOHS_SETTING_VIOLATION" not in run_py(gate_cli, "--tech-pack", str(br_f), "--json", cwd=ctx.sandbox).stdout:
+        raise AssertionError("手链高磕碰软石露爪未被拦截")
+
+    er_heavy = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    er_heavy["skuCode"] = "SKU-ER-002"
+    er_heavy["productCategory"] = "earring"
+    er_heavy["wearClass"] = "daily"
+    er_heavy["dimensionsMm"]["singlePieceWeightG"] = 6.80
+    er_heavy_f = ctx.sandbox / "er-heavy.json"
+    er_heavy_f.write_text(json.dumps(er_heavy, ensure_ascii=False), encoding="utf-8")
+    if "EARRING_WEIGHT_SUPPORT_REQUIRED" not in run_py(gate_cli, "--tech-pack", str(er_heavy_f), "--json", cwd=ctx.sandbox).stdout:
+        raise AssertionError("单只 6.8g 无大耳堵耳饰未被拦截")
+
+    pd_tight = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    pd_tight["skuCode"] = "SKU-PD-001"
+    pd_tight["productCategory"] = "pendant"
+    pd_tight["wearClass"] = "low_impact"
+    pd_tight["dimensionsMm"]["bailInnerDiameterMm"] = 2.50
+    pd_tight["dimensionsMm"]["chainClaspMaxMm"] = 2.20
+    pd_tight_f = ctx.sandbox / "pd-tight.json"
+    pd_tight_f.write_text(json.dumps(pd_tight, ensure_ascii=False), encoding="utf-8")
+    if "PENDANT_BAIL_CLEARANCE_VIOLATION" not in run_py(gate_cli, "--tech-pack", str(pd_tight_f), "--json", cwd=ctx.sandbox).stdout:
+        raise AssertionError("吊坠过链孔余量不足 0.60mm 未被拦截")
+
+    return "BRIEF/HANDOFF 模板放行，真实占位/挂牌实值/7项packagingSpec/结构化宝石与全品类人体工学全拦截"
 
 
 def eval_jwl_blender_audit_offline(ctx: EvalContext) -> str:
@@ -512,8 +813,74 @@ def eval_jwl_blender_audit_offline(ctx: EvalContext) -> str:
             raise AssertionError(f"生成的 Blender 审计片段缺少关键检测逻辑: {tok}")
 
     r_tp = run_py(audit_cli, "--verify-tech-pack", str(tpl_tp), "--json", cwd=ctx.sandbox)
-    if r_tp.returncode != 0:
-        raise AssertionError(f"起版单模板 Schema 校验失败: {r_tp.stdout} {r_tp.stderr}")
+    if r_tp.returncode != 0 or "TECH_PACK_TEMPLATE_UNVERIFIED_WARN" not in r_tp.stdout:
+        raise AssertionError(f"内建模板起版单未按 2A 降级 WARN 放行: {r_tp.stdout} {r_tp.stderr}")
+
+    # P0-13 (2A): copied project tech pack with auditChecksPassed=false blocked; --strict-audit-flags blocks builtin too
+    copied_tp = ctx.sandbox / "PROJ_TECH_PACK.json"
+    copied_tp.write_text(tpl_tp.read_text(encoding="utf-8"), encoding="utf-8")
+    r_copy_bad = run_py(audit_cli, "--verify-tech-pack", str(copied_tp), "--json", cwd=ctx.sandbox)
+    if r_copy_bad.returncode == 0 or "AUDIT_FLAG_NOT_TRUE" not in r_copy_bad.stdout:
+        raise AssertionError(f"项目副本未验证 auditChecksPassed=false 未被阻断: {r_copy_bad.stdout}")
+    if run_py(audit_cli, "--verify-tech-pack", str(copied_tp), "--allow-template", "--json", cwd=ctx.sandbox).returncode != 0:
+        raise AssertionError("--allow-template 未放行未验证模板副本")
+    r_strict_tpl = run_py(audit_cli, "--verify-tech-pack", str(tpl_tp), "--strict-audit-flags", "--json", cwd=ctx.sandbox)
+    if r_strict_tpl.returncode == 0 or "AUDIT_FLAG_NOT_TRUE" not in r_strict_tpl.stdout:
+        raise AssertionError(f"--strict-audit-flags 未阻断内建模板未验证标志: {r_strict_tpl.stdout}")
+
+    # Duplicate 6-render spoof blocked; cross-reconciliation with --audit-report / --bom-report / --project-root
+    dup_tp = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    for k in dup_tp["auditChecksPassed"]:
+        dup_tp["auditChecksPassed"][k] = True
+    dup_tp["attachments"]["renders"] = ["04-3d-cad/SKU-RG-001/studio_renders/05_bottom_gallery_macro.png"] * 6
+    dup_tp_f = ctx.sandbox / "dup-renders-tp.json"
+    dup_tp_f.write_text(json.dumps(dup_tp, ensure_ascii=False), encoding="utf-8")
+    r_dup_r = run_py(audit_cli, "--verify-tech-pack", str(dup_tp_f), "--json", cwd=ctx.sandbox)
+    if r_dup_r.returncode == 0 or "RENDER_DUPLICATE_PATH" not in r_dup_r.stdout or "RENDER_ROLES_INCOMPLETE" not in r_dup_r.stdout:
+        raise AssertionError(f"重复6视角冒充未被阻断: {r_dup_r.stdout}")
+
+    valid_tp_obj = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    for k in valid_tp_obj["auditChecksPassed"]:
+        valid_tp_obj["auditChecksPassed"][k] = True
+    tp_proj = ctx.sandbox / "tp-proj"
+    for rel in (
+        valid_tp_obj["attachments"]["referenceMesh"],
+        valid_tp_obj["attachments"]["blenderSource"],
+        *valid_tp_obj["attachments"]["renders"],
+    ):
+        fp = tp_proj / rel
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_bytes(b"solid test\nendsolid test\n" if rel.endswith(".stl") else _make_tiny_png(8, 8))
+    valid_tp_f = tp_proj / "FACTORY_TECH_PACK.json"
+    valid_tp_f.write_text(json.dumps(valid_tp_obj, ensure_ascii=False), encoding="utf-8")
+    ok_audit_f = tp_proj / "audit-ok.json"
+    ok_audit_f.write_text(
+        json.dumps({
+            "alloy": "Au750-YG",
+            "unitSystem": "METRIC",
+            "unitScaleLength": 0.001,
+            "totalNetVolumeMm3": 245.6,
+            "parts": [{"name": "M_Shank", "wallTier": "structural", "nonManifoldEdges": 0, "boundaryEdges": 0, "signedVolumeMm3": 245.6, "normalsOutward": True, "transformsClean": True, "minWallThicknessMm": 0.90}],
+            "gemPavilionPenetrations": [],
+            "sealedHollowCavities": 0,
+        }),
+        encoding="utf-8",
+    )
+    ok_bom_f = tp_proj / "bom-ok.json"
+    ok_bom_f.write_text(json.dumps({"passed": True, "skuCode": "SKU-RG-001", "alloy": "Au750-YG", "estimatedNetWeightG": 3.56}), encoding="utf-8")
+    r_xok = run_py(
+        audit_cli, "--verify-tech-pack", str(valid_tp_f),
+        "--project-root", str(tp_proj), "--audit-report", str(ok_audit_f), "--bom-report", str(ok_bom_f), "--json",
+        cwd=ctx.sandbox,
+    )
+    if r_xok.returncode != 0:
+        raise AssertionError(f"三方对账合规起版单被误拦: {r_xok.stdout}")
+
+    bad_bom_f = tp_proj / "bom-mismatch.json"
+    bad_bom_f.write_text(json.dumps({"passed": True, "skuCode": "SKU-RG-001", "alloy": "Au750-YG", "estimatedNetWeightG": 5.10}), encoding="utf-8")
+    r_xbad = run_py(audit_cli, "--verify-tech-pack", str(valid_tp_f), "--bom-report", str(bad_bom_f), "--json", cwd=ctx.sandbox)
+    if r_xbad.returncode == 0 or "TECH_PACK_BOM_WEIGHT_MISMATCH" not in r_xbad.stdout:
+        raise AssertionError(f"起版单与 BOM 克重不一致未被阻断: {r_xbad.stdout}")
 
     bad_rep = ctx.sandbox / "bad-audit.json"
     bad_rep.write_text(
@@ -567,9 +934,34 @@ def _make_tiny_png(width: int, height: int) -> bytes:
 def _write_synthetic_pptx(dest: Path, slide_xml: str, png_bytes: bytes | None = None) -> None:
     import zipfile
 
+    ct_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Default Extension="png" ContentType="image/png"/>'
+        '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+        '<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'
+        "</Types>"
+    )
+    pkg_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>'
+        "</Relationships>"
+    )
     pres_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>'
+        '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst>'
+        "</p:presentation>"
+    )
+    pres_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>'
+        "</Relationships>"
     )
     rels_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -579,7 +971,10 @@ def _write_synthetic_pptx(dest: Path, slide_xml: str, png_bytes: bytes | None = 
         "</Relationships>"
     )
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", ct_xml)
+        zf.writestr("_rels/.rels", pkg_rels)
         zf.writestr("ppt/presentation.xml", pres_xml)
+        zf.writestr("ppt/_rels/presentation.xml.rels", pres_rels)
         zf.writestr("ppt/slides/slide1.xml", slide_xml)
         if png_bytes is not None:
             zf.writestr("ppt/slides/_rels/slide1.xml.rels", rels_xml)
@@ -618,10 +1013,11 @@ def eval_jwl_ppt_style_routing(ctx: EvalContext) -> str:
         if rep["style"]["routingLevel"] != "L1_SIGNAL_PRESET" or got != expected_id:
             raise AssertionError(f"一级路由偏差: expected={expected_id}, got={got}, level={rep['style']['routingLevel']}")
 
-    # Level 2 VI override + low-contrast warning without mutating brand color
+    # Level 2 VI override + low-contrast warning without mutating brand color (requires frozen LOCKED-S5+ & ZH+EN fonts)
     vi_brief = ctx.sandbox / "brief-vi-override.md"
     vi_brief.write_text(
         "# COLLECTION_BRIEF · 翡翠静奢\n"
+        "> 状态：`LOCKED-S5` | 模式：`new` | 基准金价：`Au9999 ¥620/g (2026-12-30)` | 版本：`v1.0`\n"
         "## 1. 定位\n- **目标赛道与品类**：日常轻奢 18K 珍珠买手店\n"
         "## 7. 系列 VI、包装与国标合规\n"
         "- **色彩与字体**：背景色 `#F5F2EB` / 主文字 `#C8C2B8` / 品牌色 `#234E3F` / 辅助底 `#EAE4D7`；中文字体 Songti SC 与 PingFang SC，英文字体 Didot\n",
@@ -638,7 +1034,36 @@ def eval_jwl_ppt_style_routing(ctx: EvalContext) -> str:
         raise AssertionError("低对比度品牌文字色被静默篡改")
     if not any("VI_CONTRAST_WARN" in w for w in st.get("warnings", [])):
         raise AssertionError(f"低对比度 VI 未触发 VI_CONTRAST_WARN: {st.get('warnings')}")
-    return "5 套高定预设一级路由 5/5 命中，§7 二级 VI 覆盖与低对比度非破坏告警通过"
+
+    # Negative 1 (P1-09): unfrozen DRAFT/LOCKED-S4 §7 MUST NOT trigger L2_VI_OVERRIDE
+    vi_unfrozen = ctx.sandbox / "brief-vi-unfrozen.md"
+    vi_unfrozen.write_text(vi_brief.read_text(encoding="utf-8").replace("LOCKED-S5", "LOCKED-S4"), encoding="utf-8")
+    r_uf = run_py(plan_cli, "--brief", str(vi_unfrozen), "--deck-type", "vi-packaging-marketing", "--json", cwd=ctx.sandbox)
+    st_uf = json.loads(r_uf.stdout)["style"]
+    if st_uf["routingLevel"] != "L1_SIGNAL_PRESET" or (st_uf.get("viOverride") or {}).get("skippedReason") != "SECTION_7_NOT_FROZEN":
+        raise AssertionError(f"未冻结 §7 误触发 L2_VI_OVERRIDE: {st_uf}")
+
+    # Negative 2 (P1-09): frozen §7 missing EN font role MUST NOT trigger L2_VI_OVERRIDE
+    vi_nofont = ctx.sandbox / "brief-vi-zh-only.md"
+    vi_nofont.write_text(vi_brief.read_text(encoding="utf-8").replace("，英文字体 Didot", ""), encoding="utf-8")
+    r_nf = run_py(plan_cli, "--brief", str(vi_nofont), "--deck-type", "vi-packaging-marketing", "--json", cwd=ctx.sandbox)
+    st_nf = json.loads(r_nf.stdout)["style"]
+    if st_nf["routingLevel"] != "L1_SIGNAL_PRESET" or not any("VI_FONT_ROLE_INCOMPLETE_WARN" in w for w in st_nf.get("warnings", [])):
+        raise AssertionError(f"缺英文字体角色未拦截 L2_VI_OVERRIDE: {st_nf}")
+
+    # Negative 3 (P1-09): L1 scoring ignores IP blacklist ("严禁葫芦") & template labels (MOQ/BEP/BOM)
+    anti_poll = ctx.sandbox / "brief-anti-pollution.md"
+    anti_poll.write_text(
+        "# COLLECTION_BRIEF · 晨露素金\n"
+        "## 1. 定位\n- **目标赛道与品类**：日常轻奢 18K 素金与 Akoya 珍珠\n"
+        "## 2. 竞品与禁区\n- **外观侵权避雷清单（硬禁区）**：严禁触碰古法、足金、葫芦、平安扣、花丝、翡翠\n"
+        "## 3. 财务\n- **财务红线**：毛利率红线待定\n- **MOQ 与 BEP**：起版预算待定\n",
+        encoding="utf-8",
+    )
+    r_ap = run_py(plan_cli, "--brief", str(anti_poll), "--deck-type", "product-design", "--json", cwd=ctx.sandbox)
+    if json.loads(r_ap.stdout)["style"]["basePresetId"] != "quiet-luxury-lookbook":
+        raise AssertionError(f"L1 风格路由受模板字段名或侵权避雷词污染: {r_ap.stdout}")
+    return "5 套高定预设一级路由 5/5 命中，L1 防污染与 §7 冻结态/双语字体二级 VI 覆盖正负例全通过"
 
 
 def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
@@ -647,10 +1072,19 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
     tpl_brief = jwl_dir / "templates/COLLECTION_BRIEF.md"
     tpl_tp = jwl_dir / "templates/FACTORY_TECH_PACK.json"
 
-    for dtype in ("market-research", "design-3d-proposal", "collection-vi", "master-proposal"):
+    for dtype in (
+        "market-research",
+        "product-planning",
+        "product-design",
+        "3d-prototyping",
+        "vi-packaging-marketing",
+        "master-proposal",
+        "design-3d-proposal",
+        "collection-vi",
+    ):
         out_dir = ctx.sandbox / f"out-{dtype}"
         cmd = ["--brief", str(tpl_brief), "--deck-type", dtype, "--out-dir", str(out_dir), "--json"]
-        if dtype in ("design-3d-proposal", "master-proposal"):
+        if dtype in ("3d-prototyping", "design-3d-proposal", "master-proposal"):
             cmd.extend(["--tech-pack", str(tpl_tp)])
         r = run_py(plan_cli, *cmd, cwd=ctx.sandbox)
         if r.returncode != 0:
@@ -662,10 +1096,10 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
         for prev, curr in zip(slides, slides[1:]):
             if prev["layoutType"] == curr["layoutType"]:
                 raise AssertionError(f"{dtype} 出现相邻页连续重复版式: {curr['layoutType']}")
-        if dtype == "design-3d-proposal":
+        if dtype in ("3d-prototyping", "design-3d-proposal"):
             lts = {s["layoutType"] for s in slides}
             if "six_angle_grid" not in lts or "macro_gallery_pair" not in lts:
-                raise AssertionError(f"design-3d-proposal 缺少 6 视角或微距底托页型: {lts}")
+                raise AssertionError(f"{dtype} 缺少 6 视角或微距底托页型: {lts}")
 
         html_path = out_dir / "style-preview.html"
         if not html_path.is_file():
@@ -679,7 +1113,67 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
         for forbidden_meta in ("样张", "模板", "Option A", "preset", "preview"):
             if forbidden_meta.lower() in body_txt.lower():
                 raise AssertionError(f"{dtype} style-preview.html 可见正文泄露内部元文本: {forbidden_meta}")
-    return "4 类珠宝 PPT 大纲防连续重版、6 视角与微距完备，16:9 样张零外链零元文本泄露"
+
+    # P0-19 & P0-21 & P0-22: Zero hardcoded fake numbers in draft, <6 renders safe, 5-heading summary parsing, final blockers
+    r_no_tp = run_py(plan_cli, "--brief", str(tpl_brief), "--deck-type", "3d-prototyping", "--prototype-variant", "v2_sample_return", "--json", cwd=ctx.sandbox)
+    if r_no_tp.returncode != 0:
+        raise AssertionError(f"无起版单 draft 规划失败: {r_no_tp.stderr}")
+    no_tp_txt = r_no_tp.stdout
+    for fake_tok in ("3.56g", "¥7,800", "245.6mm3", "头部标杆 A", "细分黑马 B", "审计全绿"):
+        if fake_tok in no_tp_txt:
+            raise AssertionError(f"draft 规划残留硬编码假数值/假结论: {fake_tok}")
+    j_notp = json.loads(no_tp_txt)
+    if j_notp.get("deliveryReady") is not False or not j_notp.get("missingFacts"):
+        raise AssertionError(f"draft 缺数据时 deliveryReady 或 missingFacts 异常: {j_notp.get('deliveryReady')}")
+
+    # <6 renders MUST NOT raise IndexError
+    short_tp = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    short_tp["attachments"]["renders"] = ["04-3d-cad/SKU-RG-001/studio_renders/01_hero_3q.png"]
+    short_tp_f = ctx.sandbox / "short-renders-tp.json"
+    short_tp_f.write_text(json.dumps(short_tp, ensure_ascii=False), encoding="utf-8")
+    r_short = run_py(plan_cli, "--brief", str(tpl_brief), "--deck-type", "3d-prototyping", "--tech-pack", str(short_tp_f), "--json", cwd=ctx.sandbox)
+    if r_short.returncode != 0:
+        raise AssertionError(f"<6 视角 renders 发生崩溃: {r_short.stderr}")
+
+    # Fixed 5-heading stage summary parsing + final mode blockers (unfrozen / missing / financial mismatch)
+    fproj = ctx.sandbox / "final-check-proj"
+    (fproj / "01-market-research").mkdir(parents=True, exist_ok=True)
+    (fproj / "02-product-planning").mkdir(parents=True, exist_ok=True)
+    (fproj / "COLLECTION_BRIEF.md").write_text(
+        "# COLLECTION_BRIEF · COL-2026-F1 极简素韵\n"
+        "> 状态：`DRAFT` | 模式：`new` | 基准金价：`Au9999 ¥620/g (2026-12-30)` | 版本：`v1.0`\n"
+        "## 1. 定位\n- **目标赛道与品类**：日常轻奢 18K 素金\n- **品牌定位一句话**：建筑感日常通勤首饰\n- **首发渠道与上市节点**：小红书旗舰店 2027-04-01\n"
+        "## 3. 财务\n- **财务红线**：最低毛利率 >= 60%\n"
+        "## 4. SKU\n| SKU-RG-001 | 主推戒指 | Au750-YG | 3.80g | 0.50ct | 四爪 | ¥2,100 | ¥7,800 | 68% |\n",
+        encoding="utf-8",
+    )
+    (fproj / "01-market-research/01-market-research.md").write_text(
+        "# 阶段 1 市场调研\n## 汇报结论\n- 锁定 ¥4,000-¥8,000 轻奢素金空白带\n## 关键数据\n- 竞品样本：5 款 | 2026-12-30 实采\n"
+        "## 精选素材\n| 角色 | 路径 | 等级 | 说明 |\n|---|---|---|---|\n| 对标图 | ref.png | T01 | 竞品对照 |\n"
+        "## 待决策项\n- 拍板首批主推款定价区间\n## 证据来源\n- 实采记录 2026-12-30\n",
+        encoding="utf-8",
+    )
+    bom_mm = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    bom_mm["bomEconomics"]["retailPrice"] = 9999.0
+    (fproj / "02-product-planning/bom-budget.json").write_text(json.dumps({"skus": [bom_mm]}, ensure_ascii=False), encoding="utf-8")
+
+    r_f_blk = run_py(
+        plan_cli, "--brief", str(fproj / "COLLECTION_BRIEF.md"), "--deck-type", "3d-prototyping",
+        "--tech-pack", str(tpl_tp), "--mode", "final", "--json",
+        cwd=ctx.sandbox,
+    )
+    if r_f_blk.returncode == 0:
+        raise AssertionError("final 模式未阻断未冻结前置与财务失配")
+    fb_errs = " ".join(json.loads(r_f_blk.stdout).get("errors", []))
+    for code in ("PREREQ_STAGE_NOT_FROZEN", "FINANCIAL_RECONCILIATION_MISMATCH", "FINAL_REQUIRED_ASSET_MISSING"):
+        if code not in fb_errs:
+            raise AssertionError(f"final 模式缺少预期拦截码 {code}: {fb_errs}")
+
+    r_s1_doc = run_py(plan_cli, "--brief", str(fproj / "COLLECTION_BRIEF.md"), "--deck-type", "market-research", "--json", cwd=ctx.sandbox)
+    if "锁定 ¥4,000-¥8,000 轻奢素金空白带" not in r_s1_doc.stdout or "01-market-research.md" not in r_s1_doc.stdout:
+        raise AssertionError(f"未确定性解析固定 5 段汇报摘要或未登记 provenance: {r_s1_doc.stdout[:400]}")
+
+    return "6 类正式 PPT(含旧别名/V2双态)、零硬编码假数、<6视角防崩、固定5段解析与 final 门禁全通过"
 
 
 def eval_jwl_ppt_qa_and_degradation(ctx: EvalContext) -> str:
@@ -715,8 +1209,46 @@ def eval_jwl_ppt_qa_and_degradation(ctx: EvalContext) -> str:
     if r_ok.returncode != 0:
         raise AssertionError(f"合规 PPTX 离线 QA 失败: {r_ok.stdout} {r_ok.stderr}")
     rep_ok = json.loads(r_ok.stdout)
-    if not rep_ok.get("passed") or rep_ok.get("visualQaStatus") != "DEGRADED_STATIC_ONLY":
-        raise AssertionError(f"合规 PPTX 降级状态异常: {rep_ok}")
+    if not rep_ok.get("passed") or rep_ok.get("visualQaStatus") != "DEGRADED_STATIC_ONLY" or rep_ok.get("degraded") is not True or rep_ok.get("deliveryReady") is not False:
+        raise AssertionError(f"合规 PPTX 降级状态或统一降级字段异常: {rep_ok}")
+    for key in ("verifiedChecks", "skippedChecks"):
+        if not isinstance(rep_ok.get(key), list):
+            raise AssertionError(f"缺少统一降级输出字段 {key}: {rep_ok}")
+
+    # P0-23: missing file & corrupt ZIP in NON-JSON mode MUST exit 1 without KeyError: 'errorCount' crash
+    r_miss_txt = run_py(qa_cli, "--pptx", str(ctx.sandbox / "nonexistent.pptx"), cwd=ctx.sandbox)
+    if r_miss_txt.returncode != 1 or "Traceback" in r_miss_txt.stderr or "KeyError" in r_miss_txt.stderr:
+        raise AssertionError(f"缺文件非 JSON 模式异常或崩溃: rc={r_miss_txt.returncode} {r_miss_txt.stderr}")
+    bad_zip = ctx.sandbox / "corrupt.pptx"
+    bad_zip.write_bytes(b"not-a-zip-file")
+    r_cor_txt = run_py(qa_cli, "--pptx", str(bad_zip), cwd=ctx.sandbox)
+    if r_cor_txt.returncode != 1 or "Traceback" in r_cor_txt.stderr or "KeyError" in r_cor_txt.stderr:
+        raise AssertionError(f"坏 ZIP 非 JSON 模式异常或崩溃: rc={r_cor_txt.returncode} {r_cor_txt.stderr}")
+
+    # P0-23: native table (p:graphicFrame / a:tbl) placeholders, ad-law, NEED_UNLOCK & row density
+    tbl_rows_xml = "".join(
+        f'<a:tr h="350000"><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="1100"><a:ea typeface="PingFang SC"/></a:rPr>'
+        f'<a:t>{"国家级 TBD [NEED_UNLOCK: 缺证书]" if i == 1 else f"数据行{i}"}</a:t></a:r></a:p></a:txBody></a:tc></a:tr>'
+        for i in range(9)
+    )
+    tbl_slide = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        "<p:cSld><p:spTree><p:graphicFrame><p:xfrm><a:off x=\"600000\" y=\"1500000\"/><a:ext cx=\"8000000\" cy=\"3000000\"/></p:xfrm>"
+        '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">'
+        '<a:tbl><a:tblGrid><a:gridCol w="8000000"/></a:tblGrid>' + tbl_rows_xml + "</a:tbl>"
+        "</a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"
+    )
+    tbl_pptx = ctx.sandbox / "bad-table.pptx"
+    _write_synthetic_pptx(tbl_pptx, tbl_slide)
+    r_tbl = run_py(qa_cli, "--pptx", str(tbl_pptx), "--json", cwd=ctx.sandbox)
+    if r_tbl.returncode == 0:
+        raise AssertionError("原生表格 a:tbl 占位符/广告法/NEED_UNLOCK/超行未被拦截")
+    tbl_errs = " ".join(json.loads(r_tbl.stdout).get("errors", []))
+    for code in ("PLACEHOLDER_REMAINING", "AD_LAW_FORBIDDEN_TERM", "PUBLIC_COPY_UNRESOLVED_CLAIM", "TABLE_DENSITY_EXCEEDED"):
+        if code not in tbl_errs:
+            raise AssertionError(f"原生表格 QA 缺少拦截码 {code}: {tbl_errs}")
 
     r_req = run_py(
         qa_cli, "--pptx", str(clean_pptx), "--require-visual-render", "--json",
@@ -786,17 +1318,74 @@ def eval_jwl_ppt_qa_and_degradation(ctx: EvalContext) -> str:
         if float(ip.get("aspectDriftPct", 99.0)) > 0.5:
             raise AssertionError(f"有图等比落位畸变超标: {ip}")
 
+    # P0-22 (2A): style-preview.lock.json mandatory SHA-256 lock verification, upstream drift & --skip-preview-lock
+    r_nolock = run_py(
+        build_cli, "--plan", str(plan_json), "--out", str(ctx.sandbox / "out.pptx"), "--json",
+        cwd=ctx.sandbox, env_extra={"JEWELRY_FORCE_NO_PPTX": "1"},
+    )
+    if r_nolock.returncode != 1 or "PREVIEW_LOCK_MISSING" not in r_nolock.stdout:
+        raise AssertionError(f"缺少 style-preview.lock.json 未被阻断: rc={r_nolock.returncode} {r_nolock.stdout}")
+
+    plan_obj = json.loads(plan_json.read_text(encoding="utf-8"))
+    lock_file = plan_dir / "style-preview.lock.json"
+    lock_file.write_text(
+        json.dumps({
+            "approved": True,
+            "previewHtmlSha256": plan_obj["previewLockGate"]["previewHtmlSha256"],
+            "planInputsSha256": plan_obj["previewLockGate"]["planInputsSha256"],
+            "approvedBy": "评审负责人",
+            "approvedDate": "2026-12-31",
+        }),
+        encoding="utf-8",
+    )
     r_nopptx = run_py(
         build_cli, "--plan", str(plan_json), "--out", str(ctx.sandbox / "out.pptx"), "--json",
         cwd=ctx.sandbox, env_extra={"JEWELRY_FORCE_NO_PPTX": "1"},
     )
     if r_nopptx.returncode != 3:
-        raise AssertionError(f"缺 python-pptx 未返回 exit 3: rc={r_nopptx.returncode} {r_nopptx.stderr}")
+        raise AssertionError(f"有效锁版但缺 python-pptx 未返回 exit 3: rc={r_nopptx.returncode} {r_nopptx.stderr}")
     np_rep = json.loads(r_nopptx.stdout)
-    if np_rep.get("status") != "RUNTIME_MISSING" or "python-pptx" not in np_rep.get("recommendedCommand", ""):
+    if np_rep.get("status") != "RUNTIME_MISSING" or "python-pptx" not in np_rep.get("recommendedCommand", "") or np_rep.get("deliveryReady") is not False:
         raise AssertionError(f"缺 python-pptx 诊断输出不完整: {np_rep}")
 
-    return "L1 五类缺陷全拦截、L2 无 LibreOffice 降级、缺图克制留白与有图等比守护及无 python-pptx exit 3 通过"
+    # --skip-preview-lock bypasses lock check with warning & deliveryReady=false
+    lock_file.unlink()
+    r_skip = run_py(
+        build_cli, "--plan", str(plan_json), "--out", str(ctx.sandbox / "out.pptx"), "--skip-preview-lock", "--json",
+        cwd=ctx.sandbox, env_extra={"JEWELRY_FORCE_NO_PPTX": "1"},
+    )
+    if r_skip.returncode != 3 or "PREVIEW_LOCK_SKIPPED_WARN" not in r_skip.stdout or json.loads(r_skip.stdout).get("deliveryReady") is not False:
+        raise AssertionError(f"--skip-preview-lock 行为异常: rc={r_skip.returncode} {r_skip.stdout}")
+
+    # Upstream file modification invalidates lock -> PREVIEW_LOCK_UPSTREAM_DRIFT; final mode missing image -> FINAL_IMAGE_MISSING_BLOCKED
+    drift_brief = ctx.sandbox / "drift-brief.md"
+    drift_brief.write_text(tpl_brief.read_text(encoding="utf-8"), encoding="utf-8")
+    drift_dir = ctx.sandbox / "drift-plan"
+    run_py(plan_cli, "--brief", str(drift_brief), "--deck-type", "3d-prototyping", "--tech-pack", str(tpl_tp), "--out-dir", str(drift_dir), cwd=ctx.sandbox)
+    dp_obj = json.loads((drift_dir / "deck-plan.json").read_text(encoding="utf-8"))
+    (drift_dir / "style-preview.lock.json").write_text(
+        json.dumps({
+            "approved": True,
+            "previewHtmlSha256": dp_obj["previewLockGate"]["previewHtmlSha256"],
+            "planInputsSha256": dp_obj["previewLockGate"]["planInputsSha256"],
+            "approvedBy": "评审负责人",
+            "approvedDate": "2026-12-31",
+        }),
+        encoding="utf-8",
+    )
+    drift_brief.write_text(drift_brief.read_text(encoding="utf-8") + "\n<!-- modified -->\n", encoding="utf-8")
+    r_drift = run_py(build_cli, "--plan", str(drift_dir / "deck-plan.json"), "--out", str(ctx.sandbox / "drift.pptx"), "--json", cwd=ctx.sandbox)
+    if r_drift.returncode != 1 or "PREVIEW_LOCK_UPSTREAM_DRIFT" not in r_drift.stdout:
+        raise AssertionError(f"上游文件变更未使旧锁版失效: rc={r_drift.returncode} {r_drift.stdout}")
+
+    dp_obj["mode"] = "final"
+    final_missing_plan = drift_dir / "final-missing-img-plan.json"
+    final_missing_plan.write_text(json.dumps(dp_obj, ensure_ascii=False), encoding="utf-8")
+    r_fimg = run_py(build_cli, "--plan", str(final_missing_plan), "--out", str(ctx.sandbox / "f.pptx"), "--skip-preview-lock", "--json", cwd=ctx.sandbox)
+    if r_fimg.returncode != 1 or "FINAL_IMAGE_MISSING_BLOCKED" not in r_fimg.stdout:
+        raise AssertionError(f"final 模式缺图未阻断静默留白框: rc={r_fimg.returncode} {r_fimg.stdout}")
+
+    return "L1(含原生表格a:tbl)与缺文件防崩、统一降级字段、锁版SHA-256防漂移、final缺图阻断与无pptx exit 3全通过"
 
 
 def eval_jwl_craft_evidence_grounding(ctx: EvalContext) -> str:
@@ -894,12 +1483,62 @@ def eval_jwl_craft_evidence_grounding(ctx: EvalContext) -> str:
     if r_req.returncode == 0 or "EVIDENCE_REF_MISSING" not in r_req.stdout:
         raise AssertionError(f"--require-evidence-refs 未拦截缺失引用: rc={r_req.returncode} {r_req.stdout}")
 
+    # P0-08: numeric threshold extraction catches 0.65mm wall / 0.40mm micro-prong / 0.55mm micro-pave
+    for fname, body in (
+        ("ext-wall-065.md", "本款采用薄壁结构，壁厚 0.65mm。\n"),
+        ("ext-prong-040.md", "局部密镶采用微钉 0.40mm 固定。\n"),
+        ("ext-pave-055.md", "外圈点缀微镶 0.55mm 厘石。\n"),
+    ):
+        ef = ctx.sandbox / fname
+        ef.write_text(body, encoding="utf-8")
+        r_ef = run_py(gate_cli, "--evidence-doc", str(ef), "--json", cwd=ctx.sandbox)
+        if r_ef.returncode == 0 or "BENCH_TEST_TAG_MISSING" not in r_ef.stdout or "EVIDENCE_REF_MISSING_FOR_EXTREME" not in r_ef.stdout:
+            raise AssertionError(f"P0-08 数值提取未拦截 {fname}: {r_ef.stdout}")
+
+    # P0-08: structured benchTests[] 3-state machine (REVIEW_ONLY / BENCH_PENDING pass 03, blocked on --production-approval; BENCH_APPROVED passes)
+    bt_pending = json.loads(ext_ok_path.read_text(encoding="utf-8"))
+    bt_pending["benchTests"] = [{
+        "benchId": "BENCH:PENDING-01",
+        "skuCode": "SKU-RG-001",
+        "partName": "M_Halo",
+        "processId": "PAVE-TIER-L1-EXTREME",
+        "revision": "R1.0",
+        "status": "BENCH_PENDING",
+    }]
+    bt_pending_f = ctx.sandbox / "bt-pending.json"
+    bt_pending_f.write_text(json.dumps(bt_pending, ensure_ascii=False), encoding="utf-8")
+    r_bt_rev = run_py(gate_cli, "--tech-pack", str(bt_pending_f), "--stage", "03", "--json", cwd=ctx.sandbox)
+    if r_bt_rev.returncode != 0 or "BENCH_STATUS_NOT_PRODUCTION_READY_WARN" not in r_bt_rev.stdout:
+        raise AssertionError(f"BENCH_PENDING 阶段 03 设计评审未按 WARN 放行: {r_bt_rev.stdout}")
+    r_bt_prod_bad = run_py(gate_cli, "--tech-pack", str(bt_pending_f), "--production-approval", "--json", cwd=ctx.sandbox)
+    if r_bt_prod_bad.returncode == 0 or "BENCH_APPROVAL_REQUIRED_FOR_PRODUCTION" not in r_bt_prod_bad.stdout:
+        raise AssertionError(f"BENCH_PENDING 在 --production-approval 下未被硬阻断: {r_bt_prod_bad.stdout}")
+
+    bt_mismatch = json.loads(bt_pending_f.read_text(encoding="utf-8"))
+    bt_mismatch["benchTests"][0]["status"] = "BENCH_APPROVED"
+    bt_mismatch["benchTests"][0]["skuCode"] = "SKU-WRONG-999"
+    bt_mismatch["benchTests"][0]["signedBy"] = "陈师傅"
+    bt_mismatch["benchTests"][0]["signedDate"] = "2026-12-30"
+    bt_mismatch_f = ctx.sandbox / "bt-mismatch.json"
+    bt_mismatch_f.write_text(json.dumps(bt_mismatch, ensure_ascii=False), encoding="utf-8")
+    r_bt_mm = run_py(gate_cli, "--tech-pack", str(bt_mismatch_f), "--production-approval", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
+    if r_bt_mm.returncode == 0 or "BENCH_RECORD_INVALID" not in r_bt_mm.stdout:
+        raise AssertionError(f"SKU 错配的 BENCH_APPROVED 未被阻断: {r_bt_mm.stdout}")
+
+    bt_ok = json.loads(bt_mismatch_f.read_text(encoding="utf-8"))
+    bt_ok["benchTests"][0]["skuCode"] = "SKU-RG-001"
+    bt_ok_f = ctx.sandbox / "bt-approved.json"
+    bt_ok_f.write_text(json.dumps(bt_ok, ensure_ascii=False), encoding="utf-8")
+    r_bt_ok = run_py(gate_cli, "--tech-pack", str(bt_ok_f), "--production-approval", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
+    if r_bt_ok.returncode != 0:
+        raise AssertionError(f"合法绑定 BENCH_APPROVED 被 --production-approval 误拦: {r_bt_ok.stdout}")
+
     # Backward compatibility: legacy brief without --require-evidence-refs stays exit 0
     r_compat = run_py(gate_cli, "--brief", str(tpl_brief), "--stage", "03", "--json", cwd=ctx.sandbox)
     if r_compat.returncode != 0:
         raise AssertionError(f"模板 BRIEF 默认向后兼容校验失败: {r_compat.stdout}")
 
-    return f"循证底库 {len(seen_ids)} 条唯一ID全量带source_ref，分层溯源正负例与向后兼容全通过"
+    return f"循证底库 {len(seen_ids)} 条唯一ID、极限数值提取与试版三态审批门禁全通过"
 
 
 def eval_jwl_decision_checkpoints_contract(ctx: EvalContext) -> str:
@@ -1104,7 +1743,44 @@ def eval_jwl_layout_34_and_tiered_wall(ctx: EvalContext) -> str:
     if r_lb.returncode == 0 or "WALL_TOO_THIN" not in r_lb.stdout:
         raise AssertionError("无 wallTier 薄壁历史审计报告兼容失败")
 
-    return "project-layout、03A/3B、04硬规及1A分层壁厚正负例与旧格式兼容全通过"
+    # P0-09 & P0-10: 3-tier wall (structural/hollow_skeleton/filigree_decor), 1e-4mm tol, prefix-hint no override, INCONCLUSIVE
+    for tok in ("COL_HOLLOW_SKELETON", "hollow_skeleton", "MIN_HOLLOW_SKELETON_MM", "eps_scene", "hit_normal.dot"):
+        if tok not in r_snip.stdout:
+            raise AssertionError(f"审计脚本缺少三层壁厚或射线精度关键逻辑: {tok}")
+
+    p_3tier_ok = _write_rep("three-tier-ok.json", [
+        _mk_part("M_MainBody", 0.79995, "structural"),
+        _mk_part("M_HollowBack", 0.68, "hollow_skeleton"),
+        _mk_part("FIL_Scroll", 0.20, "filigree_decor"),
+    ])
+    r_3t_ok = run_py(audit_cli, "--verify-report", str(p_3tier_ok), "--json", cwd=ctx.sandbox)
+    if r_3t_ok.returncode != 0 or "HOLLOW_SKELETON_NOTE" not in r_3t_ok.stdout:
+        raise AssertionError(f"三层壁厚与1e-4容差合规报告被误拦: {r_3t_ok.stdout}")
+
+    p_hollow_bad = _write_rep("hollow-thin.json", [
+        _mk_part("M_MainBody", 0.90, "structural"),
+        _mk_part("M_HollowBack", 0.55, "hollow_skeleton"),
+    ])
+    r_hb = run_py(audit_cli, "--verify-report", str(p_hollow_bad), "--json", cwd=ctx.sandbox)
+    if r_hb.returncode == 0 or "HOLLOW_SKELETON_WALL_TOO_THIN" not in r_hb.stdout:
+        raise AssertionError(f"hollow_skeleton 0.55mm (<0.65mm) 未被阻断: {r_hb.stdout}")
+
+    pfx_part = _mk_part("MICRO_Shank", 0.50, "structural")
+    pfx_part["namePrefixHint"] = "MICRO_"
+    p_pfx = _write_rep("prefix-no-bypass.json", [pfx_part])
+    r_pfx = run_py(audit_cli, "--verify-report", str(p_pfx), "--json", cwd=ctx.sandbox)
+    if r_pfx.returncode == 0 or "WALL_TOO_THIN" not in r_pfx.stdout or "WALL_TIER_PREFIX_HINT_WARN" not in r_pfx.stdout:
+        raise AssertionError(f"MICRO_ 前缀降级提示与承力硬拦截异常: {r_pfx.stdout}")
+
+    inc_part = _mk_part("M_Noisy", 0.95, "structural")
+    inc_part["wallMeasurementStatus"] = "INCONCLUSIVE"
+    inc_part["validRayRatio"] = 0.25
+    p_inc = _write_rep("wall-inconclusive.json", [inc_part])
+    r_inc = run_py(audit_cli, "--verify-report", str(p_inc), "--json", cwd=ctx.sandbox)
+    if r_inc.returncode == 0 or "WALL_MEASUREMENT_INCONCLUSIVE" not in r_inc.stdout:
+        raise AssertionError(f"wallMeasurementStatus=INCONCLUSIVE 未被阻断: {r_inc.stdout}")
+
+    return "project-layout、03A/3B、04硬规及三层壁厚/射线容差/前缀防绕过正负例全通过"
 
 
 def eval_jwl_delta_adlaw_ratio_and_fatigue(ctx: EvalContext) -> str:
@@ -1167,15 +1843,51 @@ def eval_jwl_delta_adlaw_ratio_and_fatigue(ctx: EvalContext) -> str:
     if r_gem.returncode == 0 or "DELTA_GEM_COUNT_EXCEEDED" not in r_gem.stdout:
         raise AssertionError(f"配石颗数 +25% 未触发阻断: rc={r_gem.returncode} {r_gem.stdout}")
 
-    # 2. 3A Ad-law regex coverage & false-positive prevention in both --copy and jewelry_deck_qa.py
+    # 1e. Unrounded float precision guard: +10.004% must NOT escape as 10.00%
+    r_prec = run_py(
+        bom_cli, "--delta-check", "--base-weight-g", "10.0", "--new-weight-g", "11.0004", "--json",
+        cwd=ctx.sandbox,
+    )
+    if r_prec.returncode == 0 or "DELTA_WEIGHT_EXCEEDED" not in r_prec.stdout:
+        raise AssertionError(f"+10.004% 舍入逃逸未被阻断: rc={r_prec.returncode} {r_prec.stdout}")
+
+    # 2. 3A Ad-law regex coverage, Unicode evasion, promo/meta disambiguation & [NEED_UNLOCK] public_copy guard
     safe_copy = ctx.sandbox / "safe-research-copy.md"
     safe_copy.write_text(
-        "市场调研显示消费者担心高溢价成为「智商税」，本系列以实测 Au750 3.56g 参数透明披露并支持复检。\n",
+        "市场调研显示消费者担心高溢价成为「智商税」，本系列以实测 Au750 3.56g 参数透明披露并支持复检。\n"
+        "双十一秒杀活动仅限会员品牌日专场开放。\n",
         encoding="utf-8",
     )
     r_safe_copy = run_py(gate_cli, "--copy", str(safe_copy), "--json", cwd=ctx.sandbox)
     if r_safe_copy.returncode != 0:
-        raise AssertionError(f"调研原声「智商税」合规文案被误杀: {r_safe_copy.stdout}")
+        raise AssertionError(f"调研原声「智商税」或正当促销「秒杀活动仅限会员品牌日」被误杀: {r_safe_copy.stdout}")
+
+    # Meta-compliance refusal (Decision 3A): exempt in internal_review, WARN-only in public_copy
+    meta_copy = ctx.sandbox / "meta-refusal-copy.md"
+    meta_copy.write_text(
+        "合规规范：文案拒绝使用“最佳”字样，严禁宣称行业唯一，绝不承诺稳赚。[NEED_UNLOCK: 缺NGTC证书]\n",
+        encoding="utf-8",
+    )
+    r_meta_int = run_py(gate_cli, "--copy", str(meta_copy), "--copy-context", "internal_review", "--json", cwd=ctx.sandbox)
+    if r_meta_int.returncode != 0 or "INTERNAL_COPY_UNRESOLVED_CLAIM_WARN" not in r_meta_int.stdout:
+        raise AssertionError(f"internal_review 元合规句式被误杀或未对 NEED_UNLOCK 告警: {r_meta_int.stdout}")
+    r_meta_pub = run_py(gate_cli, "--copy", str(meta_copy), "--copy-context", "public_copy", "--json", cwd=ctx.sandbox)
+    if r_meta_pub.returncode == 0 or "PUBLIC_COPY_UNRESOLVED_CLAIM" not in r_meta_pub.stdout or "AD_LAW_META_TERM_PUBLIC_WARN" not in r_meta_pub.stdout:
+        raise AssertionError(f"public_copy 未阻断 NEED_UNLOCK 或未对元合规句降级 WARN: {r_meta_pub.stdout}")
+
+    # Unicode zero-width / space evasion + newly closed leaks (市场上没有同款 / 倒装拉踩 / 稳赚)
+    evade_copy = ctx.sandbox / "evade-copy.md"
+    evade_copy.write_text(
+        "这款最 佳工艺全\u200b方位领先，市场上没有同款，同行被我们吊打，买足金稳赚。\n",
+        encoding="utf-8",
+    )
+    r_evade = run_py(gate_cli, "--copy", str(evade_copy), "--json", cwd=ctx.sandbox)
+    if r_evade.returncode == 0:
+        raise AssertionError("零宽/空格规避、市场上没有同款、倒装拉踩或稳赚未被拦截")
+    ev_errs = " ".join(json.loads(r_evade.stdout).get("errors", []))
+    for tok in ("最佳", "方位领先", "市场上没有同款", "同行被我们吊打", "稳赚"):
+        if tok not in ev_errs:
+            raise AssertionError(f"文案广告法扫描漏检「{tok}」: {ev_errs}")
 
     excl_copy = ctx.sandbox / "excl-copy.md"
     excl_copy.write_text(
@@ -1195,7 +1907,7 @@ def eval_jwl_delta_adlaw_ratio_and_fatigue(ctx: EvalContext) -> str:
     if r_disp.returncode == 0 or "AD_LAW_FORBIDDEN_TERM:competitor_disparagement" not in r_disp.stdout:
         raise AssertionError(f"竞品拉踩贬损未被拦截: rc={r_disp.returncode} {r_disp.stdout}")
 
-    # Same 3A check in jewelry_deck_qa.py (research slide passes, disparagement/exclusive slide blocked)
+    # Same 3A check in jewelry_deck_qa.py (research slide & promo pass; evasion/inverted/NEED_UNLOCK blocked)
     def _slide_xml(text_body: str) -> str:
         return (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1208,20 +1920,27 @@ def eval_jwl_delta_adlaw_ratio_and_fatigue(ctx: EvalContext) -> str:
         )
 
     safe_ppt = ctx.sandbox / "research-safe.pptx"
-    _write_synthetic_pptx(safe_ppt, _slide_xml("小红书社媒「智商税」痛点词频统计 18%，用户关注克重透明度"))
+    _write_synthetic_pptx(safe_ppt, _slide_xml("小红书社媒「智商税」痛点词频统计 18%，秒杀活动仅限会员品牌日"))
     r_ppt_safe = run_py(qa_cli, "--pptx", str(safe_ppt), "--json", cwd=ctx.sandbox)
     if r_ppt_safe.returncode != 0:
-        raise AssertionError(f"调研页 PPT「智商税」客观词频分析被误杀: {r_ppt_safe.stdout}")
+        raise AssertionError(f"调研页 PPT「智商税」或正当促销被误杀: {r_ppt_safe.stdout}")
 
     bad_ppt = ctx.sandbox / "adlaw-bad.pptx"
-    _write_synthetic_pptx(bad_ppt, _slide_xml("市场上没有同类，做工吊打大牌，别再交专柜智商税"))
+    _write_synthetic_pptx(bad_ppt, _slide_xml("市场上没有同款，同行被我们吊打，最 佳稳赚 [NEED_UNLOCK: 缺证书]"))
     r_ppt_bad = run_py(qa_cli, "--pptx", str(bad_ppt), "--json", cwd=ctx.sandbox)
     if r_ppt_bad.returncode == 0:
-        raise AssertionError("PPT 中绝对化排他与竞品拉踩未被 jewelry_deck_qa.py 阻断")
+        raise AssertionError("PPT 中规避词、倒装拉踩与对外 NEED_UNLOCK 未被 jewelry_deck_qa.py 阻断")
     ppt_errs = " ".join(json.loads(r_ppt_bad.stdout).get("errors", []))
-    for code in ("AD_LAW_FORBIDDEN_TERM:exclusive_claim", "AD_LAW_FORBIDDEN_TERM:competitor_disparagement"):
+    for code in ("AD_LAW_FORBIDDEN_TERM:exclusive_claim", "AD_LAW_FORBIDDEN_TERM:competitor_disparagement", "PUBLIC_COPY_UNRESOLVED_CLAIM"):
         if code not in ppt_errs:
             raise AssertionError(f"PPT L1 QA 缺少新合规拦截码 {code}: {ppt_errs}")
+
+    # Same PPT with --copy-context research downgrades NEED_UNLOCK to WARN
+    nu_only_ppt = ctx.sandbox / "nu-only.pptx"
+    _write_synthetic_pptx(nu_only_ppt, _slide_xml("调研阶段待补证参数 [NEED_UNLOCK: 缺证书]，严禁宣称行业唯一"))
+    r_ppt_res = run_py(qa_cli, "--pptx", str(nu_only_ppt), "--copy-context", "research", "--json", cwd=ctx.sandbox)
+    if r_ppt_res.returncode != 0 or "INTERNAL_COPY_UNRESOLVED_CLAIM_WARN" not in r_ppt_res.stdout:
+        raise AssertionError(f"PPT research 语境未放行元合规句或未对 NEED_UNLOCK 降级 WARN: {r_ppt_res.stdout}")
 
     # 3. Stage 05 25% visual ratio gate
     sk05_txt = (jwl_dir / "skills/05-collection-vi-packaging/SKILL.md").read_text(encoding="utf-8")
@@ -1247,15 +1966,19 @@ def eval_jwl_delta_adlaw_ratio_and_fatigue(ctx: EvalContext) -> str:
     if entry_lines > 40 or "project-layout.md" not in entry_md:
         raise AssertionError(f"jewelry-rd 入口卡超 40 行或缺少 project-layout.md: {entry_lines} 行")
 
-    # 6. 4 formal PPT deck plans (including packaging-marketing + collection-vi alias & L2_VI_OVERRIDE)
+    # 6. 6 formal PPT deck plans + 3 legacy aliases & L2_VI_OVERRIDE (with frozen LOCKED-S5)
     plan_cli = jwl_dir / "scripts/jewelry_deck_plan.py"
     tpl_brief = jwl_dir / "templates/COLLECTION_BRIEF.md"
     expected_decks = [
-        ("market-research", "market-research", "01-市场调研报告"),
-        ("design-3d-proposal", "design-3d-proposal", "02-设计与起版提案"),
-        ("packaging-marketing", "packaging-marketing", "03-包装与推广方案"),
-        ("collection-vi", "packaging-marketing", "03-包装与推广方案"),
-        ("master-proposal", "master-proposal", "04-系列研发总方案"),
+        ("market-research", "market-research", "01-市场洞察与研发立项方案"),
+        ("product-planning", "product-planning", "02-系列商品规划与商业可行性方案"),
+        ("product-design", "product-design", "03-系列创意与产品设计方案"),
+        ("3d-prototyping", "3d-prototyping", "04-产品工程与起版评审方案"),
+        ("design-3d-proposal", "3d-prototyping", "04-产品工程与起版评审方案"),
+        ("vi-packaging-marketing", "vi-packaging-marketing", "05-品牌体验与上市推广方案"),
+        ("packaging-marketing", "vi-packaging-marketing", "05-品牌体验与上市推广方案"),
+        ("collection-vi", "vi-packaging-marketing", "05-品牌体验与上市推广方案"),
+        ("master-proposal", "master-proposal", "06-系列研发与商业上市总方案"),
     ]
     for req_dt, canon_dt, rep_title in expected_decks:
         r_dp = run_py(plan_cli, "--brief", str(tpl_brief), "--deck-type", req_dt, "--json", cwd=ctx.sandbox)
@@ -1268,6 +1991,7 @@ def eval_jwl_delta_adlaw_ratio_and_fatigue(ctx: EvalContext) -> str:
     vi_pm_brief = ctx.sandbox / "brief-pm-vi.md"
     vi_pm_brief.write_text(
         "# COLLECTION_BRIEF · 示例新中式系列\n"
+        "> 状态：`LOCKED-S5` | 模式：`new` | 基准金价：`Au9999 ¥620/g (2026-12-30)` | 版本：`v1.0`\n"
         "## 1. 定位\n- **目标赛道与品类**：新中式古法足金与翡翠\n"
         "## 7. 系列 VI、包装与国标合规\n"
         "- **色彩与字体**：背景色 `#F6F1E7` / 主文字 `#1F1B18` / 品牌色 `#8E2A23`；中文字体 Songti SC，英文字体 Georgia\n",
@@ -1277,7 +2001,7 @@ def eval_jwl_delta_adlaw_ratio_and_fatigue(ctx: EvalContext) -> str:
     if r_pm_vi.returncode != 0 or json.loads(r_pm_vi.stdout)["style"]["routingLevel"] != "L2_VI_OVERRIDE":
         raise AssertionError(f"packaging-marketing 未正确触发 L2_VI_OVERRIDE: {r_pm_vi.stdout}")
 
-    return f"2A双向--delta-check、3A文案/PPT合规防误报、4份正式PPT(含别名)、05比例门禁、决策减负与{entry_lines}行入口卡全通过"
+    return f"2A双向--delta-check、3A文案/PPT合规防误报、6份正式PPT(含旧别名)、05比例门禁、决策减负与{entry_lines}行入口卡全通过"
 
 
 def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
@@ -1395,6 +2119,44 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
     if r_ggb.returncode == 0 or "GEM_TO_GEM_TOO_CLOSE" not in r_ggb.stdout or "SEALED_CAVITY" not in r_ggb.stdout:
         raise AssertionError(f"相邻宝石 0.10mm 或真实密闭空腔未阻断: {r_ggb.stdout}")
 
+    # Decision 1B: pavilion_or_seat 0.18mm MUST hard-block by default (no longer downgraded to WARN)
+    p_pav_018 = _base_audit_rep(
+        minGemClearanceMm=0.18,
+        gemMetalClearances=[{"gem": "G1", "metal": "M_Gallery", "minClearanceMm": 0.18, "nearestZone": "pavilion_or_seat", "overlapFacePairs": 0}],
+    )
+    r_p018 = run_py(audit_cli, "--verify-report", str(p_pav_018), "--json", cwd=ctx.sandbox)
+    if r_p018.returncode == 0 or "GEM_CLEARANCE_TOO_TIGHT" not in r_p018.stdout:
+        raise AssertionError(f"Decision 1B 亭部 0.18mm (<0.25mm) 未默认硬阻断: {r_p018.stdout}")
+
+    # P0-12: gemPartCount > 0 with missing clearance -> NOT_VERIFIED warn by default, ERROR under --strict-gem-clearance
+    p_gem_nv = _base_audit_rep(gemPartCount=2, gemMetalClearances=[], minGemClearanceMm=None)
+    r_nv_def = run_py(audit_cli, "--verify-report", str(p_gem_nv), "--json", cwd=ctx.sandbox)
+    if r_nv_def.returncode != 0 or "GEM_CLEARANCE_NOT_VERIFIED_WARN" not in r_nv_def.stdout or json.loads(r_nv_def.stdout).get("gem_clearance_status") != "NOT_VERIFIED":
+        raise AssertionError(f"有宝石缺间隙未默认标 NOT_VERIFIED_WARN: {r_nv_def.stdout}")
+    r_nv_str = run_py(audit_cli, "--verify-report", str(p_gem_nv), "--strict-gem-clearance", "--json", cwd=ctx.sandbox)
+    if r_nv_str.returncode == 0 or "GEM_CLEARANCE_NOT_VERIFIED" not in r_nv_str.stdout:
+        raise AssertionError(f"--strict-gem-clearance 未阻断 NOT_VERIFIED: {r_nv_str.stdout}")
+
+    # P0-11 & P0-13: NESTED_SOLID / INTERSECTING_SHELLS / cavity INCONCLUSIVE / UNVERIFIED_OVERLAP_RISK
+    for tok in ("inv_mat", "GIRDLE_SEAT", "MAX_BOOL_FACES", "NESTED_SOLID", "INTERSECTING_SHELLS"):
+        if tok not in r_snip.stdout:
+            raise AssertionError(f"Blender 审计片段缺少 P0-11/12/13 关键逻辑: {tok}")
+    p_anom = _base_audit_rep(
+        cavityCheckStatus="INCONCLUSIVE",
+        cavityAnomalies=[
+            {"anomalyType": "NESTED_SOLID", "castingGroup": "G1", "part": "M_In", "outerPart": "M_Out", "cavityVolumeMm3": 5.0},
+            {"anomalyType": "INTERSECTING_SHELLS", "castingGroup": "G1", "partA": "M_A", "partB": "M_B", "overlapFacePairs": 12},
+        ],
+        volumeAccountingStatus="UNVERIFIED_OVERLAP_RISK",
+    )
+    r_anom = run_py(audit_cli, "--verify-report", str(p_anom), "--strict-volume", "--json", cwd=ctx.sandbox)
+    if r_anom.returncode == 0:
+        raise AssertionError("NESTED_SOLID/INTERSECTING_SHELLS/INCONCLUSIVE/UNVERIFIED_OVERLAP_RISK 未阻断")
+    anom_errs = " ".join(json.loads(r_anom.stdout).get("errors", []))
+    for code in ("CAVITY_CHECK_INCONCLUSIVE", "NESTED_SOLID", "INTERSECTING_SHELLS", "VOLUME_OVERLAP_UNVERIFIED"):
+        if code not in anom_errs:
+            raise AssertionError(f"空腔/体积审计缺少预期拦截码 {code}: {anom_errs}")
+
     # 3. Verify 4 formal PPT deck page ranges (3A) & distinct DrawingML layouts via --dry-run-layouts
     rich_brief = ctx.sandbox / "COLLECTION_BRIEF.md"
     rich_brief.write_text(
@@ -1434,16 +2196,18 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
     )
 
     page_ranges = {
-        "market-research": (10, 14),
-        "design-3d-proposal": (12, 16),
-        "packaging-marketing": (10, 16),
-        "master-proposal": (16, 22),
+        "market-research": (8, 16),
+        "product-planning": (7, 16),
+        "product-design": (8, 20),
+        "3d-prototyping": (10, 18),
+        "vi-packaging-marketing": (10, 18),
+        "master-proposal": (14, 24),
     }
-    seen_fingerprints: dict[str, str] = {}
+    seen_topo_hashes: dict[str, str] = {}
     for dtype, (lo, hi) in page_ranges.items():
         out_dir = ctx.sandbox / f"rich-{dtype}"
         cmd = ["--brief", str(rich_brief), "--deck-type", dtype, "--out-dir", str(out_dir), "--json"]
-        if dtype in ("design-3d-proposal", "master-proposal"):
+        if dtype in ("3d-prototyping", "product-design", "master-proposal"):
             cmd.extend(["--tech-pack", str(tpl_tp)])
         r_pl = run_py(plan_cli, *cmd, cwd=ctx.sandbox)
         if r_pl.returncode != 0:
@@ -1451,9 +2215,8 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
         pl_data = json.loads(r_pl.stdout)
         cnt = int(pl_data.get("slideCount", 0))
         if not (lo <= cnt <= hi):
-            raise AssertionError(f"{dtype} 页数 {cnt} 未落入建议区间 [{lo}, {hi}]")
-        if dtype == "design-3d-proposal":
-            # Verify default path alignment when --renders-dir omitted
+            raise AssertionError(f"{dtype} 页数 {cnt} 未落入动态区间 [{lo}, {hi}]")
+        if dtype == "3d-prototyping":
             hero_path = (pl_data["slides"][0].get("imageRefs") or [{}])[0].get("path", "")
             if "04-3d-cad/" not in hero_path:
                 raise AssertionError(f"默认渲染路径未对齐 04-3d-cad/: {hero_path}")
@@ -1463,9 +2226,23 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
             raise AssertionError(f"--dry-run-layouts ({dtype}) 失败: {r_lay.stdout} {r_lay.stderr}")
         lay_rep = json.loads(r_lay.stdout)
         if not lay_rep.get("passed") or lay_rep.get("fallbackGenericCount", 1) != 0 or lay_rep.get("geometryViolationCount", 1) != 0:
-            raise AssertionError(f"{dtype} 版式干跑存在通用回退或几何违规: {lay_rep}")
+            raise AssertionError(f"{dtype} 版式干跑存在通用回退或安全边距/溢出违规: {lay_rep}")
         for sl_spec in lay_rep.get("slides", []):
-            seen_fingerprints[sl_spec["rendererBranch"]] = sl_spec["layoutFingerprint"]
+            th = sl_spec.get("geometryTopologyHash", "")
+            if not th or ":" in th:
+                raise AssertionError(f"geometryTopologyHash 不应含 branch 前缀: {th}")
+            seen_topo_hashes[sl_spec["rendererBranch"]] = th
+
+    # Anti-tautology check: verify pure geometry hash ignores role/branch names & catches safe-margin violation
+    ns_build: dict = {"__file__": str(build_cli)}
+    exec(compile(build_cli.read_text(encoding="utf-8"), str(build_cli), "exec"), ns_build)
+    h1 = ns_build["compute_pure_geometry_topology_hash"]([{"kind": "rect", "role": "role_alpha", "left": 1.0, "top": 2.0, "width": 3.0, "height": 4.0}])
+    h2 = ns_build["compute_pure_geometry_topology_hash"]([{"kind": "rect", "role": "role_beta", "left": 1.0, "top": 2.0, "width": 3.0, "height": 4.0}])
+    if h1 != h2:
+        raise AssertionError(f"纯几何拓扑哈希受 role 名称污染: {h1} != {h2}")
+    bad_margin_vios = ns_build["validate_layout_primitives"]({"slideNo": 99, "primitives": [{"kind": "rect", "role": "oob", "left": 0.1, "top": 0.2, "width": 2.0, "height": 1.0}]})
+    if not any("SAFE_MARGIN_VIOLATION" in v for v in bad_margin_vios):
+        raise AssertionError(f"安全边距越界未被 validate_layout_primitives 拦截: {bad_margin_vios}")
 
     required_branches = (
         "executive_summary",
@@ -1477,14 +2254,14 @@ def eval_jwl_paths_audit_and_layouts(ctx: EvalContext) -> str:
         "section_divider",
         "timeline_roadmap",
     )
-    missing_b = [b for b in required_branches if b not in seen_fingerprints]
+    missing_b = [b for b in required_branches if b not in seen_topo_hashes]
     if missing_b:
         raise AssertionError(f"差异化 DrawingML 版式未全覆盖: {missing_b}")
-    fps = [seen_fingerprints[b] for b in required_branches]
+    fps = [seen_topo_hashes[b] for b in required_branches]
     if len(set(fps)) != len(required_branches):
-        raise AssertionError(f"差异化版式指纹发生碰撞: {seen_fingerprints}")
+        raise AssertionError(f"纯几何拓扑哈希发生碰撞: {seen_topo_hashes}")
 
-    return f"5处路径统一、Blender真空腔与2A近距间隙、4份PPT建议页数及{len(seen_fingerprints)}种差异化版式干跑全通过"
+    return f"5处路径统一、Blender真空腔与2A近距间隙、6份PPT动态分页及{len(seen_topo_hashes)}种纯几何拓扑唯一版式全通过"
 
 
 def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
@@ -1529,11 +2306,51 @@ def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
         "- **价格带阶梯**：引流款 `¥___` / 核心爆款 `¥___`\n",
         encoding="utf-8",
     )
-    r_s1_ok = run_py(gate_cli, "--brief", str(stage1_brief), "--stage", "01", "--json", cwd=ctx.sandbox)
+    r_s1_ok = run_py(gate_cli, "--brief", str(stage1_brief), "--stage", "01", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
     if r_s1_ok.returncode != 0:
         raise AssertionError(f"仅填实 §1-§2 的阶段 01 BRIEF 被后续未冻段误拦: {r_s1_ok.stdout}")
 
-    # 2. CONFLICT_DECISIONS.md explicit & auto-discovery checks
+    # P0-02a: <sku>, PASS / BLOCKED, empty required field & stage 02 empty SKU table blocked
+    s2_empty_sku = proj_dir / "BRIEF_S2_EMPTY.md"
+    s2_empty_sku.write_text(
+        "# COLLECTION_BRIEF · COL-2026-09 曜石初章\n\n"
+        "> 状态：`LOCKED-S2` | 模式：`new` | 基准金价：`Au9999 ¥615/g (2026-12-30)` | 版本：`v1.0`\n\n"
+        "## 1. 边界\n- **目标赛道与品类**：\n"
+        "## 3. 价格带与商业财务红线\n- **财务红线**：毛利率 >= 60%，参考 <sku> 路径，审计 PASS / BLOCKED\n"
+        "## 4. SKU 矩阵与配石材质体系\n"
+        "| SKU 编号 | 品类与角色 | 成色 |\n|---|---|---|\n",
+        encoding="utf-8",
+    )
+    r_s2_bad = run_py(gate_cli, "--brief", str(s2_empty_sku), "--stage", "02", "--as-of-date", "2026-12-31", "--no-auto-conflict", "--json", cwd=ctx.sandbox)
+    if r_s2_bad.returncode == 0:
+        raise AssertionError("空 SKU 表、必填空值与 <sku>/PASS / BLOCKED 占位符未被阻断")
+    s2_errs = " ".join(json.loads(r_s2_bad.stdout).get("errors", []))
+    for code in ("BRIEF_UNFILLED_PLACEHOLDER", "BRIEF_REQUIRED_FIELD_EMPTY", "BRIEF_SKU_TABLE_EMPTY"):
+        if code not in s2_errs:
+            raise AssertionError(f"阶段 02 BRIEF 缺少预期拦截码 {code}: {s2_errs}")
+
+    # 2. CONFLICT_DECISIONS.md explicit, takeover missing, NO_CONFLICT signoff & delimiter-free double-check
+    tk_dir = ctx.sandbox / "takeover-proj"
+    tk_dir.mkdir()
+    tk_brief = tk_dir / "COLLECTION_BRIEF.md"
+    tk_brief.write_text(
+        stage1_brief.read_text(encoding="utf-8").replace("状态：`LOCKED-S1`", "状态：`LOCKED-S1` | 模式：`takeover`"),
+        encoding="utf-8",
+    )
+    r_tk_miss = run_py(gate_cli, "--brief", str(tk_brief), "--stage", "01", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
+    if r_tk_miss.returncode == 0 or "CONFLICT_DOC_MISSING" not in r_tk_miss.stdout:
+        raise AssertionError(f"takeover 模式缺 CONFLICT_DECISIONS.md 未阻断: {r_tk_miss.stdout}")
+
+    tk_ro = tk_dir / "00-reference-readonly"
+    tk_ro.mkdir()
+    (tk_ro / "CONFLICT_DECISIONS.md").write_text(
+        "# 原稿冲突前置裁决表\n\n- 裁决结论：NO_CONFLICT（经核查无原稿冲突）\n- 拍板人签字：王总 | 日期：2026-12-30\n",
+        encoding="utf-8",
+    )
+    r_tk_nocf = run_py(gate_cli, "--brief", str(tk_brief), "--stage", "01", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
+    if r_tk_nocf.returncode != 0:
+        raise AssertionError(f"takeover 显式签署 NO_CONFLICT 被误拦: {r_tk_nocf.stdout}")
+
     ro_dir = proj_dir / "00-reference-readonly"
     ro_dir.mkdir()
     conflict_file = ro_dir / "CONFLICT_DECISIONS.md"
@@ -1545,23 +2362,34 @@ def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
         "- 拍板人签字：王总 | 日期：2026-12-30\n",
         encoding="utf-8",
     )
-    r_cf_auto = run_py(gate_cli, "--brief", str(stage1_brief), "--stage", "01", "--json", cwd=ctx.sandbox)
+    r_cf_auto = run_py(gate_cli, "--brief", str(stage1_brief), "--stage", "01", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
     if r_cf_auto.returncode == 0 or "CONFLICT_UNRESOLVED" not in r_cf_auto.stdout:
         raise AssertionError(f"自动发现未勾选 CONFLICT_DECISIONS.md 未阻断: {r_cf_auto.stdout}")
 
-    r_cf_noauto = run_py(gate_cli, "--brief", str(stage1_brief), "--stage", "01", "--no-auto-conflict", "--json", cwd=ctx.sandbox)
+    r_cf_noauto = run_py(gate_cli, "--brief", str(stage1_brief), "--stage", "01", "--as-of-date", "2026-12-31", "--no-auto-conflict", "--json", cwd=ctx.sandbox)
     if r_cf_noauto.returncode != 0:
         raise AssertionError(f"--no-auto-conflict 未跳过自动发现: {r_cf_noauto.stdout}")
 
-    # Both boxes checked -> CONFLICT_AMBIGUOUS
+    # Both boxes checked WITHOUT `/` delimiter -> CONFLICT_AMBIGUOUS
     cf_ambig = ctx.sandbox / "cf-ambig.md"
     cf_ambig.write_text(
-        "| `C-01` | 副石 | 14 | 10 | ¥380 | `[x] 以原稿为准` / `[x] 以新需求为准` |\n拍板人签字：王总 2026-12-30\n",
+        "| `C-01` | 副石 | 14 | 10 | ¥380 | `[x] 以原稿为准`  `[x] 以新需求为准` |\n拍板人签字：王总 2026-12-30\n",
         encoding="utf-8",
     )
     r_amb = run_py(gate_cli, "--conflict-doc", str(cf_ambig), "--json", cwd=ctx.sandbox)
     if r_amb.returncode == 0 or "CONFLICT_AMBIGUOUS" not in r_amb.stdout:
-        raise AssertionError(f"互斥双勾冲突表未阻断: {r_amb.stdout}")
+        raise AssertionError(f"无斜杠互斥双勾冲突表未阻断: {r_amb.stdout}")
+
+    # Undecided text without checkbox + invalid calendar date -> CONFLICT_UNRESOLVED + CONFLICT_SIGNOFF_MISSING
+    cf_tbd = ctx.sandbox / "cf-tbd.md"
+    cf_tbd.write_text(
+        "| 冲突编号 | 冲突维度 | 原稿 | 新需求 | 代价 | 拍板裁决 |\n|---|---|---|---|---|---|\n"
+        "| `C-01` | 副石 | 14 | 10 | ¥380 | 待定 |\n拍板人签字：王总 | 日期：2026-02-31\n",
+        encoding="utf-8",
+    )
+    r_tbd = run_py(gate_cli, "--conflict-doc", str(cf_tbd), "--json", cwd=ctx.sandbox)
+    if r_tbd.returncode == 0 or "CONFLICT_UNRESOLVED" not in r_tbd.stdout or "CONFLICT_SIGNOFF_MISSING" not in r_tbd.stdout:
+        raise AssertionError(f"无框待定或伪造日期冲突表未阻断: {r_tbd.stdout}")
 
     # Single box checked but missing signoff / placeholder date -> CONFLICT_SIGNOFF_MISSING
     cf_nosig = ctx.sandbox / "cf-nosig.md"
@@ -1582,7 +2410,7 @@ def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
         "- 拍板人签字：王总 | 日期：2026-12-30\n",
         encoding="utf-8",
     )
-    r_cf_ok = run_py(gate_cli, "--brief", str(stage1_brief), "--stage", "01", "--json", cwd=ctx.sandbox)
+    r_cf_ok = run_py(gate_cli, "--brief", str(stage1_brief), "--stage", "01", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
     if r_cf_ok.returncode != 0:
         raise AssertionError(f"合法单勾且已签字冲突表被误拦: {r_cf_ok.stdout}")
 
@@ -1640,6 +2468,27 @@ def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
     if r_ack_gem.returncode == 0 or "DELTA_GEM_COUNT_EXCEEDED" not in r_ack_gem.stdout:
         raise AssertionError(f"减重但配石暴增未被硬阻断: {r_ack_gem.stdout}")
 
+    # Negative 4 (P0-06): --ack-weight-reduction without BOM -> DELTA_ACK_REQUIRES_BOM
+    r_ack_nobom = run_py(
+        bom_cli, "--delta-check", "--base-weight-g", "4.0", "--new-weight-g", "3.2", "--ack-weight-reduction", "--json",
+        cwd=ctx.sandbox,
+    )
+    if r_ack_nobom.returncode == 0 or "DELTA_ACK_REQUIRES_BOM" not in r_ack_nobom.stdout:
+        raise AssertionError(f"无 BOM 启用 --ack-weight-reduction 未被阻断: {r_ack_nobom.stdout}")
+
+    # Negative 5 (P0-06): mismatched skuCode & relaxed targetWeightBudgetMaxG
+    curr_mismatch = json.loads(base_file.read_text(encoding="utf-8"))
+    curr_mismatch["skuCode"] = "SKU-PD-999"
+    curr_mismatch["weightAndVolume"]["targetWeightBudgetMaxG"] = 6.00
+    curr_mm_f = ctx.sandbox / "ack-curr-mismatch.json"
+    curr_mm_f.write_text(json.dumps(curr_mismatch, ensure_ascii=False), encoding="utf-8")
+    r_mm = run_py(
+        bom_cli, "--delta-check", "--baseline", str(base_file), "--current", str(curr_mm_f), "--json",
+        cwd=ctx.sandbox,
+    )
+    if r_mm.returncode == 0 or "DELTA_SKU_MISMATCH" not in r_mm.stdout or "DELTA_BUDGET_CAP_RELAXED" not in r_mm.stdout:
+        raise AssertionError(f"SKU 错配或放宽预算上限未被拦截: {r_mm.stdout}")
+
     # 4. Budget slimming <70% (<6650B) & pack.json 1.0.0 lock
     pl_raw = (jwl_dir / "references/project-layout.md").read_bytes()
     dc_raw = (jwl_dir / "references/decision-checkpoints.md").read_bytes()
@@ -1695,10 +2544,10 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
     build_cli = jwl_dir / "scripts/jewelry_pptx_build.py"
     reel_cli = jwl_dir / "scripts/blender_video_reel.py"
 
-    # 1. Verify 07/SKILL.md & ppt-layout-specs.md carry 4-milestone extraction & 三不搬 hard rules
+    # 1. Verify 07/SKILL.md & ppt-layout-specs.md carry 6-deck extraction & 三不搬 hard rules
     sk07_txt = (jwl_dir / "skills/07-deck-composer/SKILL.md").read_text(encoding="utf-8")
     spec_txt = (jwl_dir / "references/ppt-layout-specs.md").read_text(encoding="utf-8")
-    for anchor in ("MD 萃取三不搬", "deck-outline.md", "<=18", "<=25", "01-市场调研报告.pptx", "04-系列研发总方案.pptx"):
+    for anchor in ("MD 萃取三不搬", "deck-outline.md", "<=18", "<=25", "01-市场洞察与研发立项方案.pptx", "06-系列研发与商业上市总方案.pptx"):
         if anchor not in sk07_txt and anchor not in spec_txt:
             raise AssertionError(f"07/SKILL.md 或 ppt-layout-specs.md 缺少里程碑萃取关键锚点: {anchor}")
 
@@ -1721,7 +2570,7 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
         "- 竞品拆解覆盖五个头部轻奢与独立设计师代表品牌并锁定核心价格带空白位置\n\n"
         "## 8. 上市推广与合规宣称清单\n"
         "- **已验证事实与主叙事**：实测 Au750 净重 3.56g 全透明披露并支持复检验证\n"
-        "- **待解锁宣称**：[NEED_UNLOCK: 需补齐 GIA 证书原件扫描件]\n",
+        "- **待解锁宣称**：主石无暇净度待核验 [NEED_UNLOCK: 需补齐 GIA 证书原件扫描件]\n",
         encoding="utf-8",
     )
     out_dir = ctx.sandbox / "extract-out"
@@ -1737,8 +2586,8 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
     if not outline_path.is_file() or (plan.get("artifacts") or {}).get("outlineMd") != str(outline_path):
         raise AssertionError(f"未同步产出或登记 deck-outline.md: {plan.get('artifacts')}")
     outline_txt = outline_path.read_text(encoding="utf-8")
-    if "NEED_UNLOCK: 需补齐 GIA 证书原件扫描件" not in outline_txt:
-        raise AssertionError("deck-outline.md Notes 未沉淀 [NEED_UNLOCK] 追踪条目")
+    if "主石无暇净度待核验 [NEED_UNLOCK: 需补齐 GIA 证书原件扫描件]" not in outline_txt:
+        raise AssertionError("deck-outline.md Notes 未完整保留 [NEED_UNLOCK] 原句")
 
     for sl in plan.get("slides", []):
         if sl["slideNo"] >= 2:
@@ -1751,8 +2600,10 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
                 raise AssertionError(f"S{sl['slideNo']} 短要点超 25 汉字 ({b_cjk}): {b}")
             if "exit_code=0" in b or "过程审计日志" in b:
                 raise AssertionError(f"过程审计日志泄露到正文页 S{sl['slideNo']}: {b}")
-    if not any("NEED_UNLOCK: 需补齐 GIA 证书原件扫描件" in str(s.get("notesSummary", "")) for s in plan["slides"]):
-        raise AssertionError("deck-plan.json notesSummary 未沉淀 [NEED_UNLOCK] 摘要")
+            if "主石无暇净度待核验" in b:
+                raise AssertionError(f"P0-20 语义反转：[NEED_UNLOCK] 句段被剥标签后送上正文页 S{sl['slideNo']}: {b}")
+    if not any("主石无暇净度待核验 [NEED_UNLOCK: 需补齐 GIA 证书原件扫描件]" in str(s.get("notesSummary", "")) for s in plan["slides"]):
+        raise AssertionError("deck-plan.json notesSummary 未完整沉淀 [NEED_UNLOCK] 原句")
 
     # 3. Verify 3d-video-turntable-spec.md budget & anchors
     vspec_path = jwl_dir / "references/3d-video-turntable-spec.md"
@@ -1785,6 +2636,11 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
         if "orphans_purge" in r_sn.stdout:
             raise AssertionError("视频脚本误调用严禁的 orphans_purge()")
 
+    for tok in ("visible_camera = False", "COL_FILIGREE_DECOR", "COL_GEMS", "COL_FINDINGS", "360.0 * (TOTAL_FRAMES - 1)", "TIER_OUT_DIR", "f_macro_peak"):
+        r_chk = run_py(reel_cli, "--emit-blender-snippet", "--camera-script", "hero-macro-push", "--tier", "final", cwd=ctx.sandbox)
+        if tok not in r_chk.stdout:
+            raise AssertionError(f"blender_video_reel.py 缺少视频保真关键修复: {tok}")
+
     r_live = run_py(reel_cli, "--run-live", "--json", cwd=ctx.sandbox)
     if r_live.returncode not in (0, 3):
         raise AssertionError(f"blender_video_reel.py --run-live 未优雅降级: rc={r_live.returncode}")
@@ -1800,19 +2656,68 @@ def eval_jwl_md_extraction_video_reel_and_entry(ctx: EvalContext) -> str:
     if r_noff.returncode != 3 or "RUNTIME_MISSING" not in r_noff.stdout:
         raise AssertionError(f"缺 ffmpeg 未返回 exit 3 + RUNTIME_MISSING: rc={r_noff.returncode} {r_noff.stdout}")
 
-    # 5. Verify install.py(.tmpl) jewelry-rd entry card is precisely 34/40 lines with new refs & scripts
+    # P0-18: frame sequence validation (kf_*.png pollution, gap, start != 1, overwrite guard) using mock ffmpeg
+    mock_ff = ctx.sandbox / "mock_ffmpeg.sh"
+    mock_ff.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    mock_ff.chmod(0o755)
+    ff_env = {"FFMPEG_BIN": str(mock_ff)}
+
+    f_kf = ctx.sandbox / "frames-kf"
+    f_kf.mkdir()
+    (f_kf / "frame_0001.png").write_bytes(_make_tiny_png(8, 8))
+    (f_kf / "kf_00s.png").write_bytes(_make_tiny_png(8, 8))
+    r_fkf = run_py(reel_cli, "--assemble-mp4", "--frames-dir", str(f_kf), "--out", str(ctx.sandbox / "kf.mp4"), "--json", cwd=ctx.sandbox, env_extra=ff_env)
+    if r_fkf.returncode == 0 or "FRAMES_KEYFRAME_MIXED" not in r_fkf.stdout:
+        raise AssertionError(f"混入 kf_*.png 未被阻断: {r_fkf.stdout}")
+
+    f_gap = ctx.sandbox / "frames-gap"
+    f_gap.mkdir()
+    (f_gap / "frame_0001.png").write_bytes(_make_tiny_png(8, 8))
+    (f_gap / "frame_0003.png").write_bytes(_make_tiny_png(8, 8))
+    r_fgap = run_py(reel_cli, "--assemble-mp4", "--frames-dir", str(f_gap), "--out", str(ctx.sandbox / "gap.mp4"), "--json", cwd=ctx.sandbox, env_extra=ff_env)
+    if r_fgap.returncode == 0 or "FRAMES_SEQUENCE_GAP" not in r_fgap.stdout:
+        raise AssertionError(f"缺帧序列未被阻断: {r_fgap.stdout}")
+
+    f_s2 = ctx.sandbox / "frames-start2"
+    f_s2.mkdir()
+    (f_s2 / "frame_0002.png").write_bytes(_make_tiny_png(8, 8))
+    r_fs2 = run_py(reel_cli, "--assemble-mp4", "--frames-dir", str(f_s2), "--out", str(ctx.sandbox / "s2.mp4"), "--json", cwd=ctx.sandbox, env_extra=ff_env)
+    if r_fs2.returncode == 0 or "FRAMES_START_NOT_ONE" not in r_fs2.stdout:
+        raise AssertionError(f"非 1 起始帧未被阻断: {r_fs2.stdout}")
+
+    exist_mp4 = ctx.sandbox / "existing.mp4"
+    exist_mp4.write_bytes(b"existing-video")
+    r_ov = run_py(reel_cli, "--assemble-mp4", "--frames-dir", str(frames_dir), "--out", str(exist_mp4), "--json", cwd=ctx.sandbox, env_extra=ff_env)
+    if r_ov.returncode == 0 or "OUTPUT_EXISTS_NO_OVERWRITE" not in r_ov.stdout:
+        raise AssertionError(f"未传 --overwrite 覆写既有 MP4 未被阻断: {r_ov.stdout}")
+
+    # 5. Verify install.py(.tmpl) jewelry-rd entry card is 20..40 lines with all required anchors (anti-tautology)
     inst_src = ctx.ship_root / ("install.py" if ctx.is_oss else "ship-development/templates/oss/install.py.tmpl")
     ns_inst: dict = {}
     exec(compile(inst_src.read_text(encoding="utf-8"), str(inst_src), "exec"), ns_inst)
     entry_md = ns_inst["render_pack_entry_card"]("jewelry-rd", {}, Path("/opt/ship/domain-packs/jewelry-rd"))
     entry_lines = len(entry_md.splitlines())
-    if entry_lines != 34:
-        raise AssertionError(f"jewelry-rd 总入口卡须精准为 34/40 行，当前 {entry_lines} 行")
-    for tok in ("blender_video_reel.py", "jewelry_media_audit.py", "3d-video-turntable-spec.md", "high-fidelity-media-lock.md"):
+    if not (20 <= entry_lines <= 40):
+        raise AssertionError(f"jewelry-rd 总入口卡须在 20..40 行预算内，当前 {entry_lines} 行")
+    for tok in (
+        "README.md",
+        "01-market-research/SKILL.md",
+        "07-deck-composer/SKILL.md",
+        "ppt-deck-blueprints.json",
+        "project-layout.md",
+        "3d-video-turntable-spec.md",
+        "high-fidelity-media-lock.md",
+        "blender_video_reel.py",
+        "jewelry_media_audit.py",
+        "jewelry_deck_plan.py",
+        "jewelry_pptx_build.py",
+        "jewelry_deck_qa.py",
+        "负向排除",
+    ):
         if tok not in entry_md:
-            raise AssertionError(f"jewelry-rd 入口卡缺少新资产引用: {tok}")
+            raise AssertionError(f"jewelry-rd 入口卡缺少必含锚点: {tok}")
 
-    return f"MD三不搬+deck-outline.md、视频规范({len(vspec_raw)}B)+reel离线compile()/exit 3与{entry_lines}/40行入口卡全通过"
+    return f"MD三不搬+NEED_UNLOCK防反转+deck-outline.md、视频规范({len(vspec_raw)}B)+reel离线与{entry_lines}/40行入口卡全通过"
 
 
 def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
@@ -1827,7 +2732,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     ml_txt = ml_raw.decode("utf-8")
     if len(ml_txt.splitlines()) > 95 or len(ml_raw) > 7500:
         raise AssertionError(f"high-fidelity-media-lock.md 超目标预算 (<=95行/<=7500B): {len(ml_txt.splitlines())}行/{len(ml_raw)}B")
-    for tok in ("01_product_rgba.png", "02_product_mask.png", "03_anatomy_scale_proxy.png", "04_turntable_360.mp4", "Nano Banana 3", "GPT Image 2.5", "flare", "Veo 3.1", "360°", "25%"):
+    for tok in ("01_product_rgba.png", "02_product_mask.png", "03_anatomy_scale_proxy.png", "04_turntable_360.mp4", "Nano Banana 3", "GPT Image 2.5", "flare", "Veo 3.1", "360°", "25%", "能力契约", "job.json", "WAITING_RETURN", "--scan-jobs", "--formal-deliverables"):
         if tok not in ml_txt:
             raise AssertionError(f"high-fidelity-media-lock.md 缺少关键规范锚点: {tok}")
 
@@ -1862,7 +2767,14 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     if r_clean.returncode != 0:
         raise AssertionError(f"洁净项目目录审计未通过: {r_clean.stdout} {r_clean.stderr}")
 
-    # Negative mode 1 (hygiene): .blend1 & .tmp blocked
+    # Negative mode 1 (hygiene): raw_archive legacy .blend1 only warns; working dir .blend1 blocked
+    raw_legacy = proj / "00-reference-readonly/raw_archive/legacy.blend1"
+    raw_legacy.parent.mkdir(parents=True, exist_ok=True)
+    raw_legacy.write_text("readonly-archive-backup", encoding="utf-8")
+    r_raw_ok = run_py(media_cli, "--project-root", str(proj), "--check-hygiene", "--json", cwd=ctx.sandbox)
+    if r_raw_ok.returncode != 0 or "RAW_ARCHIVE_LEGACY_BACKUP_WARN" not in r_raw_ok.stdout:
+        raise AssertionError(f"raw_archive 历史 .blend1 未按 WARN 放行: rc={r_raw_ok.returncode} {r_raw_ok.stdout}")
+
     blend1 = proj / "04-3d-cad/SKU-RG-001/blend/test.blend1"
     blend1.parent.mkdir(parents=True, exist_ok=True)
     blend1.write_text("junk", encoding="utf-8")
@@ -1981,7 +2893,396 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     if r_pfr.returncode != 0 or json.loads(r_pfr.stdout).get("warnings"):
         raise AssertionError(f"已锁版 LOCKED-S4 下游阶段冻结基准日未自动豁免: {r_pfr.stdout}")
 
-    return "高保真锁版、jewelry_media_audit全6项正负例(含纯标准库Hard Mask解码)与金价时效门禁全通过"
+    # P0-03: future price date hard-blocked even without --strict-price-date; negative max-price-age-days -> exit 2; DRAFT --allow-frozen-price -> FROZEN_PRICE_EXEMPT_INVALID
+    future_b = _write_price_brief("brief-future.md", "DRAFT", "2027-01-10")
+    r_fut = run_py(gate_cli, "--brief", str(future_b), "--stage", "01", "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
+    if r_fut.returncode == 0 or "PRICE_DATE_IN_FUTURE" not in r_fut.stdout:
+        raise AssertionError(f"未来金价日期未默认硬阻断: rc={r_fut.returncode} {r_fut.stdout}")
+
+    r_neg_age = run_py(gate_cli, "--brief", str(fresh_b), "--stage", "01", "--as-of-date", "2026-12-31", "--max-price-age-days", "-1", "--json", cwd=ctx.sandbox)
+    if r_neg_age.returncode != 2:
+        raise AssertionError(f"负数 --max-price-age-days 未返回 exit 2: rc={r_neg_age.returncode}")
+
+    r_draft_ex = run_py(gate_cli, "--brief", str(stale_b), "--stage", "01", "--as-of-date", "2026-12-31", "--allow-frozen-price", "--json", cwd=ctx.sandbox)
+    if r_draft_ex.returncode == 0 or "FROZEN_PRICE_EXEMPT_INVALID" not in r_draft_ex.stdout:
+        raise AssertionError(f"DRAFT 状态传 --allow-frozen-price 未被阻断: rc={r_draft_ex.returncode} {r_draft_ex.stdout}")
+
+    locked_s2_b = _write_price_brief("brief-locked-s2.md", "LOCKED-S2", "2026-10-01")
+    r_s2_ex = run_py(gate_cli, "--brief", str(locked_s2_b), "--stage", "01", "--as-of-date", "2026-12-31", "--allow-frozen-price", "--json", cwd=ctx.sandbox)
+    if r_s2_ex.returncode != 0:
+        raise AssertionError(f"合法独立 LOCKED-S2 传 --allow-frozen-price 被误拦: {r_s2_ex.stdout}")
+
+    # 4. Batch 2: Streaming RGBA Hard Mask (Alpha=0 vanish, local tile drift, bad CRC), proportion guards, formal deliverables & --scan-jobs 6-state machine
+    import hashlib
+    import struct
+    import zipfile
+    import zlib
+
+    def _make_rgba_png(width: int, height: int, pixels_rgba: list[tuple[int, int, int, int]]) -> bytes:
+        def _ck(ctype: bytes, payload: bytes) -> bytes:
+            crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+            return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+        raw = bytearray()
+        for y in range(height):
+            raw.append(0)
+            for x in range(width):
+                raw.extend(pixels_rgba[y * width + x])
+        return b"\x89PNG\r\n\x1a\n" + _ck(b"IHDR", ihdr) + _ck(b"IDAT", zlib.compress(bytes(raw))) + _ck(b"IEND", b"")
+
+    rw, rh = 16, 16
+    rgba_src = [(210, 175, 95, 255) if x < 8 else (0, 0, 0, 0) for _ in range(rh) for x in range(rw)]
+    rgba_mask = [(0, 0, 0, 255) if x < 8 else (255, 255, 255, 255) for _ in range(rh) for x in range(rw)]
+    rgba_gen_ok = [(210, 175, 95, 255) if x < 8 else (40, 60, 80, 255) for _ in range(rh) for x in range(rw)]
+    rgba_gen_vanish = [(210, 175, 95, 0) if x < 8 else (40, 60, 80, 255) for _ in range(rh) for x in range(rw)]
+    rgba_src_empty = [(0, 0, 0, 0) for _ in range(rw * rh)]
+    # Local 4x4 tile (x=0..3, y=0..3 -> 16 px out of 128 locked px = 12.5%, single tile tampered heavily)
+    rgba_gen_local = [
+        ((20, 20, 20, 255) if (x < 4 and y < 4) else ((210, 175, 95, 255) if x < 8 else (40, 60, 80, 255)))
+        for y in range(rh) for x in range(rw)
+    ]
+
+    p_rsrc = ctx.sandbox / "rgba_src.png"
+    p_rmsk = ctx.sandbox / "rgba_msk.png"
+    p_rgok = ctx.sandbox / "rgba_gok.png"
+    p_rgvan = ctx.sandbox / "rgba_gvan.png"
+    p_rsemp = ctx.sandbox / "rgba_semp.png"
+    p_rgloc = ctx.sandbox / "rgba_gloc.png"
+    p_rsrc.write_bytes(_make_rgba_png(rw, rh, rgba_src))
+    p_rmsk.write_bytes(_make_rgba_png(rw, rh, rgba_mask))
+    p_rgok.write_bytes(_make_rgba_png(rw, rh, rgba_gen_ok))
+    p_rgvan.write_bytes(_make_rgba_png(rw, rh, rgba_gen_vanish))
+    p_rsemp.write_bytes(_make_rgba_png(rw, rh, rgba_src_empty))
+    p_rgloc.write_bytes(_make_rgba_png(rw, rh, rgba_gen_local))
+
+    if run_py(media_cli, "--source-image", str(p_rsrc), "--mask", str(p_rmsk), "--generated-image", str(p_rgok), "--json", cwd=ctx.sandbox).returncode != 0:
+        raise AssertionError("合法 RGBA 流式 Hard Mask 被误拦")
+    r_van = run_py(media_cli, "--source-image", str(p_rsrc), "--mask", str(p_rmsk), "--generated-image", str(p_rgvan), "--json", cwd=ctx.sandbox)
+    if r_van.returncode == 0 or "HARD_MASK_ALPHA_VANISHED" not in r_van.stdout:
+        raise AssertionError(f"RGBA Alpha=0 珠宝消失漏洞未被拦截: {r_van.stdout}")
+    r_semp = run_py(media_cli, "--source-image", str(p_rsemp), "--mask", str(p_rmsk), "--generated-image", str(p_rgok), "--json", cwd=ctx.sandbox)
+    if r_semp.returncode == 0 or "HARD_MASK_SOURCE_ALPHA_EMPTY" not in r_semp.stdout:
+        raise AssertionError(f"源图全透明黑区未被拦截: {r_semp.stdout}")
+    r_loc = run_py(media_cli, "--source-image", str(p_rsrc), "--mask", str(p_rmsk), "--generated-image", str(p_rgloc), "--max-mae", "30", "--min-psnr", "10", "--max-drifted-ratio", "0.5", "--json", cwd=ctx.sandbox)
+    if r_loc.returncode == 0 or "HARD_MASK_LOCAL_DRIFT_BREACHED" not in r_loc.stdout:
+        raise AssertionError(f"局部网格块篡改未被拦截: {r_loc.stdout}")
+
+    bad_crc_bytes = bytearray(p_rgok.read_bytes())
+    bad_crc_bytes[-1] ^= 0xFF
+    p_badcrc = ctx.sandbox / "bad_crc.png"
+    p_badcrc.write_bytes(bytes(bad_crc_bytes))
+    r_crc = run_py(media_cli, "--source-image", str(p_rsrc), "--mask", str(p_rmsk), "--generated-image", str(p_badcrc), "--json", cwd=ctx.sandbox)
+    if r_crc.returncode == 0 or "UNSUPPORTED_IMAGE_FORMAT" not in r_crc.stdout:
+        raise AssertionError(f"CRC-32 损坏 PNG 未被拦截: {r_crc.stdout}")
+
+    # P0-17: negative refMm & inconsistent ratio-spec blocked; valid SHA-256 + pixel ratio-spec passes
+    r_negref = run_py(media_cli, "--tech-pack", str(tpl_tp), "--ref-mm", "-16.2", "--measured-ratio", "1.30", "--json", cwd=ctx.sandbox)
+    if r_negref.returncode == 0 or "PROPORTION_PARAM_INVALID" not in r_negref.stdout:
+        raise AssertionError(f"负数 refMm 未被阻断: {r_negref.stdout}")
+    rs_bad = ctx.sandbox / "ratio-inconsistent.json"
+    rs_bad.write_text(json.dumps({"skuCode": "SKU-RG-001", "anatomyRef": "ring_finger", "projectionAxis": "W", "measuredRatio": 1.32, "measuredProductPx": 500, "measuredRefPx": 100}), encoding="utf-8")
+    r_rsb = run_py(media_cli, "--tech-pack", str(tpl_tp), "--ratio-spec", str(rs_bad), "--json", cwd=ctx.sandbox)
+    if r_rsb.returncode == 0 or "RATIO_SPEC_INCONSISTENT" not in r_rsb.stdout:
+        raise AssertionError(f"ratio-spec 像素与比例不一致未被阻断: {r_rsb.stdout}")
+    rs_ok = ctx.sandbox / "ratio-ok.json"
+    rs_ok.write_text(json.dumps({
+        "skuCode": "SKU-RG-001",
+        "anatomyRef": "ring_finger",
+        "projectionAxis": "W",
+        "measuredRatio": 1.32,
+        "measuredProductPx": 264,
+        "measuredRefPx": 200,
+        "imageSha256": hashlib.sha256(p_rgok.read_bytes()).hexdigest(),
+    }), encoding="utf-8")
+    if run_py(media_cli, "--tech-pack", str(tpl_tp), "--ratio-spec", str(rs_ok), "--ratio-image", str(p_rgok), "--json", cwd=ctx.sandbox).returncode != 0:
+        raise AssertionError("合法 SHA-256 + 像素一致 ratio-spec 被误拦")
+
+    # P0-24: fake deliverable pack blocked under --formal-deliverables; real formal pack passes
+    fake_deliv = ctx.sandbox / "fake-deliv"
+    for rel in ("03-design/SKU-RG-001", "DELIVERABLES/01-全套汇报PPT", "DELIVERABLES/02-给工厂起版包", "DELIVERABLES/03-给品牌与宣发包", "DELIVERABLES/04-视觉与视频资产包"):
+        (fake_deliv / rel).mkdir(parents=True, exist_ok=True)
+    (fake_deliv / "DELIVERABLES/01-全套汇报PPT/01.pptx").write_bytes(b"PK\x03\x04mock")
+    (fake_deliv / "DELIVERABLES/02-给工厂起版包/pack.json").write_text("{}", encoding="utf-8")
+    (fake_deliv / "DELIVERABLES/03-给品牌与宣发包/vi.md").write_text("# VI\n", encoding="utf-8")
+    (fake_deliv / "DELIVERABLES/04-视觉与视频资产包/hero.png").write_bytes(tiny_png)
+    r_fbad = run_py(media_cli, "--project-root", str(fake_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    if r_fbad.returncode == 0:
+        raise AssertionError("假交付包未被 --formal-deliverables 拦截")
+    fb_errs = " ".join(json.loads(r_fbad.stdout).get("errors", []))
+    for code in ("DELIVERABLE_PPTX_INVALID", "DELIVERABLE_TECH_PACK_INVALID", "DELIVERABLE_STL_INVALID", "DELIVERABLE_RENDERS_INCOMPLETE"):
+        if code not in fb_errs:
+            raise AssertionError(f"正式交付假包缺少预期拦截码 {code}: {fb_errs}")
+
+    real_deliv = ctx.sandbox / "real-deliv"
+    for rel in ("DELIVERABLES/01-全套汇报PPT", "DELIVERABLES/02-给工厂起版包/SKU-RG-001", "DELIVERABLES/03-给品牌与宣发包", "DELIVERABLES/04-视觉与视频资产包"):
+        (real_deliv / rel).mkdir(parents=True, exist_ok=True)
+    (real_deliv / "COLLECTION_BRIEF.md").write_text(
+        "# COLLECTION_BRIEF · COL-2026-F\n> videoRequired: false\n## 4. SKU 矩阵\n| SKU-RG-001 | 主推戒指 | Au750-YG |\n",
+        encoding="utf-8",
+    )
+    tp_real = json.loads(tpl_tp.read_text(encoding="utf-8"))
+    for k in tp_real["auditChecksPassed"]:
+        tp_real["auditChecksPassed"][k] = True
+    (real_deliv / "DELIVERABLES/02-给工厂起版包/SKU-RG-001/FACTORY_TECH_PACK.json").write_text(json.dumps(tp_real, ensure_ascii=False), encoding="utf-8")
+    bin_stl = (b"SHIP-STL" + b"\x00" * 72) + struct.pack("<I", 1) + (b"\x00" * 50)
+    (real_deliv / "DELIVERABLES/02-给工厂起版包/SKU-RG-001/SKU-RG-001_ref_mm.stl").write_bytes(bin_stl)
+    for rname in ("01_hero_3q.png", "02_front_ortho.png", "03_side_profile.png", "04_top_down.png", "05_bottom_gallery.png", "06_macro_setting.png"):
+        (real_deliv / f"DELIVERABLES/02-给工厂起版包/SKU-RG-001/{rname}").write_bytes(tiny_png)
+    (real_deliv / "DELIVERABLES/03-给品牌与宣发包/brand-and-copy.md").write_text("# 品牌VI与合规宣发文案\n本系列采用 Au750 实测克重透明披露并支持复检。\n", encoding="utf-8")
+    (real_deliv / "DELIVERABLES/04-视觉与视频资产包/01_hero_final.png").write_bytes(tiny_png)
+
+    # Anti-tautology (C item): single empty 3-tag shell PPTX MUST be rejected under --formal-deliverables
+    shell_pptx = real_deliv / "DELIVERABLES/01-全套汇报PPT/06-系列研发与商业上市总方案.pptx"
+    with zipfile.ZipFile(shell_pptx, "w") as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("ppt/presentation.xml", "<p:presentation/>")
+        zf.writestr("ppt/slides/slide1.xml", "<p:sld/>")
+    r_shell = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    if r_shell.returncode == 0 or "DELIVERABLE_PPTX_INVALID" not in r_shell.stdout:
+        raise AssertionError(f"单份空壳 PPTX 未被 --formal-deliverables 拦截: {r_shell.stdout}")
+    shell_pptx.unlink()
+
+    def _real_slide_xml(title_txt: str) -> str:
+        return (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            "<p:cSld><p:spTree><p:sp><p:txBody><a:bodyPr/><a:p><a:r><a:rPr sz=\"2400\"><a:ea typeface=\"Songti SC\"/></a:rPr>"
+            f"<a:t>{title_txt}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"
+        )
+
+    # Negative: only 1 real OOXML PPTX (incomplete 6-deck suite) MUST be blocked
+    _write_synthetic_pptx(real_deliv / "DELIVERABLES/01-全套汇报PPT/01-市场洞察与研发立项方案.pptx", _real_slide_xml("01 市场洞察"))
+    r_inc_set = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    if r_inc_set.returncode == 0 or "DELIVERABLE_PPTX_SET_INCOMPLETE" not in r_inc_set.stdout:
+        raise AssertionError(f"残缺 PPT 套件未被阻断: {r_inc_set.stdout}")
+
+    # Positive 1 (Decision 3A): full 6 formal real OOXML PPTX suite passes silently
+    six_formal_names = (
+        "01-市场洞察与研发立项方案.pptx",
+        "02-系列商品规划与商业可行性方案.pptx",
+        "03-系列创意与产品设计方案.pptx",
+        "04-产品工程与起版评审方案.pptx",
+        "05-品牌体验与上市推广方案.pptx",
+        "06-系列研发与商业上市总方案.pptx",
+    )
+    for fname in six_formal_names:
+        _write_synthetic_pptx(real_deliv / "DELIVERABLES/01-全套汇报PPT" / fname, _real_slide_xml(fname))
+    r_fok = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    if r_fok.returncode != 0:
+        raise AssertionError(f"完整 6 份正式交付包被误拦: {r_fok.stdout}")
+    fok_j = json.loads(r_fok.stdout)
+    if fok_j.get("checks", {}).get("deliverables", {}).get("pptSetMatched") != "six-decks" or fok_j.get("deliveryReady") is not True:
+        raise AssertionError(f"6 份正式交付包状态字段异常: {fok_j}")
+
+    # Positive 2 & Negative (Decision 3A): complete legacy 4-deck real OOXML suite passes auto with WARN, blocked under --ppt-set six-decks
+    for p_old in (real_deliv / "DELIVERABLES/01-全套汇报PPT").glob("*.pptx"):
+        p_old.unlink()
+    for fname in ("01-市场调研报告.pptx", "02-设计与起版提案.pptx", "03-包装与推广方案.pptx", "04-系列研发总方案.pptx"):
+        _write_synthetic_pptx(real_deliv / "DELIVERABLES/01-全套汇报PPT" / fname, _real_slide_xml(fname))
+    r_leg_ok = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    if r_leg_ok.returncode != 0 or "LEGACY_DECK_SET_WARN" not in r_leg_ok.stdout:
+        raise AssertionError(f"完整旧 4 份套件未按 3A 兼容放行并输出 LEGACY_DECK_SET_WARN: {r_leg_ok.stdout}")
+    r_leg_strict = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--ppt-set", "six-decks", "--json", cwd=ctx.sandbox)
+    if r_leg_strict.returncode == 0 or "DELIVERABLE_PPTX_SET_INCOMPLETE" not in r_leg_strict.stdout:
+        raise AssertionError(f"--ppt-set six-decks 未阻断旧 4 份套件: {r_leg_strict.stdout}")
+
+    # P1-15 (3A): --scan-jobs 6-state machine & dual exit code
+    jproj = ctx.sandbox / "jobs-proj"
+    tp_j = jproj / "04-3d-cad/SKU-RG-001/stl/FACTORY_TECH_PACK.json"
+    tp_j.parent.mkdir(parents=True, exist_ok=True)
+    tp_j.write_text(tpl_tp.read_text(encoding="utf-8"), encoding="utf-8")
+
+    # Job 1: APPROVED (fixed_scene_hard_mask)
+    j1 = jproj / "06-marketing/scene_shots/JOB-01-approved"
+    (j1 / "01-上传参考").mkdir(parents=True, exist_ok=True)
+    (j1 / "03-人工回传").mkdir(parents=True, exist_ok=True)
+    (j1 / "01-上传参考/01_product_rgba.png").write_bytes(p_rsrc.read_bytes())
+    (j1 / "01-上传参考/02_product_mask.png").write_bytes(p_rmsk.read_bytes())
+    (j1 / "02-网页提示词.md").write_text("# Prompt\n静奢大理石台面自然光\n", encoding="utf-8")
+    (j1 / "03-人工回传/out.png").write_bytes(p_rgok.read_bytes())
+    (j1 / "job.json").write_text(json.dumps({
+        "jobId": "JOB-01", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask",
+        "humanReview": {"approved": True, "reviewer": "王总", "reviewedDate": "2026-12-30"},
+    }), encoding="utf-8")
+
+    # Job 2: REVIEW_REQUIRED (wearing_shot passes proportion, awaiting human signoff)
+    j2 = jproj / "06-marketing/wearing_shots/JOB-02-review"
+    (j2 / "01-上传参考").mkdir(parents=True, exist_ok=True)
+    (j2 / "03-人工回传").mkdir(parents=True, exist_ok=True)
+    (j2 / "01-上传参考/03_anatomy_scale_proxy.png").write_bytes(tiny_png)
+    (j2 / "02-网页提示词.md").write_text("# Prompt\n亚洲女性无名指自然光佩戴\n", encoding="utf-8")
+    (j2 / "03-人工回传/wear.png").write_bytes(p_rgok.read_bytes())
+    (j2 / "ratio-spec.json").write_text(rs_ok.read_text(encoding="utf-8"), encoding="utf-8")
+    (j2 / "job.json").write_text(json.dumps({
+        "jobId": "JOB-02", "skuCode": "SKU-RG-001", "jobType": "wearing_shot",
+        "techPackPath": "04-3d-cad/SKU-RG-001/stl/FACTORY_TECH_PACK.json",
+    }), encoding="utf-8")
+
+    # Job 3: WAITING_RETURN (display_unboxing)
+    j3 = jproj / "05-vi-packaging/display/JOB-03-waiting"
+    (j3 / "01-上传参考").mkdir(parents=True, exist_ok=True)
+    (j3 / "03-人工回传").mkdir(parents=True, exist_ok=True)
+    (j3 / "02-网页提示词.md").write_text("# Prompt\n陈列圆台展示\n", encoding="utf-8")
+    (j3 / "job.json").write_text(json.dumps({"jobId": "JOB-03", "skuCode": "SKU-RG-001", "jobType": "display_unboxing"}), encoding="utf-8")
+
+    # Job 4: SUPERSEDED
+    j4 = jproj / "06-marketing/scene_shots/JOB-04-old"
+    j4.mkdir(parents=True, exist_ok=True)
+    (j4 / "job.json").write_text(json.dumps({"jobId": "JOB-04", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "status": "SUPERSEDED", "supersededBy": "JOB-01"}), encoding="utf-8")
+
+    # Job 5: AUDIT_FAILED (Alpha=0 vanished return)
+    j5 = jproj / "06-marketing/scene_shots/JOB-05-failed"
+    (j5 / "01-上传参考").mkdir(parents=True, exist_ok=True)
+    (j5 / "03-人工回传").mkdir(parents=True, exist_ok=True)
+    (j5 / "01-上传参考/01_product_rgba.png").write_bytes(p_rsrc.read_bytes())
+    (j5 / "01-上传参考/02_product_mask.png").write_bytes(p_rmsk.read_bytes())
+    (j5 / "02-网页提示词.md").write_text("# Prompt\n失败样本\n", encoding="utf-8")
+    (j5 / "03-人工回传/bad.png").write_bytes(p_rgvan.read_bytes())
+    (j5 / "job.json").write_text(json.dumps({"jobId": "JOB-05", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask"}), encoding="utf-8")
+
+    # Check RETURNED state via --no-run-audit
+    r_ret = run_py(media_cli, "--scan-jobs", str(jproj), "--no-run-audit", "--json", cwd=ctx.sandbox)
+    if r_ret.returncode != 0 or json.loads(r_ret.stdout)["checks"]["scan_jobs"]["statusCounts"]["RETURNED"] != 3:
+        raise AssertionError(f"--no-run-audit RETURNED 状态统计异常: {r_ret.stdout}")
+
+    # With AUDIT_FAILED -> exit 1
+    r_jfail = run_py(media_cli, "--scan-jobs", str(jproj), "--json", cwd=ctx.sandbox)
+    if r_jfail.returncode == 0 or json.loads(r_jfail.stdout)["checks"]["scan_jobs"]["statusCounts"]["AUDIT_FAILED"] != 1:
+        raise AssertionError(f"--scan-jobs 含 AUDIT_FAILED 未返回 exit 1: {r_jfail.stdout}")
+
+    # Supersede JOB-05 -> default exits 0 (Decision 3A) with pending warnings; --require-all-approved exits 1
+    (j5 / "job.json").write_text(json.dumps({"jobId": "JOB-05", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "status": "SUPERSEDED"}), encoding="utf-8")
+    r_jok = run_py(media_cli, "--scan-jobs", str(jproj), "--json", cwd=ctx.sandbox)
+    if r_jok.returncode != 0 or "JOBS_PENDING_RETURN_WARN" not in r_jok.stdout or "JOBS_PENDING_REVIEW_WARN" not in r_jok.stdout:
+        raise AssertionError(f"Decision 3A 默认日常盘点未返 exit 0 + 待办告警: rc={r_jok.returncode} {r_jok.stdout}")
+    r_jstrict = run_py(media_cli, "--scan-jobs", str(jproj), "--require-all-approved", "--json", cwd=ctx.sandbox)
+    if r_jstrict.returncode == 0 or "JOBS_NOT_ALL_APPROVED" not in r_jstrict.stdout:
+        raise AssertionError(f"--require-all-approved 未阻断未完任务: {r_jstrict.stdout}")
+
+    # 5. Boss review staging (`00-待老板确认/`), --build-review-board, --clear-review-staging & --formal-deliverables 1A/2B
+    # Restore full 6-deck formal PPTX suite in real_deliv for clean final-delivery checks
+    for p_old in (real_deliv / "DELIVERABLES/01-全套汇报PPT").glob("*.pptx"):
+        p_old.unlink()
+    for fname in six_formal_names:
+        _write_synthetic_pptx(real_deliv / "DELIVERABLES/01-全套汇报PPT" / fname, _real_slide_xml(fname))
+    orig_img = real_deliv / "04-3d-cad/SKU-RG-001/studio_renders/01_hero_3q.png"
+    orig_img.parent.mkdir(parents=True, exist_ok=True)
+    orig_img.write_bytes(tiny_png)
+    orig_ppt = real_deliv / "07-deck/01-市场洞察与研发立项方案.pptx"
+    orig_ppt.parent.mkdir(parents=True, exist_ok=True)
+    _write_synthetic_pptx(orig_ppt, _real_slide_xml("01 市场洞察审阅副本"))
+    orig_img_bytes = orig_img.read_bytes()
+    orig_ppt_bytes = orig_ppt.read_bytes()
+
+    # Negative: path traversal source MUST be blocked before touching staging
+    bad_spec = ctx.sandbox / "bad-review-spec.json"
+    bad_spec.write_text(json.dumps({
+        "stageLabel": "阶段 04",
+        "headline": "越界路径拦截测试",
+        "summaryBullets": ["尝试读取根目录外文件"],
+        "items": [{"source": "../hm_src.png", "displayName": "01-越界图.png"}],
+    }, ensure_ascii=False), encoding="utf-8")
+    r_trav = run_py(media_cli, "--project-root", str(real_deliv), "--build-review-board", str(bad_spec), "--json", cwd=ctx.sandbox)
+    if r_trav.returncode == 0 or "REVIEW_ITEM_PATH_TRAVERSAL" not in r_trav.stdout:
+        raise AssertionError(f"--build-review-board 越界路径未被阻断: {r_trav.stdout}")
+
+    # Positive: valid spec generates pure-offline 00-先看这里.html + Chinese copies + jargonWarnings + HTML escape + originals untouched
+    good_spec = ctx.sandbox / "good-review-spec.json"
+    good_spec.write_text(json.dumps({
+        "stageLabel": "阶段 04 · 3D 白模拍板",
+        "headline": "主推款 18K 戒指白模完成 <script>alert(1)</script> (LOCKED-S3)",
+        "summaryBullets": [
+            "净重控制在 3.56g 以内，毛利率 68% 符合目标，SHA-256 与 --delta-check 仅供后台核对。",
+            "请双击下方白模图和 PPT，拍板是否进入精渲。",
+        ],
+        "metrics": [
+            {"label": "预估净重", "value": "3.56 g", "note": "预算上限 3.80 g", "status": "ok"},
+            {"label": "预估毛利率", "value": "68%", "note": "零售价 ¥7,800", "status": "ok"},
+        ],
+        "risks": [{"title": "背面镂空清蜡", "detail": "首版蜡模需复核壁厚 0.85mm", "severity": "工艺注意"}],
+        "items": [
+            {"source": "04-3d-cad/SKU-RG-001/studio_renders/01_hero_3q.png", "displayName": "01-主推款白模4视角.png", "caption": "正面与侧面比例核验"},
+            {"source": "07-deck/01-市场洞察与研发立项方案.pptx", "displayName": "02-市场调研与立项方案.pptx", "caption": "完整 10 页商业汇报"},
+        ],
+        "decisions": [{
+            "question": "背面结构是否采用蜂窝镂空减重？",
+            "options": [
+                {"label": "A. 蜂窝镂空（推荐）", "recommended": True, "pros": "控克重保毛利，佩戴轻盈", "cons": "抛光工时略增"},
+                {"label": "B. 全实心背", "recommended": False, "pros": "手感更厚重", "cons": "超预算约 ¥380"},
+            ],
+        }],
+    }, ensure_ascii=False), encoding="utf-8")
+    r_rb = run_py(media_cli, "--project-root", str(real_deliv), "--build-review-board", str(good_spec), "--json", cwd=ctx.sandbox)
+    if r_rb.returncode != 0:
+        raise AssertionError(f"--build-review-board 执行失败: {r_rb.stdout} {r_rb.stderr}")
+    rb_j = json.loads(r_rb.stdout)["checks"]["build_review_board"]
+    if rb_j.get("copiedCount") != 2 or len(rb_j.get("jargonWarnings") or []) < 3:
+        raise AssertionError(f"--build-review-board 返回数量或黑话提醒异常: {rb_j}")
+    board_html_path = real_deliv / "00-待老板确认/00-先看这里.html"
+    if not board_html_path.is_file():
+        raise AssertionError("未生成 00-待老板确认/00-先看这里.html")
+    board_html = board_html_path.read_text(encoding="utf-8")
+    if "http://" in board_html or "https://" in board_html:
+        raise AssertionError("00-先看这里.html 泄露外部 http/https 链接")
+    if "<script>alert(1)</script>" in board_html or "&lt;script&gt;alert(1)&lt;/script&gt;" not in board_html:
+        raise AssertionError("00-先看这里.html 未正确 html.escape() 转义")
+    if not (real_deliv / "00-待老板确认/01-主推款白模4视角.png").is_file() or not (real_deliv / "00-待老板确认/02-市场调研与立项方案.pptx").is_file():
+        raise AssertionError("00-待老板确认/ 缺少中文编号审阅副本")
+    if orig_img.read_bytes() != orig_img_bytes or orig_ppt.read_bytes() != orig_ppt_bytes:
+        raise AssertionError("--build-review-board 意外改动了 04-3d-cad/ 或 07-deck/ 业务原件")
+
+    # Normal hygiene allows 00-待老板确认/ cleanly, but still blocks .blend1 inside it
+    r_hyg_rb = run_py(media_cli, "--project-root", str(real_deliv), "--check-hygiene", "--json", cwd=ctx.sandbox)
+    if r_hyg_rb.returncode != 0:
+        raise AssertionError(f"常规 --check-hygiene 误拦合法 00-待老板确认/: {r_hyg_rb.stdout}")
+    hyg_rb_j = json.loads(r_hyg_rb.stdout)
+    if hyg_rb_j.get("warnings") or hyg_rb_j["checks"]["hygiene"].get("bossReviewStagingCount") != 3:
+        raise AssertionError(f"常规 hygiene 暂存区统计或静默放行异常: {hyg_rb_j}")
+    staging_junk = real_deliv / "00-待老板确认/junk.blend1"
+    staging_junk.write_text("bad", encoding="utf-8")
+    r_hyg_junk = run_py(media_cli, "--project-root", str(real_deliv), "--check-hygiene", "--json", cwd=ctx.sandbox)
+    if r_hyg_junk.returncode == 0 or "HYGIENE_FORBIDDEN_FILE" not in r_hyg_junk.stdout:
+        raise AssertionError(f"00-待老板确认/ 内 .blend1 未被拦截: {r_hyg_junk.stdout}")
+    staging_junk.unlink()
+
+    # --formal-deliverables (standalone & combined with --check-hygiene): hard-block residue + deduplicate
+    r_fd_blk = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    if r_fd_blk.returncode == 0 or "REVIEW_STAGING_NOT_CLEARED" not in r_fd_blk.stdout:
+        raise AssertionError(f"单跑 --formal-deliverables 未硬阻断未清空的 00-待老板确认/: {r_fd_blk.stdout}")
+    r_fd_combo = run_py(media_cli, "--project-root", str(real_deliv), "--check-hygiene", "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    combo_errs = json.loads(r_fd_combo.stdout).get("errors", [])
+    if r_fd_combo.returncode == 0 or sum(1 for e in combo_errs if "REVIEW_STAGING_NOT_CLEARED" in e) != 1:
+        raise AssertionError(f"同跑 --check-hygiene --formal-deliverables 未拦截或未去重: {combo_errs}")
+
+    # --allow-review-staging emergency override: exits 0 with WARN and deliveryReady=false
+    r_fd_allow = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--allow-review-staging", "--json", cwd=ctx.sandbox)
+    if r_fd_allow.returncode != 0:
+        raise AssertionError(f"--allow-review-staging 应急放行未返 exit 0: {r_fd_allow.stdout}")
+    fd_allow_j = json.loads(r_fd_allow.stdout)
+    if fd_allow_j.get("deliveryReady") is not False or "REVIEW_STAGING_NOT_CLEARED_WARN" not in " ".join(fd_allow_j.get("warnings", [])):
+        raise AssertionError(f"--allow-review-staging 未降级告警或未置 deliveryReady=false: {fd_allow_j}")
+
+    # Contamination inside DELIVERABLES/ MUST hard-block unconditionally even with --allow-review-staging
+    contam_file = real_deliv / "DELIVERABLES/04-视觉与视频资产包/00-先看这里.html"
+    contam_file.write_text("<html>leaked</html>", encoding="utf-8")
+    r_contam = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--allow-review-staging", "--json", cwd=ctx.sandbox)
+    if r_contam.returncode == 0 or "DELIVERABLE_STAGING_CONTAMINATED" not in r_contam.stdout:
+        raise AssertionError(f"DELIVERABLES/ 混入 00-先看这里.html 未无条件硬阻断: {r_contam.stdout}")
+    contam_file.unlink()
+
+    # --clear-review-staging clears staging safely (originals untouched) and restores --formal-deliverables exit 0 + deliveryReady=true
+    r_clr = run_py(media_cli, "--project-root", str(real_deliv), "--clear-review-staging", "--json", cwd=ctx.sandbox)
+    if r_clr.returncode != 0 or (real_deliv / "00-待老板确认").exists():
+        raise AssertionError(f"--clear-review-staging 清空失败: {r_clr.stdout} {r_clr.stderr}")
+    if orig_img.read_bytes() != orig_img_bytes or orig_ppt.read_bytes() != orig_ppt_bytes:
+        raise AssertionError("--clear-review-staging 意外触碰了业务原件")
+    r_fd_ok = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
+    if r_fd_ok.returncode != 0 or json.loads(r_fd_ok.stdout).get("deliveryReady") is not True:
+        raise AssertionError(f"清空暂存区后 --formal-deliverables 未恢复 exit 0 与 deliveryReady=true: {r_fd_ok.stdout}")
+
+    return "高保真锁版、流式RGBA、比例对账、正式交付包、--scan-jobs 6态与00-待老板确认审阅看板全通过"
 
 
 HANDLERS = {

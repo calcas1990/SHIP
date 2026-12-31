@@ -1,0 +1,263 @@
+{
+  "schemaVersion": "1.0.0",
+  "docType": "jewelry-ppt-deck-blueprints",
+  "description": "SHIP jewelry-rd 6 份正式汇报 PPT 机器可读蓝图 SSOT（含 04 V1/V2 双态与 7 级工程成熟度、06 九章唯一归属去重与 10 类剔除项、10 级中文素材真实性分级、3 种出片状态、动态分页与旧 4 份兼容映射）",
+  "formalStageDocs": {
+    "01": "01-market-research/01-market-research.md",
+    "02": "02-product-planning/02-product-planning.md",
+    "02_bom": "02-product-planning/bom-budget.json",
+    "03": "03-design/03-product-design.md",
+    "04": "04-3d-cad/04-prototyping-review.md",
+    "05": "05-vi-packaging/05-vi-packaging.md",
+    "05_pkg": "05-vi-packaging/packaging/packaging-spec.json",
+    "06": "06-marketing/06-marketing-promotion.md"
+  },
+  "requiredSummaryHeadings": [
+    "## 汇报结论",
+    "## 关键数据",
+    "## 精选素材",
+    "## 待决策项",
+    "## 证据来源"
+  ],
+  "assetAuthenticityTiers": [
+    {"code": "T01", "label": "市场参考图", "allowedInFinalCoreSlot": false, "usage": "仅限市场/竞品对标页，严禁冒充自有成品"},
+    {"code": "T02", "label": "灵感参考图", "allowedInFinalCoreSlot": false, "usage": "仅限视觉哲学与灵感板页"},
+    {"code": "T03", "label": "设计母图", "allowedInFinalCoreSlot": true, "usage": "阶段 03 3A 高清正交美学效果图"},
+    {"code": "T04", "label": "工程三视图", "allowedInFinalCoreSlot": true, "usage": "阶段 03 3B 0.05mm 工程叠标三视图"},
+    {"code": "T05", "label": "3D 精渲", "allowedInFinalCoreSlot": true, "usage": "通过 L0 几何与克重审计的 Blender Cycles 6 视角精渲"},
+    {"code": "T06", "label": "AI 应用效果图", "allowedInFinalCoreSlot": true, "usage": "通过 Hard Mask 或 <=25% 比例机审与人工终签的佩戴/场景图"},
+    {"code": "T07", "label": "包装陈列模拟图", "allowedInFinalCoreSlot": true, "usage": "通过 <=25% 比例机审的礼盒、平柜/立柜与橱窗效果图"},
+    {"code": "T08", "label": "样品实拍", "allowedInFinalCoreSlot": true, "usage": "蜡模/银版/首版样品实拍与卡尺实测图"},
+    {"code": "T09", "label": "正式商品实拍", "allowedInFinalCoreSlot": true, "usage": "大货/金货实物商业棚拍实拍"},
+    {"code": "T10", "label": "视频成片", "allowedInFinalCoreSlot": true, "usage": "通过规格核验的 15s 3D 轨道视频或微动宣发成片定帧"}
+  ],
+  "deckBuildStates": [
+    {
+      "code": "INTERNAL_REVIEW",
+      "label": "内部评审版",
+      "cliMode": "draft",
+      "allowUnknown": true,
+      "allowWhitespaceFrame": true,
+      "deliveryReady": false
+    },
+    {
+      "code": "FORMAL_PROPOSAL",
+      "label": "正式提案版",
+      "cliMode": "final",
+      "allowUnknown": false,
+      "allowWhitespaceFrame": false,
+      "requirePreviewLock": true,
+      "deliveryReady": true
+    },
+    {
+      "code": "FINAL_APPROVED",
+      "label": "最终批准版",
+      "cliMode": "final",
+      "allowUnknown": false,
+      "allowWhitespaceFrame": false,
+      "requirePreviewLock": true,
+      "requireAllStagesFrozen": true,
+      "deliveryReady": true
+    }
+  ],
+  "engineeringMaturityLevels": [
+    {"code": "M1", "id": "M1_CONCEPT_3A", "label": "设计母图冻结", "variant": "v1_pre_mold"},
+    {"code": "M2", "id": "M2_TECH_DRAWING_3B", "label": "工程三视图与打样清单冻结", "variant": "v1_pre_mold"},
+    {"code": "M3", "id": "M3_BLENDER_BLOCKOUT", "label": "Phase A 白模叠图拍板", "variant": "v1_pre_mold"},
+    {"code": "M4", "id": "M4_BLENDER_AUDITED", "label": "Blender L0 几何与克重预检全绿", "variant": "v1_pre_mold"},
+    {"code": "M5", "id": "M5_FACTORY_CAD_WAX", "label": "工厂 CAD 缩水放尺与首版蜡模", "variant": "v2_sample_return"},
+    {"code": "M6", "id": "M6_SILVER_SAMPLE_BENCH", "label": "银版/首版样品实测与极限工艺试版通过", "variant": "v2_sample_return"},
+    {"code": "M7", "id": "M7_PRODUCTION_RELEASE", "label": "大货工艺卡定型与量产放行", "variant": "v2_sample_return"}
+  ],
+  "dynamicPaginationPolicy": {
+    "noPaddingSlides": true,
+    "scaleByRealFamilies": true,
+    "scaleByRealSkus": true,
+    "splitTablesOverMaxRows": true,
+    "omitInapplicableModules": true,
+    "description": "按真实产品家族与 SKU 数量动态增减页数，超 7 行表格自动续表分页，不适用模块直接省略，严禁为满足静态页数区间填充废话或凑页。"
+  },
+  "decks": [
+    {
+      "order": 1,
+      "deckId": "market-research",
+      "filename": "01-市场洞察与研发立项方案.pptx",
+      "zhTitle": "01-市场洞察与研发立项方案",
+      "enKicker": "MARKET INSIGHT & R&D INITIATION",
+      "deckStyleKind": "commercial_decision",
+      "defaultPreset": "executive-consulting",
+      "viOverrideMode": "never",
+      "triggerStages": ["01"],
+      "milestoneTrigger": "阶段 01 冻结完成",
+      "requiredBriefStatus": "LOCKED-S1",
+      "requiredStageDocs": ["01-market-research/01-market-research.md"],
+      "minAssetTier": "T01",
+      "suggestedSlideRange": [8, 16],
+      "requiredCoreFields": ["collectionTitle", "category", "positioning", "goldBenchmark"]
+    },
+    {
+      "order": 2,
+      "deckId": "product-planning",
+      "filename": "02-系列商品规划与商业可行性方案.pptx",
+      "zhTitle": "02-系列商品规划与商业可行性方案",
+      "enKicker": "MERCHANDISING & COMMERCIAL VIABILITY",
+      "deckStyleKind": "commercial_decision",
+      "defaultPreset": "executive-consulting",
+      "viOverrideMode": "never",
+      "triggerStages": ["02"],
+      "milestoneTrigger": "阶段 02 冻结完成",
+      "requiredBriefStatus": "LOCKED-S2",
+      "requiredStageDocs": [
+        "02-product-planning/02-product-planning.md",
+        "02-product-planning/bom-budget.json"
+      ],
+      "minAssetTier": "T01",
+      "suggestedSlideRange": [8, 16],
+      "requiredCoreFields": ["collectionTitle", "positioning", "bomFinancials"]
+    },
+    {
+      "order": 3,
+      "deckId": "product-design",
+      "filename": "03-系列创意与产品设计方案.pptx",
+      "zhTitle": "03-系列创意与产品设计方案",
+      "enKicker": "CREATIVE DIRECTION & PRODUCT DESIGN",
+      "deckStyleKind": "brand_showcase",
+      "defaultPreset": "quiet-luxury-lookbook",
+      "viOverrideMode": "if_frozen",
+      "triggerStages": ["03"],
+      "milestoneTrigger": "阶段 03 冻结完成",
+      "requiredBriefStatus": "LOCKED-S3",
+      "requiredStageDocs": ["03-design/03-product-design.md"],
+      "minAssetTier": "T03",
+      "familyExpansionSequence": ["主视觉", "全款矩阵", "主推款", "工艺细节", "佩戴", "套系"],
+      "suggestedSlideRange": [9, 20],
+      "requiredCoreFields": ["collectionTitle", "philosophy", "designRules"]
+    },
+    {
+      "order": 4,
+      "deckId": "3d-prototyping",
+      "filename": "04-产品工程与起版评审方案.pptx",
+      "zhTitle": "04-产品工程与起版评审方案",
+      "enKicker": "ENGINEERING & PROTOTYPING REVIEW",
+      "deckStyleKind": "commercial_decision",
+      "defaultPreset": "executive-consulting",
+      "viOverrideMode": "if_frozen",
+      "triggerStages": ["04"],
+      "milestoneTrigger": "阶段 04 冻结完成",
+      "requiredBriefStatus": "LOCKED-S4",
+      "requiredStageDocs": ["04-3d-cad/04-prototyping-review.md"],
+      "minAssetTier": "T05",
+      "prototypeVariants": {
+        "v1_pre_mold": {
+          "label": "V1 起版前评审",
+          "maturityRange": ["M1", "M2", "M3", "M4"],
+          "requiredAssetTiers": ["T04", "T05"],
+          "focus": "3A/3B 工程图、Phase A 白模叠图、6 视角 Cycles 精渲、L0 几何审计、克重 BOM 与工厂 CAD 边界"
+        },
+        "v2_sample_return": {
+          "label": "V2 样品回版评审",
+          "maturityRange": ["M5", "M6", "M7"],
+          "requiredAssetTiers": ["T05", "T08"],
+          "focus": "蜡模/银版/首版实物实测克重偏差、佩戴试戴复核、问题整改对比、BENCH_APPROVED 闭环与开胶模量产放行"
+        }
+      },
+      "suggestedSlideRange": [10, 18],
+      "requiredCoreFields": ["collectionTitle", "techPack", "auditReport", "sixAngleRenders"]
+    },
+    {
+      "order": 5,
+      "deckId": "vi-packaging-marketing",
+      "filename": "05-品牌体验与上市推广方案.pptx",
+      "zhTitle": "05-品牌体验与上市推广方案",
+      "enKicker": "BRAND EXPERIENCE & GO-TO-MARKET",
+      "deckStyleKind": "brand_showcase",
+      "defaultPreset": "quiet-luxury-lookbook",
+      "viOverrideMode": "require_frozen_s7",
+      "triggerStages": ["05", "06"],
+      "milestoneTrigger": "阶段 05+06 冻结完成",
+      "requiredBriefStatus": "LOCKED-S5",
+      "requiredStageDocs": [
+        "05-vi-packaging/05-vi-packaging.md",
+        "05-vi-packaging/packaging/packaging-spec.json",
+        "06-marketing/06-marketing-promotion.md"
+      ],
+      "minAssetTier": "T06",
+      "suggestedSlideRange": [10, 18],
+      "requiredCoreFields": ["collectionTitle", "viSystem", "packagingSpec", "marketingCopy"]
+    },
+    {
+      "order": 6,
+      "deckId": "master-proposal",
+      "filename": "06-系列研发与商业上市总方案.pptx",
+      "zhTitle": "06-系列研发与商业上市总方案",
+      "enKicker": "COLLECTION R&D & LAUNCH MASTER PROPOSAL",
+      "deckStyleKind": "master_convergence",
+      "defaultPreset": "quiet-luxury-lookbook",
+      "viOverrideMode": "if_frozen",
+      "triggerStages": ["01", "02", "03", "04", "05", "06"],
+      "milestoneTrigger": "全案 01–06 全绿终结",
+      "requiredBriefStatus": "LOCKED-S6",
+      "requiredStageDocs": [
+        "01-market-research/01-market-research.md",
+        "02-product-planning/02-product-planning.md",
+        "02-product-planning/bom-budget.json",
+        "03-design/03-product-design.md",
+        "04-3d-cad/04-prototyping-review.md",
+        "05-vi-packaging/05-vi-packaging.md",
+        "05-vi-packaging/packaging/packaging-spec.json",
+        "06-marketing/06-marketing-promotion.md"
+      ],
+      "minAssetTier": "T05",
+      "suggestedSlideRange": [14, 24],
+      "requiredCoreFields": ["collectionTitle", "positioning", "bomFinancials", "techPack", "viSystem"],
+      "masterChapters": [
+        {"code": "OPENING", "title": "开篇摘要", "ownedTopics": ["executive_summary", "key_decisions"]},
+        {"code": "01", "title": "01研发目标", "ownedTopics": ["rd_charter", "kpi_targets", "budget_timeline"]},
+        {"code": "02", "title": "02市场分析", "ownedTopics": ["market_scope", "gold_sensitivity", "competitors", "jtbd_social", "ip_clearance"]},
+        {"code": "03", "title": "03研发方向", "ownedTopics": ["positioning_declaration", "visual_philosophy", "fixed_variable_dna"]},
+        {"code": "04", "title": "04产品设计", "ownedTopics": ["family_matrix", "hero_sku_design", "ortho_3ab", "setting_ergonomics"]},
+        {"code": "05", "title": "05商品规划", "ownedTopics": ["sku_pyramid", "launch_waves", "bom_economics", "moq_bep"]},
+        {"code": "06", "title": "06工艺验证", "ownedTopics": ["six_angle_3d", "macro_audit", "maturity_m1_m7", "factory_cad_boundary"]},
+        {"code": "07", "title": "07VI包装终端", "ownedTopics": ["vi_palette_fonts", "packaging_spec", "gb_hallmark", "retail_display"]},
+        {"code": "08", "title": "08上市推广", "ownedTopics": ["brand_story", "ad_law_zero_hit", "new_media_schedule", "pr_press_kit"]},
+        {"code": "09", "title": "09实施计划与决策", "ownedTopics": ["milestone_roadmap", "risk_and_unlock_ledger", "deliverables_signoff"]},
+        {"code": "CLOSING", "title": "封底", "ownedTopics": ["final_approval"]}
+      ],
+      "singleOwnershipDedup": {
+        "rd_charter": "01",
+        "competitors": "02",
+        "ip_clearance": "02",
+        "visual_philosophy": "03",
+        "family_matrix": "04",
+        "bom_economics": "05",
+        "factory_cad_boundary": "06",
+        "gb_hallmark": "07",
+        "ad_law_zero_hit": "08",
+        "risk_and_unlock_ledger": "09"
+      },
+      "masterExclusionRules": [
+        "1. 原始调研网页抓取流水与未清洗社媒评论全文",
+        "2. 过程审计日志、脚本 stdout/stderr 与命令回显",
+        "3. 已被否决的简笔画、旧草图与历史废弃方案",
+        "4. Phase A 白模迭代中间截图与过程修改记录",
+        "5. 比例误差 >25% 或 Hard Mask 失败的打回重绘 AI 图",
+        "6. 通用国标/工艺底库逐条抄录全文（仅留本案实测与例外）",
+        "7. 未解锁宣称正文（[NEED_UNLOCK] 详情严禁占主画面）",
+        "8. 重复出现的多版本 BOM 与未签字历史价格草稿",
+        "9. 存量接盘只读仓杂乱旧图与已决冲突过程争论流水",
+        "10. 无信息增量的凑页过渡页、空白占位页与内部元文本"
+      ]
+    }
+  ],
+  "legacyDeckAliases": {
+    "design-3d-proposal": "3d-prototyping",
+    "packaging-marketing": "vi-packaging-marketing",
+    "collection-vi": "vi-packaging-marketing"
+  },
+  "legacyDeliverableSetMap": {
+    "01-市场调研报告.pptx": ["market-research"],
+    "02-设计与起版提案.pptx": ["product-planning", "product-design", "3d-prototyping"],
+    "03-包装与推广方案.pptx": ["vi-packaging-marketing"],
+    "04-系列研发总方案.pptx": ["master-proposal"]
+  }
+}

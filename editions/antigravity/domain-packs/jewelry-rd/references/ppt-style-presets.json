@@ -35,11 +35,32 @@
     },
     "deckTypeDefaults": {
       "market-research": "executive-consulting",
+      "product-planning": "executive-consulting",
+      "product-design": "quiet-luxury-lookbook",
+      "3d-prototyping": "executive-consulting",
+      "vi-packaging-marketing": "quiet-luxury-lookbook",
+      "master-proposal": "quiet-luxury-lookbook",
       "design-3d-proposal": "quiet-luxury-lookbook",
       "packaging-marketing": "quiet-luxury-lookbook",
-      "collection-vi": "quiet-luxury-lookbook",
-      "master-proposal": "quiet-luxury-lookbook"
+      "collection-vi": "quiet-luxury-lookbook"
     }
+  },
+  "layoutGeometry": {
+    "headerKickerTopIn": 0.65,
+    "headerKickerHeightIn": 0.28,
+    "headerTitleTopIn": 0.96,
+    "headerTitleHeightIn": 0.64,
+    "contentTopIn": 1.74,
+    "contentBottomMaxIn": 6.64,
+    "pageNumTopIn": 6.68,
+    "pageNumHeightIn": 0.26,
+    "tableMinRowHeightIn": 0.46,
+    "tableMaxHeightIn": 4.05,
+    "tableNotesGapIn": 0.20,
+    "cardInnerPadXIn": 0.26,
+    "cardInnerPadYIn": 0.22,
+    "overlapToleranceIn": 0.055,
+    "textOverflowSlackRatio": 1.12
   },
   "typographyScalePt": {
     "coverTitle": [38, 46],
@@ -129,7 +150,7 @@
         "tone": ["静奢", "老钱", "极简", "建筑感", "留白", "画册", "日常佩戴", "克制"],
         "negative": ["多巴胺", "霓虹", "夜店", "重金属"]
       },
-      "deckTypePrior": ["packaging-marketing", "collection-vi"],
+      "deckTypePrior": ["product-design", "vi-packaging-marketing", "packaging-marketing", "collection-vi"],
       "palette": {
         "bg": "#FAF8F4",
         "surface": "#F0ECE3",
@@ -243,7 +264,7 @@
         "tone": ["理性", "数据驱动", "管理层", "商业决策", "投资汇报", "复盘", "渠道扣点"],
         "negative": ["纯艺术展", "暗黑戏剧"]
       },
-      "deckTypePrior": ["market-research"],
+      "deckTypePrior": ["market-research", "product-planning", "3d-prototyping"],
       "palette": {
         "bg": "#FFFFFF",
         "surface": "#F4F5F7",

@@ -1,33 +1,31 @@
-# 珠宝汇报 PPT 版式配方与中文排版硬指标
+# 珠宝汇报 PPT 蓝图、版式配方与中文排版硬指标
 
-本规范服务 [07-deck-composer](../skills/07-deck-composer/SKILL.md)，与 [ppt-style-presets.json](ppt-style-presets.json) 共同构成出片与 QA 唯一基线。
+本规范服务 [07-deck-composer](../skills/07-deck-composer/SKILL.md)，与机器可读蓝图 SSOT [ppt-deck-blueprints.json](ppt-deck-blueprints.json) 及 [ppt-style-presets.json](ppt-style-presets.json) 共同构成出片与 QA 唯一基线（详细字段与去重表以 JSON 为准）。
 
-## 1. 里程碑萃取解耦与四类珠宝 PPT 标准页型配方矩阵
+## 1. 六份正式汇报 PPT 体系（显式兼容旧 4 份别名）
 
-内容生产（01–06 写透详版 MD + 分类存图/模型/视频）与视觉排版严格解耦；仅在 4 大收尾里程碑触发萃取出片：`阶段 01 完 → 01-市场调研报告.pptx`、`阶段 02+03+04 完 → 02-设计与起版提案.pptx`、`阶段 05+06 完 → 03-包装与推广方案.pptx`、`全案终结 → 04-系列研发总方案.pptx`。相邻页面严禁连续重复完全相同的版式（`maxConsecutiveSameLayout = 1`）；所有数字须溯源至 `COLLECTION_BRIEF.md` 与 `FACTORY_TECH_PACK.json`，缺口标 `[UNKNOWN]`，严禁编造。
+内容生产（01–06 正式底稿与分类资产）与视觉排版严格解耦；按真实产品家族与 SKU 数量动态增减页数（超 7 行自动续表，不适用模块直接省略，**严禁凑页**），相邻页面禁重复版式（`maxConsecutiveSameLayout = 1`）。
 
-| Deck 类型（`--deck-type`） | 建议页数 | 标准页序与页型配方 | 绑定数据源 |
-|---|---:|---|---|
-| `market-research`<br>01-市场调研报告 | 10–14 | P01 封面 → P02 研发目标任务书（销量/利润/预算/周期）→ P03 赛道与渠道定界 → P04 基准金价与 ±15% 敏感度 → P05–06 5 竞品「材质×克重×价带」对比表 → P07 自有资源与能力分析 → P08 3 客群 JTBD 画像卡 → P09 社媒意图词（含采样日期/分母）→ P10 双路径 TAM/SAM/SOM → P11 外观维权禁区清零表 → P12 拍板与下阶段契约 | `COLLECTION_BRIEF.md` §1–§2 + `01-market-research/` |
-| `design-3d-proposal`<br>02-设计与起版提案 | 12–16 | P01 封面（Hero 3/4 主图）→ P02 研发方向与系列固定/变化规则 → P03 产品规划（主推/辅助/促销与分批上市计划）→ P04 产品设计效果图、打样清单与镶嵌门禁 → P05 毫米级三视图与表面分区 → P06 **6 视角 Blender 棚拍总览**（1 主 5 辅栅格）→ P07 **仰视底托 + 微距镶口双拼审计页** → P08 几何审计卡（水密/分层壁厚/爪径/间隙）→ P09 体积克重与 BOM 毛利核验 → P10 佩戴人体工学红线 → P11 Blender 与工厂 CAD 边界声明 → P12 起版签字节点 | `COLLECTION_BRIEF.md` §3–§6 + `FACTORY_TECH_PACK.json` + `03-design/` + `04-3d-cad/` |
-| `packaging-marketing`（兼容别名 `collection-vi`）<br>03-包装与推广方案 | 10–16 | P01 封面（系列 VI 主底色）→ P02 视觉哲学、中英文名称及释义 → P03 色板系统（HEX/RGB/CMYK/Pantone）与字阶样板 → P04 包装建议、结构公差（`+2~5mm`/`冠高+4mm`）、防氧化内衬与成本清单（`<=6%`）→ P05 国标印记与挂牌合规（GB 11887 + GB/T 16552）→ P06 终端平柜摆位 / 立柜分层 / 橱窗陈列效果图 → P07 主叙事故事文案与广告法零禁词复核 → P08 新媒体内容排期（小红书/抖音/视频号/公众号）→ P09 公关活动执行方案与媒体资料包 → P10 包装打样与宣发排期签字 | `COLLECTION_BRIEF.md` §5, §7, §8 + `05-vi-packaging/` + `06-marketing/` |
-| `master-proposal`<br>04-系列研发总方案 | 16–22 | P01 封面 → P02 1→7 标准研发模块总览 → 篇章 1 研发任务书、市场研究与自有能力（3 页）→ 篇章 2 产品规划（主推/辅助/促销、分批上市与 BOM 毛利）（3 页）→ 篇章 3 固定/变化设计基因、效果图与打样清单（2 页）→ 篇章 4 6 视角 3D 棚拍、微距审计与工厂边界（3 页）→ 篇章 5 专属 VI、防氧化包装、成本清单与国标印记（3 页）→ 篇章 6 中英文命名故事、终端陈列、新媒体排期、公关资料包与广告法合规（3 页）→ 末页里程碑与决策签字 | `COLLECTION_BRIEF.md` §1–§8 + `FACTORY_TECH_PACK.json` + 全流程终稿 |
+| `--deck-type`（兼容别名） | 正式交付文件名与类型 | 触发阶段与核心约束 | 绑定正式底稿与结构化数据 |
+|---|---|---|---|
+| `market-research` | `01-市场洞察与研发立项方案.pptx`（S1 商业决策型） | `LOCKED-S1`；实采竞品、当日基准金价与外观禁区 | `BRIEF §1–§2` + `01-market-research/01-market-research.md` |
+| `product-planning` | `02-系列商品规划与商业可行性方案.pptx`（S2 商业决策型） | `LOCKED-S2`；SKU 金字塔、上市波次与 BOM 对账 | `BRIEF §3–§4` + `02-product-planning/{02-product-planning.md,bom-budget.json}` |
+| `product-design` | `03-系列创意与产品设计方案.pptx`（S3 品牌展示型） | `LOCKED-S3`；按真实产品家族展开「主视觉→全款矩阵→主推款→工艺细节→佩戴→套系」 | `BRIEF §5` + `03-design/03-product-design.md` + `03-design/<sku>/` |
+| `3d-prototyping`（别名 `design-3d-proposal`） | `04-产品工程与起版评审方案.pptx`（S4 商业决策型） | `LOCKED-S4`；**V1 起版前评审 / V2 样品回版评审双态** + 7 级工程成熟度（`M1–M7`）+ 6 视角与微距审计 | `BRIEF §6` + `04-3d-cad/04-prototyping-review.md` + `FACTORY_TECH_PACK.json` + `audit.json` |
+| `vi-packaging-marketing`（别名 `packaging-marketing` / `collection-vi`） | `05-品牌体验与上市推广方案.pptx`（S5+S6 品牌展示型） | `LOCKED-S5/S6`；§7 冻结且明示中英文字体后启用 `L2_VI_OVERRIDE` | `BRIEF §5,§7,§8` + `05-vi-packaging/{05-vi-packaging.md,packaging/packaging-spec.json}` + `06-marketing/06-marketing-promotion.md` |
+| `master-proposal` | `06-系列研发与商业上市总方案.pptx`（九章全案收敛） | `LOCKED-S6`；严格按 `开篇摘要→01研发目标→02市场分析→03研发方向→04产品设计→05商品规划→06工艺验证→07VI包装终端→08上市推广→09实施计划与决策→封底` 编排，执行唯一归属去重与 10 类过程噪音剔除 | 全量冻结 `BRIEF §1–§8` + 6 阶段正式底稿 + `bom-budget.json` + `FACTORY_TECH_PACK.json` + `packaging-spec.json` |
 
-## 2. 画布、中文字号阶梯与防溢出硬指标
+> 旧 4 份交付名（`01-市场调研报告.pptx` / `02-设计与起版提案.pptx` / `03-包装与推广方案.pptx` / `04-系列研发总方案.pptx`）仅通过 `legacyDeliverableSetMap` 向后兼容映射保留。
 
-- **固定 16:9 画布**：`13.333" × 7.5"`（对应 `1920 × 1080`）；安全边距 `上 0.65" / 下 0.55" / 左 0.75" / 右 0.75"`；右下角极简纯数字页码 `10pt`（封面省略）。
-- **双字体显式锁定**：每个文本 Run 必须同时写入 `<a:ea>`（中文字体）与 `<a:latin>`（英文字体），杜绝 PowerPoint 跨端中文回退乱码。
-- **字号阶梯与行距**：封面主标 `38–46pt`（`1.15×`）；章节大号 `64–84pt`；内页结论标题（Action Title，硬上限 `<=18` 汉字）`24–28pt`；眉题 `11–12pt`；小节卡片标题 `16–18pt`；正文 `13–14pt`（**禁整段加粗、禁居中对齐**，行距 `1.38×–1.48×`）；KPI 大数字 `40–52pt`；表格 `11–12pt`；注释/来源 `9.5–10.5pt`（最低不可 `<9.5pt`）。
-- **MD 萃取三不搬与信息密度硬上限**：① 过程审计日志/脚本回显严禁上正文页（仅结论与 `[NEED_UNLOCK]` 入 Speaker Notes）；② 长段落严禁照搬，单页强制压缩为「**结论型标题 `<=18` 字 + `3–4` 条短要点（每条 `<=25` 字）**」或对比表/KPI 卡；③ 画册页单页汉字 `<= 90`、留白 `>= 45%`；汇报页单页汉字 `<= 180`、留白 `>= 35%`。进 `style-preview.html` 锁版前须同步产出 `deck-outline.md` 与 `deck-plan.json`；超限拆页，禁缩字硬塞。
+## 2. 固定汇报摘要段、10 级素材真实性与 3 种出片状态
 
-## 3. 6 视角 Blender 棚拍图版与 BOM/竞品表格规范
+- **正式底稿固定 5 段**：全部 6 阶段正式 `.md` 底稿须包含 `## 汇报结论`、`## 关键数据`、`## 精选素材`、`## 待决策项`、`## 证据来源`，供 `jewelry_deck_plan.py` 确定性解析并写入每页 `provenance`；缺数据在 `draft` 标 `[UNKNOWN]`，`final` 直接阻断，严禁硬编码假数或假全绿。
+- **10 级中文素材真实性分级（`T01`–`T10`）**：`T01 市场参考图` / `T02 灵感参考图` / `T03 设计母图` / `T04 工程三视图` / `T05 3D 精渲` / `T06 AI 应用效果图` / `T07 包装陈列模拟图` / `T08 样品实拍` / `T09 正式商品实拍` / `T10 视频成片`。
+- **3 种出片状态**：`内部评审版`（`--mode draft`，允许 `[UNKNOWN]` 与留白框，`deliveryReady=false`）/ `正式提案版`（`--mode final`）/ `最终批准版`（`--mode final` + 全案冻结 + 独立 `style-preview.lock.json` SHA-256 核验通过，`deliveryReady=true`）。
 
-1. **6 视角图版铁律**：
-   - 置入图片前须读取源图真实像素宽高，按 `contain` 等比缩放，纵横比误差 `> 3%` 由 `jewelry_deck_qa.py` 阻断；
-   - `design-3d-proposal` 与 `master-proposal` 必含「6 视角棚拍总览（`01_hero_3q` 左侧主视 + `02..06` 右侧规整网格）」及「`05_bottom_gallery` 仰视底托 + `06_macro_setting` 微距镶口双拼标注页」；
-   - 浅底预设对白/灰底图加 `0.5pt` 极细边框（`hairline`）；暗调预设（`noir-haute-joaillerie`）与黑底棚拍无缝融底。
-2. **BOM / 竞品表格铁律**：
-   - 单表 `<= 8 列 × 7 行`（超出按核心款/附属款分页），禁止复杂多级合并表头；
-   - 文本左对齐，克重/尺寸/价格/毛利率数值右对齐并统一精度（`3.56g`、`0.90mm`、`¥7,800`、`68.5%`）；
-   - 仅保留 `0.5pt` 水平极细分隔线，去除所有竖向重网格线；毛利逼近红线或 `[UNKNOWN]` 用强调色温和提示。
-3. **廉价 AI 模板装饰黑名单**：严禁标题下彩色短横线、紫白渐变、重投影/发光字、居中长正文、促销圆章贴纸与 Emoji 替代专业编号。
+## 3. 画布、中文字号阶梯、MD 萃取三不搬与防溢出硬指标
+
+- **固定 16:9 画布与安全边距**（由 `ppt-style-presets.json` 统一下发至规划器/构建器/QA）：`13.333" × 7.5"`（`1920×1080`），安全边距 `上 0.65" / 下 0.55" / 左 0.75" / 右 0.75"`，所有页眉、页码与 6 视角网格均严守安全区；每个文本 Run 同时写入 `<a:ea>` 与 `<a:latin>` 双字体。
+- **字号与密度**：封面 `32–42pt`；内页结论标题 `24pt`（`<=18` 汉字）；正文 `12.5–14pt`（禁整段加粗/居中，行距 `1.38×–1.48×`）；表格 `10.5–11pt`（单表 `<= 8 列 × 7 数据行`，数值右对齐）；注释 `>= 9.5pt`。
+- **MD 萃取三不搬与语义保护**：① 过程审计日志/命令回显严禁上正文页；② 长段压缩为结论标题 `<=18` 字 + `3–4` 条短要点（每条 `<=25` 字），压缩严禁截断金额/尺寸/否定词/风险限定语；③ 含 `[NEED_UNLOCK]` 或 `[UNVERIFIED_NEEDS_BENCH_TEST]` 的未证宣称**严禁剥离标签上正文**，必须整句沉淀至 Speaker Notes 与 `deck-outline.md` 备注栏。
+- **图版与反 AI 装饰铁律**：图片按源图宽高 `contain/cover` 等比置入（畸变 `>3%` 阻断），`final` 模式禁缺图静默画留白框；严禁标题下彩色横线、紫白渐变、重投影、促销贴纸与 Emoji 编号。

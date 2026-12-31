@@ -27,11 +27,11 @@ description: "SHIP jewelry-rd 阶段 6：珠宝系列发售主叙事、详情页
    - 培育钻、合成/处理宝石与电镀工艺**必须如实明示**，严禁模糊伪装为天然矿产或纯金；
    - 商业带货/挂链/合作达人内容须注明「广告」并按平台规则报备（蒲公英/星图/互选）。
 2. **声明证据化与解锁路径（防虚构）**：凡出现克重、克拉、色级净度（D-E/VVS）、证书机构（NGTC/GIA/IGI）或工时数据，必须与 `COLLECTION_BRIEF.md` 及 `FACTORY_TECH_PACK.json` 100% 一致；无证据支持的宣称一律拒写并输出 `[NEED_UNLOCK: 需提供对应证书/实测报告解锁]`。
-3. **高保真视觉锁版与 360° 硬禁令**：AI 推广视觉严守 [high-fidelity-media-lock.md](../../references/high-fidelity-media-lock.md)——Nano Banana 3 负责 Hard Mask 场景图与 1:1 素模占位佩戴图、GPT Image 2.5/2.6 负责精修海报与 `flare` 草稿、Veo 3.1 仅做首尾帧 + `<=3` 参考图微动；**严禁使用 AI 视频模型生成珠宝 360° 翻转旋转**（须用阶段 4 Blender 真 3D 轨道视频），佩戴/场景图须过 `jewelry_media_audit.py`（黑区保真与 `<=25%` 比例红线）。
+3. **能力契约视觉锁版与 360° 硬禁令**：AI 推广视觉严守 [high-fidelity-media-lock.md](../../references/high-fidelity-media-lock.md) 能力契约（不硬绑定单一商业模型或付费 API）：固定机位场景图须过带 Hard Mask 的局部重绘（流式 RGBA Alpha 防消失 + 局部块保真）、佩戴图须带 `03_anatomy_scale_proxy.png` 过 `<=25%` 比例与人工核对、氛围微动仅允许首尾帧 + `<=3` 参考图；**严禁使用 AI 视频模型生成珠宝 360° 翻转旋转**（须用阶段 4 Blender 真 3D 轨道视频），人工网页生图统一落盘 `<job-id>/` 任务包经 `--scan-jobs` 审核。
 4. **人工终审门禁**：未经人类最终审定与当次授权，严禁自动对外发布任何社媒或广告投放。
 
 ## 验证与交接
-- 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 06 --copy 06-marketing-promotion.md` 与 `python3 -B scripts/jewelry_media_audit.py --project-root <collection-project-root> --json`（交付前一键核验目录卫生、`DELIVERABLES/` 4 出口与 3A/3B 产物）。
-- 产物落盘 `06-marketing/{copy_and_pr,wearing_shots,scene_shots,videos}/`，终稿同步归集至 `DELIVERABLES/03-给品牌与宣发包/` 与 `DELIVERABLES/04-视觉与视频资产包/`（见 [project-layout.md](../../references/project-layout.md)）。
+- 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 06 --copy 06-marketing-promotion.md --copy-context public_copy`（正式对外文案阻断任何残留 `[NEED_UNLOCK]`）与 `python3 -B scripts/jewelry_media_audit.py --project-root <collection-project-root> --formal-deliverables --brief COLLECTION_BRIEF.md --scan-jobs <collection-project-root> --json`（一键核验目录卫生、四大正式交付包、任务包状态机与 3A/3B 产物）。
+- 正式底稿落盘 `06-marketing/06-marketing-promotion.md`（附固定 5 段汇报摘要），分类资产落盘 `06-marketing/{copy_and_pr,wearing_shots,scene_shots,videos}/`，终稿归集至 `DELIVERABLES/03-给品牌与宣发包/` 与 `DELIVERABLES/04-视觉与视频资产包/`（见 [project-layout.md](../../references/project-layout.md)）。
 - 刷新 [HANDOFF.md](../../templates/HANDOFF.md) 登记 6 阶段全绿结项与归档清单。
-- 可选出片：调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「03-包装与推广方案」（`--deck-type packaging-marketing`，兼容别名 `collection-vi`）及 6 阶段全绿后的「04-系列研发总方案」（`--deck-type master-proposal`，自动继承 §7 VI 规范）。
+- 可选出片：调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「05-品牌体验与上市推广方案」（`--deck-type vi-packaging-marketing`，兼容别名 `packaging-marketing`/`collection-vi`）及 6 阶段全绿后的「06-系列研发与商业上市总方案」（`--deck-type master-proposal`，九章收敛且自动继承冻结 §7 VI）。

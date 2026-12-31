@@ -6,16 +6,22 @@ in offline CI / `run_evals.py` environments without Blender or ffmpeg installed.
 Modes:
   1. `--check-env`: Read-only probe for local Blender, ffmpeg, and ffprobe binaries/versions.
   2. `--emit-blender-snippet`: Prints an original, compile()-clean Blender Python (`bpy`) script
-     implementing 4 aspect ratios (9:16 / 16:9 / 3:4 / 1:1), 4 jewelry studio lighting setups,
-     3 15-second camera motion scripts, and two-stage preview-keyframes vs final-Cycles rendering.
-  3. `--assemble-mp4`: Invokes local `ffmpeg` to mux PNG sequence frames into standard H.264
-     yuv420p MP4; degrades gracefully with exit code 3 and structured JSON if `ffmpeg` is missing.
-  4. `--run-live`: Attempts in-process `bpy` execution only inside Blender; degrades gracefully
-     with exit code 3 if `bpy` is unavailable (aligned with blender_jewelry_audit.py).
+     implementing 4 aspect ratios (9:16 / 16:9 / 3:4 / 1:1), 4 jewelry studio lighting setups
+     (black flags hidden from camera via `visible_camera = False`), merged subject bounding box
+     (COL_METAL_CAST + COL_FILIGREE_DECOR + COL_GEMS + visible COL_FINDINGS), 3 15-second camera
+     motion scripts (exact `360.0 * (N - 1) / N` loop angle & macro peak keyframe), and isolated
+     preview/final output directories.
+  3. `--assemble-mp4`: Validates strict contiguous 1..N PNG sequence frames (blocks `kf_*.png`
+     pollution, gaps, empty frames, and accidental overwrite unless `--overwrite`) before invoking
+     local `ffmpeg` to mux standard H.264 yuv420p MP4; degrades gracefully with exit code 3 if
+     `ffmpeg` is missing.
+  4. `--run-live`: Executes real in-process `bpy` rendering when inside Blender and verifies output
+     frames; degrades gracefully with exit code 3 if `bpy` is unavailable.
 """
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -68,9 +74,9 @@ LIGHTING_PRESETS: dict[str, dict] = {
 }
 
 CAMERA_SCRIPTS: dict[str, str] = {
-    "orbit-360": "经典 360° 匀速环绕（首尾无缝循环）",
-    "hero-macro-push": "45° 英雄起幅 + 微距镶口推镜 + 缓拉收尾",
-    "dual-beat-tilt": "双节拍俯仰展示（前 7.5s 15° 低仰环绕 + 后 7.5s 55° 俯视环绕）",
+    "orbit-360": "经典 360° 匀速环绕（精确 360*(N-1)/N 首尾无缝循环）",
+    "hero-macro-push": "45° 英雄起幅 + 微距最近距离/最大焦距峰值推镜 + 缓拉收尾",
+    "dual-beat-tilt": "双节拍俯仰展示（前 50% 15° 低仰环绕 + 后 50% 55° 俯视环绕）",
 }
 
 DEFAULT_MAC_BLENDER = Path("/Applications/Blender.app/Contents/MacOS/Blender")
@@ -130,6 +136,12 @@ def detect_media_env() -> dict:
     }
 
 
+def _tier_output_subdir(out_dir: Path, tier: str, keyframes_only: bool) -> Path:
+    if tier == "preview" and keyframes_only:
+        return out_dir / "preview" / "keyframes"
+    return out_dir / tier
+
+
 def emit_blender_snippet(
     aspect: str = "9:16",
     lighting: str = "quiet-luxury-softbox",
@@ -170,9 +182,12 @@ MID_FRAME = {mid_frame}
 KEYFRAMES_ONLY = {bool(keyframes_only)}
 SAMPLES = {eff_samples}
 OUT_DIR = Path({out_dir!r}).expanduser().resolve()
+TIER_OUT_DIR = OUT_DIR / ("preview/keyframes" if (RENDER_TIER == "preview" and KEYFRAMES_ONLY) else RENDER_TIER)
 TARGET_COL_NAME = {target_collection!r}
+SUBJECT_COLLECTIONS = (TARGET_COL_NAME, "COL_METAL_CAST", "COL_HOLLOW_SKELETON", "COL_FILIGREE_DECOR", "COL_GEMS")
+FINDINGS_COLLECTION = "COL_FINDINGS"
 
-OUT_DIR.mkdir(parents=True, exist_ok=True)
+TIER_OUT_DIR.mkdir(parents=True, exist_ok=True)
 scene = bpy.context.scene
 scene.unit_settings.system = "METRIC"
 scene.unit_settings.scale_length = 0.001
@@ -229,8 +244,24 @@ def get_or_create_collection(name):
     return col
 
 def compute_subject_center_and_radius():
-    target_col = bpy.data.collections.get(TARGET_COL_NAME)
-    objs = [o for o in (target_col.objects if target_col else scene.objects) if o.type == "MESH"]
+    objs = []
+    seen = set()
+    for cname in SUBJECT_COLLECTIONS:
+        col = bpy.data.collections.get(cname)
+        if col is None:
+            continue
+        for o in col.objects:
+            if o.type == "MESH" and o.name not in seen:
+                seen.add(o.name)
+                objs.append(o)
+    fcol = bpy.data.collections.get(FINDINGS_COLLECTION)
+    if fcol is not None:
+        for o in fcol.objects:
+            if o.type == "MESH" and o.name not in seen and (not o.hide_render) and (not o.hide_viewport):
+                seen.add(o.name)
+                objs.append(o)
+    if not objs:
+        objs = [o for o in scene.objects if o.type == "MESH" and not o.name.startswith("REEL_")]
     if not objs:
         return Vector((0.0, 0.0, 0.0)), 12.0
     bpy.context.view_layer.update()
@@ -298,6 +329,11 @@ def setup_studio_lighting(studio_col, center, radius):
             flag = bpy.context.active_object
             flag.name = fname
             flag.rotation_euler = (math.radians(90.0), 0.0, math.radians(sign * 78.0))
+            flag.visible_camera = False
+            try:
+                flag.cycles_visibility.camera = False
+            except Exception:
+                pass
             for c in list(flag.users_collection):
                 c.objects.unlink(flag)
             studio_col.objects.link(flag)
@@ -334,6 +370,7 @@ def setup_camera_rig(studio_col, center, radius):
 
     base_dist = radius * (4.2 if ASPECT in ("9:16", "3:4") else 3.4)
     pivot.rotation_mode = "XYZ"
+    end_yaw_deg = 360.0 * (TOTAL_FRAMES - 1) / float(TOTAL_FRAMES)
 
     def _set_cam_pose(frame, yaw_deg, pitch_deg, dist_mult, lens_mm):
         rad_p = math.radians(pitch_deg)
@@ -347,22 +384,24 @@ def setup_camera_rig(studio_col, center, radius):
 
     if CAMERA_SCRIPT == "orbit-360":
         _set_cam_pose(1, 0.0, 22.0, 1.0, 65.0)
-        _set_cam_pose(TOTAL_FRAMES, 359.2, 22.0, 1.0, 65.0)
+        _set_cam_pose(TOTAL_FRAMES, end_yaw_deg, 22.0, 1.0, 65.0)
         if pivot.animation_data and pivot.animation_data.action:
             for fc in pivot.animation_data.action.fcurves:
                 for kp in fc.keyframe_points:
                     kp.interpolation = "LINEAR"
     elif CAMERA_SCRIPT == "hero-macro-push":
         f1 = max(2, int(round(TOTAL_FRAMES * 0.33)))
-        f2 = max(f1 + 1, int(round(TOTAL_FRAMES * 0.73)))
+        f_macro_peak = max(f1 + 1, MID_FRAME)
+        f2 = max(f_macro_peak + 1, int(round(TOTAL_FRAMES * 0.73)))
         _set_cam_pose(1, -35.0, 24.0, 1.05, 60.0)
-        _set_cam_pose(f1, 15.0, 22.0, 0.98, 65.0)
-        _set_cam_pose(f2, 42.0, 18.0, 0.58, 85.0)
+        _set_cam_pose(f1, 12.0, 22.0, 0.95, 68.0)
+        _set_cam_pose(f_macro_peak, 32.0, 18.0, 0.50, 95.0)
+        _set_cam_pose(f2, 46.0, 18.0, 0.54, 92.0)
         _set_cam_pose(TOTAL_FRAMES, -20.0, 25.0, 1.02, 62.0)
     else:  # dual-beat-tilt
         _set_cam_pose(1, 0.0, 15.0, 1.0, 65.0)
         _set_cam_pose(MID_FRAME, 180.0, 15.0, 1.0, 65.0)
-        _set_cam_pose(TOTAL_FRAMES, 359.2, 55.0, 1.04, 62.0)
+        _set_cam_pose(TOTAL_FRAMES, end_yaw_deg, 55.0, 1.04, 62.0)
 
     return pivot, cam_obj
 
@@ -376,15 +415,97 @@ if KEYFRAMES_ONLY:
     keyframe_map = [(1, "kf_00s.png"), (MID_FRAME, "kf_07_5s.png"), (TOTAL_FRAMES, "kf_15s.png")]
     for fno, fname in keyframe_map:
         scene.frame_set(fno)
-        scene.render.filepath = str(OUT_DIR / fname)
+        scene.render.filepath = str(TIER_OUT_DIR / fname)
         bpy.ops.render.render(write_still=True)
 else:
-    scene.render.filepath = str(OUT_DIR / "frame_")
+    scene.render.filepath = str(TIER_OUT_DIR / "frame_")
     bpy.ops.render.render(animation=True)
 '''
 
 
-def assemble_mp4(frames_dir: Path, out_mp4: Path, fps: int = 30, crf: int = 18, pattern: str = "frame_%04d.png") -> tuple[int, dict]:
+def _pattern_to_regex(pattern: str) -> re.Pattern[str]:
+    """Convert printf-style frame pattern (e.g. `frame_%04d.png`) into an anchored regex."""
+    m = re.search(r"%(?:0?(\d+))?d", pattern)
+    if not m:
+        raise ValueError(f"序列帧命名模式缺少整数占位符（如 frame_%04d.png）：{pattern}")
+    width_str = m.group(1)
+    prefix = re.escape(pattern[: m.start()])
+    suffix = re.escape(pattern[m.end() :])
+    digits_pat = rf"(\d{{{int(width_str)}}})" if width_str else r"(\d+)"
+    return re.compile(rf"^{prefix}{digits_pat}{suffix}$")
+
+
+def validate_sequence_frames(
+    frames_dir: Path,
+    pattern: str = "frame_%04d.png",
+    expected_frames: int | None = None,
+) -> tuple[list[str], list[Path]]:
+    errors: list[str] = []
+    if not frames_dir.is_dir():
+        return [f"[FRAMES_DIR_MISSING] 序列帧目录不存在：{frames_dir}"], []
+
+    kf_polluted = sorted(p.name for p in frames_dir.glob("kf_*.png") if p.is_file())
+    if kf_polluted:
+        errors.append(
+            f"[FRAMES_KEYFRAME_MIXED] 序列帧目录混入关键帧预览图（严禁与序列帧混放，请隔离到 preview/keyframes/）：{', '.join(kf_polluted[:5])}"
+        )
+
+    try:
+        pat_re = _pattern_to_regex(pattern)
+    except ValueError as exc:
+        return [f"[FRAMES_PATTERN_INVALID] {exc}"], []
+
+    matched: list[tuple[int, Path]] = []
+    empty_files: list[str] = []
+    for p in sorted(frames_dir.iterdir()):
+        if not p.is_file():
+            continue
+        m = pat_re.match(p.name)
+        if not m:
+            continue
+        if p.stat().st_size <= 0:
+            empty_files.append(p.name)
+            continue
+        matched.append((int(m.group(1)), p))
+
+    if empty_files:
+        errors.append(f"[FRAMES_EMPTY_FILE] 检出 0 字节损坏序列帧：{', '.join(empty_files[:5])}")
+
+    if not matched:
+        errors.append(f"[FRAMES_EMPTY] 序列帧目录未找到匹配 {pattern} 的有效非空 PNG：{frames_dir}")
+        return errors, []
+
+    matched.sort(key=lambda item: item[0])
+    indices = [idx for idx, _ in matched]
+    if len(set(indices)) != len(indices):
+        errors.append("[FRAMES_DUPLICATE_INDEX] 序列帧存在重复帧号")
+    if indices[0] != 1:
+        errors.append(f"[FRAMES_START_NOT_ONE] 序列帧起始帧号必须为 1（当前起始帧号：{indices[0]}）")
+    else:
+        max_idx = indices[-1]
+        idx_set = set(indices)
+        missing = [i for i in range(1, max_idx + 1) if i not in idx_set]
+        if missing:
+            sample = ", ".join(str(x) for x in missing[:8])
+            errors.append(f"[FRAMES_SEQUENCE_GAP] 序列帧存在 {len(missing)} 处缺帧（样例帧号：{sample}）")
+
+    if expected_frames is not None and len(matched) != int(expected_frames):
+        errors.append(
+            f"[FRAMES_COUNT_MISMATCH] 序列帧数量 {len(matched)} 与预期 {int(expected_frames)} 帧不一致"
+        )
+
+    return errors, [p for _, p in matched]
+
+
+def assemble_mp4(
+    frames_dir: Path,
+    out_mp4: Path,
+    fps: int = 30,
+    crf: int = 18,
+    pattern: str = "frame_%04d.png",
+    overwrite: bool = False,
+    expected_frames: int | None = None,
+) -> tuple[int, dict]:
     env = detect_media_env()
     if not env["ffmpegAvailable"]:
         return 3, {
@@ -396,18 +517,21 @@ def assemble_mp4(frames_dir: Path, out_mp4: Path, fps: int = 30, crf: int = 18, 
             "message": "未检测到本机 ffmpeg，无法将 PNG 序列帧封装为 MP4；已保留原始序列帧目录。",
         }
 
-    if not frames_dir.is_dir():
-        return 1, {"passed": False, "errors": [f"[FRAMES_DIR_MISSING] 序列帧目录不存在：{frames_dir}"]}
-
-    png_files = sorted(p for p in frames_dir.glob("*.png") if p.is_file() and p.stat().st_size > 0)
-    if not png_files:
-        return 1, {"passed": False, "errors": [f"[FRAMES_EMPTY] 序列帧目录无有效 PNG 文件：{frames_dir}"]}
+    frame_errors, png_files = validate_sequence_frames(
+        frames_dir, pattern=pattern, expected_frames=expected_frames
+    )
+    if out_mp4.exists() and not overwrite:
+        frame_errors.append(
+            f"[OUTPUT_EXISTS_NO_OVERWRITE] 目标视频已存在，默认拒绝覆盖（请传 --overwrite 显式允许）：{out_mp4}"
+        )
+    if frame_errors:
+        return 1, {"passed": False, "errors": frame_errors}
 
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     input_spec = str(frames_dir / pattern)
     cmd = [
         str(env["ffmpegPath"]),
-        "-y",
+        "-y" if overwrite else "-n",
         "-framerate", str(int(fps)),
         "-i", input_spec,
         "-c:v", "libx264",
@@ -450,7 +574,37 @@ def run_live_reel(args: argparse.Namespace) -> int:
             print(msg, file=sys.stderr)
         return 3
 
-    print("[INFO] 检测到 Blender 内置 bpy 运行环境，请通过 --emit-blender-snippet 输出并执行渲染脚本。")
+    snippet = emit_blender_snippet(
+        aspect=args.aspect,
+        lighting=args.lighting,
+        camera_script=args.camera_script,
+        tier=args.tier,
+        duration_sec=args.duration_sec,
+        fps=args.fps,
+        keyframes_only=args.keyframes_only,
+        out_dir=args.out_dir,
+        target_collection=args.target_collection,
+        samples=args.samples,
+    )
+    exec(compile(snippet, "<blender-reel-live>", "exec"), {})
+    tier_dir = _tier_output_subdir(Path(args.out_dir).expanduser().resolve(), args.tier, args.keyframes_only)
+    out_pngs = sorted(p for p in tier_dir.glob("*.png") if p.is_file() and p.stat().st_size > 0) if tier_dir.is_dir() else []
+    if not out_pngs:
+        rep = {"passed": False, "errors": [f"[LIVE_RENDER_NO_OUTPUT] live 渲染未产出任何非空 PNG：{tier_dir}"]}
+        print(json.dumps(rep, ensure_ascii=False, indent=2) if args.json else rep["errors"][0], file=sys.stderr)
+        return 1
+    rep = {
+        "passed": True,
+        "status": "RENDERED",
+        "outputDir": str(tier_dir),
+        "renderedFrames": len(out_pngs),
+        "tier": args.tier,
+        "keyframesOnly": bool(args.keyframes_only),
+    }
+    if args.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+    else:
+        print(f"[OK] Blender live 渲染完成：{tier_dir}（{len(out_pngs)} 帧）")
     return 0
 
 
@@ -464,20 +618,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--check-env", action="store_true", help="只读探测本机 Blender / ffmpeg / ffprobe 环境")
     parser.add_argument("--emit-blender-snippet", action="store_true", help="输出可 compile() 的 Blender 15s 轨道/布光/渲染代码")
-    parser.add_argument("--assemble-mp4", action="store_true", help="调用本机 ffmpeg 将 PNG 序列帧封装为 H.264 yuv420p MP4")
-    parser.add_argument("--run-live", action="store_true", help="仅在 Blender 内置 Python 环境中执行（无 bpy 优雅 exit 3）")
+    parser.add_argument("--assemble-mp4", action="store_true", help="校验连续帧并调用本机 ffmpeg 将 PNG 序列帧封装为 H.264 yuv420p MP4")
+    parser.add_argument("--run-live", action="store_true", help="仅在 Blender 内置 Python 环境中执行真实渲染（无 bpy 优雅 exit 3）")
     parser.add_argument("--aspect", choices=list(ASPECT_PRESETS.keys()), default="9:16", help="视频画幅（默认 9:16）")
     parser.add_argument("--lighting", choices=list(LIGHTING_PRESETS.keys()), default="quiet-luxury-softbox", help="珠宝棚拍布光预设")
     parser.add_argument("--camera-script", choices=list(CAMERA_SCRIPTS.keys()), default="orbit-360", help="15 秒运镜剧本")
     parser.add_argument("--tier", choices=["preview", "final"], default="preview", help="渲染档位：preview(EEVEE快看) / final(Cycles精渲)")
-    parser.add_argument("--keyframes-only", action="store_true", help="Phase 1 锁版模式：仅输出 0s / 7.5s / 15s 三张关键帧静图")
+    parser.add_argument("--keyframes-only", action="store_true", help="Phase 1 锁版模式：仅输出 0s / 7.5s / 15s 三张关键帧静图至 preview/keyframes/")
     parser.add_argument("--duration-sec", type=float, default=15.0, help="视频时长（秒，默认 15.0）")
     parser.add_argument("--fps", type=int, default=30, help="帧率（默认 30）")
     parser.add_argument("--samples", type=int, default=None, help="可选覆写渲染采样数")
     parser.add_argument("--target-collection", default="COL_METAL_CAST", help="主体金属集合名（默认 COL_METAL_CAST）")
-    parser.add_argument("--out-dir", default="/tmp/jewelry-video-frames", help="Blender 序列帧输出目录")
+    parser.add_argument("--out-dir", default="/tmp/jewelry-video-frames", help="Blender 序列帧根目录（自动按 preview/final 分目录）")
     parser.add_argument("--frames-dir", type=Path, default=None, help="--assemble-mp4 输入 PNG 序列帧目录")
     parser.add_argument("--out", type=Path, default=None, help="--assemble-mp4 目标 .mp4 路径")
+    parser.add_argument("--overwrite", action="store_true", help="允许 --assemble-mp4 覆盖已存在的目标 .mp4（默认拒绝覆盖）")
+    parser.add_argument("--expected-frames", type=int, default=None, help="可选：校验序列帧总数精确匹配该值")
     parser.add_argument("--crf", type=int, default=18, help="H.264 CRF 质量（默认 18）")
     parser.add_argument("--pattern", default="frame_%04d.png", help="PNG 序列帧命名模式（默认 frame_%%04d.png）")
     parser.add_argument("--json", action="store_true", help="以结构化 JSON 输出")
@@ -524,6 +680,8 @@ def main() -> int:
             fps=args.fps,
             crf=args.crf,
             pattern=args.pattern,
+            overwrite=args.overwrite,
+            expected_frames=args.expected_frames,
         )
         if args.json:
             print(json.dumps(rep, ensure_ascii=False, indent=2))

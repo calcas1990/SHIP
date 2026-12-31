@@ -11,7 +11,7 @@ description: "SHIP jewelry-rd 阶段 3：珠宝系列视觉哲学、母形 DNA �
 - **正向触发**：系列设计哲学宣言、几何/自然母形提炼与款式族谱、主副石切工与镶嵌工艺选型（爪/包/微钉/卡镶/轨道）、佩戴人体工学与毫米级三视图标注、金属表面工艺分区。
 - **负向排除**：软件 UI/UX 交互原型、Figma/SwiftUI 组件、Liquid Glass 材质（归口 SHIP 软件 `06-ux`/`11-polish`）、软件 App 图标或纯广告海报设计。
 - **决策前置**：定母形与 3A/3B 出图前先按 [decision-checkpoints.md](../../references/decision-checkpoints.md) §03 强锁 4 项（老板有无现成标杆 `.blend`/实拍、正面收边形态、背面实心或镂空、实际配石颗数）及工艺稳妥度（已全给或授权直通则 Fast-Pass 回显）。
-- **循证工艺与试版门禁**：表面工艺、3 层微镶极限与 CAD 公差先查 [craft-standards-matrix.json](../../references/craft-standards-matrix.json) 并写明 `evidence_refs`；突破商业门禁或涉未核验细则须标 `[UNVERIFIED_NEEDS_BENCH_TEST]`（见 [evidence-grounding.md](../../references/evidence-grounding.md)）。
+- **循证工艺与试版门禁**：表面工艺、3 层微镶极限与 CAD 公差先查 [craft-standards-matrix.json](../../references/craft-standards-matrix.json) 并写明 `evidence_refs`；突破商业门禁须配结构化 `benchTests[]`（设计评审态 `REVIEW_ONLY`/`BENCH_PENDING` 可过 03，量产发单须 `BENCH_APPROVED`，见 [evidence-grounding.md](../../references/evidence-grounding.md)）。
 
 ## 五步设计骨架（3A 美学母图先行 → 3B 工程叠标）
 1. **立视觉哲学与母形 DNA（先道后器）**：先撰写简炼的系列形态哲学（空间留白、金属体量、棱线/弧面张力、光影节奏），提炼 1–2 个贯通全系列的母形截面或连接扣件，严守克制提纯，不做廉价元素堆砌。
@@ -32,7 +32,7 @@ description: "SHIP jewelry-rd 阶段 3：珠宝系列视觉哲学、母形 DNA �
 5. **人工拍板门禁**：设计稿与工程三视图规格经决策者确认后，移交 [04-3d-prototyping](../04-3d-prototyping/SKILL.md)。
 
 ## 验证与交接
-- 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 03`；若改稿致预估克重或配石颗数偏离阶段 2 基线，立即运行 `python3 -B scripts/jewelry_weight_bom.py --delta-check ...` 复核（变动超 `±10%` 须重算毛利与建议零售价并重签）。
-- 产物按 [project-layout.md](../../references/project-layout.md) 落盘 `03-design/<sku>/{sketches,concept_renders,tech_drawings}/`（废稿移入 `_archive_and_scripts/`）。
+- 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 03 [--tech-pack FACTORY_TECH_PACK.json]`（起版单须填结构化 `productCategory`/`wearClass`/`settingMethod`/`settingStageCode`/`filletRadiusMm` 与爪径）；若改稿致预估克重或配石颗数偏离阶段 2 基线，立即运行 `python3 -B scripts/jewelry_weight_bom.py --delta-check ...` 复核（变动超 `±10%` 须重算毛利与建议零售价并重签）。
+- 正式底稿落盘 `03-design/03-product-design.md`（附固定 5 段汇报摘要），单款产物落盘 `03-design/<sku>/{sketches,concept_renders,tech_drawings}/`（见 [project-layout.md](../../references/project-layout.md)，废稿移入 `_archive_and_scripts/`）。
 - 刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），写明冻结三视图尺寸、配石口径与工艺禁区。
-- 可选出片：设计稿冻结（或阶段 4 补齐 6 视角精图）后，调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「02-设计与起版提案」（`--deck-type design-3d-proposal`）。
+- 可选出片：设计稿冻结后调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「03-系列创意与产品设计方案」（`--deck-type product-design`，按真实产品家族展开）。

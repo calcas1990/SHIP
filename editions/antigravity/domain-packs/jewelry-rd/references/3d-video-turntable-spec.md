@@ -26,9 +26,9 @@
 
 ## 4. 三套 15 秒运镜剧本（`--camera-script`，450 帧 @ 30fps）
 
-1. **`orbit-360`（经典 360° 匀速环绕，默认）**：帧 `1→450` 线性插值匀速环绕 `360°`（末帧收敛至 `359.2°` 实现首尾无缝循环），俯角锁定 `22°`。
-2. **`hero-macro-push`（45° 英雄起幅 + 微距镶口推镜）**：`0–5s (F1–F150)` 45° 缓旋建立整体轮廓 → `5–11s (F151–F330)` 贝塞尔推轨切 `85mm` 微距锁定镶口与主石火彩 → `11–15s (F331–F450)` 缓拉回英雄 3/4 构图收尾。
-3. **`dual-beat-tilt`（双节拍俯仰展示）**：`0–7.5s (F1–F225)` 低角度 `15°` 环绕半圈展示立体冠高与侧面戒臂 → `7.5–15s (F226–F450)` 平滑抬升至 `55°` 俯视完成剩余半圈展示正面母形对称。
+1. **`orbit-360`（经典 360° 匀速环绕，默认）**：帧 `1→N` 线性匀速环绕，末帧角度精确计算为 `360.0 * (N - 1) / N`（450 帧时为 `359.2°`），适配任意时长/帧率并消除首尾重复帧跳动，俯角锁定 `22°`。
+2. **`hero-macro-push`（45° 英雄起幅 + 微距镶口推镜）**：`0–5s` 45° 缓旋建立轮廓 → `5–11s` 推至最近距离/最大焦距微距峰值帧（含 `50%` 中心峰值帧与保持段）锁定镶口火彩 → `11–15s` 缓拉回英雄 3/4 构图收尾。
+3. **`dual-beat-tilt`（双节拍俯仰展示）**：前 `50%` 帧低角度 `15°` 环绕半圈展示冠高与侧面戒臂 → 后 `50%` 帧平滑抬升至 `55°` 俯视并收敛至 `360.0 * (N - 1) / N` 完成母形对称展示。
 
 ## 5. 双渲染档位与强制两段式防返工纪律
 
@@ -38,6 +38,6 @@
 | `final`（精渲合片） | `CYCLES`（Metal GPU 优先 / `AgX Medium High Contrast` / `128–256 samples` + OIDN / `max_bounces=12` / `transmission_bounces=12`） | 全分辨率 450 帧 PNG 序列帧，经 `ffmpeg` 合成终版 `.mp4` |
 
 **⛔ 强制两段式锁版流程（严禁直接盲跑 450 帧精渲）**：
-1. **Phase 1 · 3 关键帧 + 低采预览锁版**：先运行 `blender_video_reel.py --emit-blender-snippet --tier preview --keyframes-only`，输出 `0.0s (F1)`、`7.5s (F225)`、`15.0s (F450)` 三张关键帧静图与低采预览，经决策者确认构图、曝光与运镜起止位。
-2. **Phase 2 · 全量 PNG 序列帧 + `ffmpeg` 合片**：拍板后再切 `--tier final` 输出 `frame_%04d.png`，执行 `blender_video_reel.py --assemble-mp4` 合成 `.mp4`，并经 `jewelry_media_audit.py --video` 复核规格后归档。
-3. **工程纪律延续**：遵循 [blender-mcp-discipline.md](blender-mcp-discipline.md)，严禁调用 `orphans_purge()`，严禁留存 `.blend1`。
+1. **Phase 1 · 3 关键帧 + 低采预览锁版**：先运行 `blender_video_reel.py --emit-blender-snippet --tier preview --keyframes-only`，输出自动隔离至 `<out_dir>/preview/keyframes/`（`0.0s`/`7.5s`/`15.0s` 三关键帧），且主构图包围盒合并 `COL_METAL_CAST + COL_FILIGREE_DECOR + COL_GEMS + 可见 COL_FINDINGS`，黑卡吸光旗板设 `visible_camera = False` 防环绕入镜穿帮。
+2. **Phase 2 · 全量 PNG 序列帧 + `ffmpeg` 合片**：拍板后切 `--tier final` 输出至独立目录 `<out_dir>/final/frame_%04d.png`，执行 `blender_video_reel.py --assemble-mp4`（合片前硬禁混入 `kf_*.png`、强制帧号自 `1` 连续无缺帧且非空、默认拒绝覆盖既有 `.mp4` 须传 `--overwrite`），再经 `jewelry_media_audit.py --video` 复核规格后归档。
+3. **工程纪律延续**：遵循 [blender-mcp-discipline.md](blender-mcp-discipline.md)，严禁调用 `orphans_purge()`，严禁留存 `.blend1`；仅静图项目设 `videoRequired=false` 可跳过 360° 视频。

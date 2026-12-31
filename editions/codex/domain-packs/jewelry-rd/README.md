@@ -12,7 +12,7 @@
 | `04` | [3D 建模与起版](skills/04-3d-prototyping/SKILL.md) | Blender MCP 建模、水密/壁厚/宝石干涉审计、克重核算、分层渲染、15s 视频与锚点 | `blender_jewelry_audit.py` + `blender_video_reel.py` + `jewelry_weight_bom.py` |
 | `05` | [系列 VI 与包装](skills/05-collection-vi-packaging/SKILL.md) | 系列 VI 色板字体、包装公差与防氧化内衬、印后工艺、国标印记挂牌合规 | `jewelry_gate_check.py --stage 05` + `jewelry_media_audit.py` |
 | `06` | [推广宣传](skills/06-marketing-promotion/SKILL.md) | 主叙事与详情页文案、高保真视觉锁版、去 AI 味、中文社媒矩阵、广告法零禁词 | `jewelry_gate_check.py --stage 06` + `jewelry_media_audit.py` |
-| `07`（横向） | [汇报 PPT 出片](skills/07-deck-composer/SKILL.md) | 4 类珠宝汇报两级自动选版、1 页样张锁版、原生 `.pptx` 合成与 L1/L2 质检 | `jewelry_deck_plan.py` + `jewelry_pptx_build.py` + `jewelry_deck_qa.py` |
+| `07`（横向） | [汇报 PPT 出片](skills/07-deck-composer/SKILL.md) | 6 类正式汇报（兼容旧 4 份）两级选版、独立样张锁版、原生 `.pptx` 合成与 L1/L2 质检 | `jewelry_deck_plan.py` + `jewelry_pptx_build.py` + `jewelry_deck_qa.py` |
 
 ## 2. 单一真相源（SSOT）与交接契约
 
@@ -22,9 +22,10 @@
 - **决策前置与循证纪律**：各阶段动工/消耗算力前按 [决策前置协议](references/decision-checkpoints.md) 抛出 2–4 题结构化选择题（已给全答案或授权直通走 Fast-Pass 回显）；工艺标准与极限参数严守 [循证工艺规范](references/evidence-grounding.md) 与 [工艺标准矩阵](references/craft-standards-matrix.json)。
 - **项目目录与存量接盘**：统一按 [项目目录与存量接盘规范](references/project-layout.md) 落盘至 `00..07`、`DELIVERABLES/` 与 `_archive_and_scripts/`，严禁保留 `.blend1`，老项目接盘先只读解包并签原稿冲突前置裁决表。
 
-## 3. 确定性 L0 工具链（`--help` 黑盒先行，零外部依赖）
+## 3. 确定性 L0 工具链（`--help` 黑盒先行，离线与原生边界如实界定）
 
-所有脚本基于 Python 3 标准库实现，无 `bpy` 环境下亦可离线运行：
+- **纯标准库离线能力（零外部依赖）**：全部 8 个脚本的 `--help`、环境探测、规则/BOM/流式 RGBA Hard Mask/正式交付机审、PPT 蓝图规划、`deck-outline.md`/`style-preview.html` 生成、`--dry-run-layouts` 几何自检与 L1 OOXML（含原生表格）静态 QA 均 100% 纯 Python 3 标准库离线运行。
+- **可选本机原生工具（缺失时优雅降级 `exit 3` 或 `degraded: true` 且 `deliveryReady: false`）**：原生 `.pptx` 写出依赖 `python-pptx`（建议 `uv run --python 3.12 --with python-pptx`）；3D 实景审计与渲染依赖本机 `Blender`；视频探针/合片依赖 `ffprobe`/`ffmpeg`；PPT L2 视觉转图依赖 `LibreOffice (soffice)` + `poppler (pdftoppm)`。
 
 ```sh
 python3 -B scripts/jewelry_gate_check.py --help
@@ -37,7 +38,7 @@ python3 -B scripts/jewelry_pptx_build.py --check-env --json
 python3 -B scripts/jewelry_deck_qa.py --help
 ```
 
-- **参考数据表**：[贵金属与宝石物理参数表](references/jewelry-materials.json)、[工程公差与合规规则表](references/engineering-gates.json)、[循证工艺标准矩阵](references/craft-standards-matrix.json)、[循证工艺与参数溯源规范](references/evidence-grounding.md)、[全流程决策前置交互协议](references/decision-checkpoints.md)、[Blender 15 秒 3D 产品视频规范](references/3d-video-turntable-spec.md)、[高保真推广视觉锁定与统一媒体审计规范](references/high-fidelity-media-lock.md)、[PPT 风格预设与路由规则](references/ppt-style-presets.json)、[PPT 版式与中文排版规范](references/ppt-layout-specs.md)、[项目目录与存量接盘规范](references/project-layout.md)。
+- **参考数据表**：[贵金属与宝石物理参数表](references/jewelry-materials.json)、[工程公差与合规规则表](references/engineering-gates.json)、[循证工艺标准矩阵](references/craft-standards-matrix.json)、[循证工艺与参数溯源规范](references/evidence-grounding.md)、[全流程决策前置交互协议](references/decision-checkpoints.md)、[Blender 15 秒 3D 产品视频规范](references/3d-video-turntable-spec.md)、[高保真推广视觉锁定与统一媒体审计规范](references/high-fidelity-media-lock.md)、[PPT 蓝图总控表](references/ppt-deck-blueprints.json)、[PPT 风格预设与路由规则](references/ppt-style-presets.json)、[PPT 版式与中文排版规范](references/ppt-layout-specs.md)、[项目目录与存量接盘规范](references/project-layout.md)。
 - **3D 执行规范**：[Blender MCP 建模与分层渲染纪律](references/blender-mcp-discipline.md)。
 
 ## 4. 防误触发与可选本机技能联动

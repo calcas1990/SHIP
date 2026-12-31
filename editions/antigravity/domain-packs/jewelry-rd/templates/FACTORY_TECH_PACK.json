@@ -4,6 +4,8 @@
   "collectionId": "COL-2026-01",
   "skuCode": "SKU-RG-001",
   "skuName": "系列名-款式名",
+  "productCategory": "ring",
+  "wearClass": "high_impact",
   "version": "R1.0",
   "boundaryNotice": "Blender 概念预检参考模型，工厂须按实测铸造缩水率与工艺标准用 Rhino/MatrixGold/JewelCAD 重建精修起版",
   "evidenceRefs": [
@@ -30,9 +32,15 @@
     "sizeStandard": "HK-12（内径 16.50mm，公差 ±0.08mm）",
     "overallLWH": [19.8, 21.4, 6.2],
     "minWallThickness": 0.90,
+    "wallThicknessByTierMm": {
+      "structural": 0.90,
+      "hollow_skeleton": null,
+      "filigree_decor": null
+    },
     "shankWidthBottom": 1.80,
     "shankThicknessBottom": 1.35,
     "crownHeight": 5.80,
+    "filletRadiusMm": 0.25,
     "comfortFitInnerArc": true
   },
   "weightAndVolume": {
@@ -65,9 +73,12 @@
       "caratEach": 0.50,
       "qty": 1,
       "settingType": "四爪镶（爪径 >=0.85mm）",
+      "settingMethod": "prong",
+      "prongDiameterMm": 0.85,
       "mohsHardness": 10.0,
       "heatSensitive": false,
-      "settingStage": "铸后执模手镶"
+      "settingStage": "铸后执模手镶",
+      "settingStageCode": "post_cast_hand_set"
     }
   ],
   "findingsAndAssembly": [
@@ -77,13 +88,14 @@
       "joinMethod": "N/A"
     }
   ],
+  "benchTests": [],
   "auditChecksPassed": {
-    "manifoldWatertight": true,
-    "normalsOutward": true,
-    "transformsClean": true,
-    "minWallPass": true,
-    "gemClearancePass": true,
-    "weightBudgetPass": true
+    "manifoldWatertight": false,
+    "normalsOutward": false,
+    "transformsClean": false,
+    "minWallPass": false,
+    "gemClearancePass": false,
+    "weightBudgetPass": false
   },
   "attachments": {
     "referenceMesh": "04-3d-cad/SKU-RG-001/stl/SKU-RG-001_ref_mm.stl",

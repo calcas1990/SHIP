@@ -125,13 +125,13 @@
     {
       "id": "EVAL-JWL-06",
       "domain": "jewelry_rd",
-      "title": "jewelry_deck_plan.py 四类珠宝 PPT 大纲配方、防连续重版与零元文本泄露 16:9 样张",
+      "title": "jewelry_deck_plan.py 6 类正式珠宝 PPT 蓝图、零假数、防连续重版与零元文本泄露 16:9 样张",
       "handler": "eval_jwl_ppt_outline_and_preview_gate"
     },
     {
       "id": "EVAL-JWL-07",
       "domain": "jewelry_rd",
-      "title": "jewelry_deck_qa.py 离线 L1 溢出/碰撞/畸变/广告法拦截、缺图留白策略与无依赖优雅降级",
+      "title": "jewelry_deck_qa.py 离线 L1(含原生表格)/锁版SHA-256/final缺图拦截与统一降级输出",
       "handler": "eval_jwl_ppt_qa_and_degradation"
     },
     {
@@ -173,7 +173,7 @@
     {
       "id": "EVAL-JWL-14",
       "domain": "jewelry_rd",
-      "title": "MD萃取三不搬与deck-outline.md、blender_video_reel.py离线降级与34行入口卡",
+      "title": "MD萃取三不搬与NEED_UNLOCK防反转、blender_video_reel.py离线降级与<=40行入口卡",
       "handler": "eval_jwl_md_extraction_video_reel_and_entry"
     },
     {

@@ -21,7 +21,7 @@ description: "SHIP jewelry-rd 阶段 2：珠宝系列产品规划、SKU 金字�
 
 ## 珠宝硬门禁（一票否决项）
 1. **BOM 与毛利红线（脚本强校验）**：
-   - 一口价 K 金/彩宝/培育钻系列目标毛利率一般须 `>= 60%`（或 `COLLECTION_BRIEF.md` 经审批的专属底线）；足金按克/古法系列须显式拆分原料克价、精品工费与渠道扣点且净利为正；
+   - 一口价 K 金/彩宝/培育钻系列（`pricingMode: "fixed_price"`）目标毛利率一般须 `>= 60%` 且必填全部财务成本键（素金/无电镀显式填 `0`，禁缺键虚算 100% 毛利）；足金按克/古法系列（`pricingMode: "gold_by_gram"`）须显式拆分原料克价、零售克价、精品工费与渠道扣点 `channelCommissionRate`（直营填 `0.0`）且单件净利达标；
    - **任一核心 SKU 跌破毛利底线或未设克重上限即 `BLOCKED`**，必须先调减克重/配石/工艺再放行。
 2. **珠宝 6 大规划反模式清零检查（原创清单）**：
    - ① 先画图后算金重导致上市定价脱节；
@@ -34,5 +34,5 @@ description: "SHIP jewelry-rd 阶段 2：珠宝系列产品规划、SKU 金字�
 
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_weight_bom.py --input bom-budget.json` 与 `python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 02`
-- 产物按 [project-layout.md](../../references/project-layout.md) 落盘 `02-product-planning/`，过程草稿隔离至 `_archive_and_scripts/`。
-- 刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），锁定每款净重上限与毛利底线。
+- 正式底稿落盘 `02-product-planning/02-product-planning.md`（附固定 5 段汇报摘要）与 `02-product-planning/bom-budget.json`（见 [project-layout.md](../../references/project-layout.md)），过程草稿隔离至 `_archive_and_scripts/`。
+- 刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），锁定每款净重上限与毛利底线；可选调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「02-系列商品规划与商业可行性方案」（`--deck-type product-planning`）。

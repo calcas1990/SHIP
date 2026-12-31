@@ -31,5 +31,5 @@ description: "SHIP jewelry-rd 阶段 1：珠宝市场调研、竞品材质/克�
 
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 01`
-- 刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），写明冻结定位、基准金价日期、外观禁区与阶段 2 输入契约。
-- 可选出片：如需向决策层汇报，调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「01-市场调研报告」（`--deck-type market-research`）。
+- 正式底稿落盘 `01-market-research/01-market-research.md`（须附固定 5 段汇报摘要：`## 汇报结论`/`## 关键数据`/`## 精选素材`/`## 待决策项`/`## 证据来源`），刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），写明冻结定位、基准金价日期、外观禁区与阶段 2 输入契约。
+- 可选出片：调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「01-市场洞察与研发立项方案」（`--deck-type market-research`）。

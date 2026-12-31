@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """SHIP V1.0 jewelry-rd L0 deterministic stage gate, gemstone/ergonomic/compliance,
-craft evidence grounding & handoff checker.
+packaging spec, craft evidence grounding, ad-law context scan & handoff checker.
 Pure Python 3 standard library; zero external dependencies.
 """
 import argparse
 from datetime import date
 import json
+import math
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 PACK_DIR = Path(__file__).resolve().parents[1]
@@ -17,35 +19,68 @@ CRAFT_MATRIX_PATH = PACK_DIR / "references/craft-standards-matrix.json"
 
 BENCH_TEST_TAG = "[UNVERIFIED_NEEDS_BENCH_TEST]"
 PREFIXED_REF_RE = re.compile(r"^(?:WEB|BENCH):[^\s,;\]）)]+$")
+BENCH_ID_RE = re.compile(r"^BENCH:[^\s,;\]）)]+$")
 REF_TAG_RE = re.compile(r"\[REF:([^\]]+)\]")
 EVIDENCE_LIST_RE = re.compile(r"evidence_refs\s*[:：]\s*\[([^\]]+)\]", re.IGNORECASE)
-EXTREME_PAVE_RE = re.compile(
-    r"(?:(?:0\.[4-7]\d?\s*mm)[^\n]{0,24}(?:微镶|厘石|melee|micro[-\s]?pav[eé])|"
-    r"(?:微镶|厘石|melee|micro[-\s]?pav[eé])[^\n]{0,24}(?:0\.[4-7]\d?\s*mm))",
+NUM_MM_RE = re.compile(
+    r"(?P<op>>=|≥|>|不低于|至少|不少于|高于|大于)?\s*(?P<val>\d+(?:\.\d+)?)\s*(?:mm|毫米)",
     re.IGNORECASE,
 )
-EXTREME_WALL_RE = re.compile(
-    r"(?:(?:0\.[12]\d?\s*mm)[^\n]{0,24}(?:壁厚|电铸|空心|3D硬金|5D硬金)|"
-    r"(?:壁厚|电铸|空心|3D硬金|5D硬金)[^\n]{0,24}(?:0\.[12]\d?\s*mm))",
+EXTREME_WALL_KW_RE = re.compile(r"(?:壁厚|电铸|空心|3D硬金|5D硬金|壳体厚)", re.IGNORECASE)
+HOLLOW_SKELETON_KW_RE = re.compile(r"(?:非承力镂空|镂空骨架|hollow_skeleton)", re.IGNORECASE)
+EXTREME_PAVE_KW_RE = re.compile(r"(?:微镶|厘石|melee|micro[-\s]?pav[eé]|副石径)", re.IGNORECASE)
+EXTREME_PRONG_KW_RE = re.compile(r"(?:微钉|副钉|珠钉|微镶爪|爪径|prong)", re.IGNORECASE)
+MAIN_PRONG_KW_RE = re.compile(r"(?:主石爪|主爪)", re.IGNORECASE)
+NEG_NUMERIC_PROHIBIT_RE = re.compile(r"(?:严禁|禁止|不得|不可|切勿)\s*(?:低于|小于|<)\s*$")
+VALID_PRODUCT_CATEGORIES = ("ring", "earring", "pendant", "bracelet", "necklace", "brooch")
+VALID_WEAR_CLASSES = ("high_impact", "daily", "low_impact")
+VALID_SETTING_METHODS = ("prong", "bezel", "half_bezel", "pave", "channel", "flush", "post_glue")
+VALID_SETTING_STAGE_CODES = ("post_cast_hand_set", "wax_set", "cold_glue_assemble")
+VALID_BENCH_STATUSES = ("REVIEW_ONLY", "BENCH_PENDING", "BENCH_APPROVED")
+NEG_WAX_SPAN_RE = re.compile(
+    r"(?:严禁|禁止|不可|不得|禁用|非|不采用|无需|免|杜绝|不走|避免)[^，,；;。/、\n]{0,8}(?:蜡镶|高温焊?|热镶)",
     re.IGNORECASE,
 )
+POS_WAX_RE = re.compile(r"(?:蜡镶|高温焊|高温烧|高温|热镶)", re.IGNORECASE)
+NEG_PROTECTIVE_SPAN_RE = re.compile(
+    r"(?:非|不|无|未|禁止|严禁)(?:采用|用|做|带|含)?(?:全?包镶|半包|护边|闷镶|轨道|包边)",
+    re.IGNORECASE,
+)
+POS_PROTECTIVE_RE = re.compile(r"(?:全?包镶|半包|护边|闷镶|轨道|包边|粘插|插针|冷粘)", re.IGNORECASE)
+NEG_PRONG_SPAN_RE = re.compile(
+    r"(?:非|不|无|未|禁止|严禁)(?:采用|用|做)?(?:露边|暴露)?(?:高?爪镶?|露爪|微钉)",
+    re.IGNORECASE,
+)
+POS_PRONG_RE = re.compile(r"(?:爪|微钉)", re.IGNORECASE)
 CRAFT_CLAIM_RE = re.compile(
     r"(?:QB/T\s*5793|T/CGA\s*01[79]|T/SZS\s*4033|\b\d{2,3}\s*HV\b)",
     re.IGNORECASE,
 )
 BRIEF_UNFILLED_RE = re.compile(
     r"(?:(?:¥|>=|<=|\s)___+|___+(?:%|件|/g)|\b_{3,}\b|"
-    r"\[(?:系列代号|系列名称|如：|面向谁|小红书/|列明|具名引用)[^\]]*\]|"
-    r"\bYYYY-MM-DD\b)"
+    r"\[(?:系列代号|系列名称|如：|面向谁|小红书/|列明|具名引用|待填|待定|待确认|请填写|\.\.\.)[^\]]*\]|"
+    r"\bYYYY-MM-DD\b|<sku>|PASS\s*/\s*BLOCKED|DRAFT\s*/\s*LOCKED-S1(?:\.\.S6)?|"
+    r"\bnew\s*/\s*takeover\b|\b(?:TODO|TBD)\b)",
+    re.IGNORECASE,
+)
+HANDOFF_UNFILLED_RE = re.compile(
+    r"(?:\[系列代号\]|0[XY]-<[^>]+>|0[XY]-\.\.\.|sha256:x{6,}|\bYYYY-MM-DD\b|"
+    r"X\.XXg|XX%|\[\.\.\.\]|<[sS][kK][uU]>|§\[N\]|\[待[^\]]*\]|___+|\b(?:TBD|TODO)\b)"
 )
 SAFE_RUNTIME_TAG_RE = re.compile(
-    r"\[(?:UNKNOWN|NEED_UNLOCK:[^\]]*|UNVERIFIED_NEEDS_BENCH_TEST|ESTIMATE_NEEDS_FACTORY_QUOTE(?::[^\]]*)?|REF:[^\]]+)\]"
+    r"\[(?:UNKNOWN[^\]]*|NEED_UNLOCK:[^\]]*|UNVERIFIED_NEEDS_BENCH_TEST|"
+    r"ESTIMATE_NEEDS_FACTORY_QUOTE(?::[^\]]*)?|REF:[^\]]+|ASSUMPTION|OPEN_QUESTION)\]"
 )
+NEED_UNLOCK_RE = re.compile(r"\[NEED_UNLOCK(?::[^\]]*)?\]", re.IGNORECASE)
 PRICE_DATE_RE = re.compile(
     r"(?:基准金价[^\n]*?\((\d{4}-\d{2}-\d{2})\)|(?:priceDate|基准金价日期)\s*[:：]\s*`?(\d{4}-\d{2}-\d{2})`?)",
     re.IGNORECASE,
 )
-FROZEN_STATUS_RE = re.compile(r"状态[：:]\s*`?LOCKED-S([2-6])`?", re.IGNORECASE)
+STATUS_LINE_RE = re.compile(r"状态[：:]\s*`?([^`|\n]+)`?")
+LOCKED_EXACT_RE = re.compile(r"^LOCKED-S([1-6])$", re.IGNORECASE)
+PROJECT_MODE_RE = re.compile(r"(?:模式|projectMode)\s*[：:]\s*`?(new|takeover)`?(?:\s|$|\||；|;)", re.IGNORECASE)
+ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+
 STAGE_MAX_BRIEF_SECTION: dict[str, int] = {
     "01": 2,
     "02": 4,
@@ -59,9 +94,33 @@ CONFLICT_SIGNOFF_RE = re.compile(
     re.IGNORECASE,
 )
 CONFLICT_SIGNOFF_PLACEHOLDER_RE = re.compile(
-    r"(?:^$|___+|\bTBD\b|\bTODO\b|待签|待填|YYYY-MM-DD)",
+    r"(?:^$|___+|\bTBD\b|\bTODO\b|\bN/A\b|待签|待填|待定|待确认|^无$|YYYY-MM-DD|\[[^\]]*\])",
     re.IGNORECASE,
 )
+CONFLICT_UNDECIDED_RE = re.compile(
+    r"(?:待定|待确认|待拍板|未定|暂定|\bTBD\b|\bTODO\b)",
+    re.IGNORECASE,
+)
+CONFLICT_NO_CONFLICT_RE = re.compile(
+    r"(?:(?:裁决结论|核查结论|结论|状态)[：:]\s*`?(?:无冲突|无原稿冲突|NO_CONFLICT)`?|"
+    r"\[[xX]\]\s*`?(?:无冲突|无原稿冲突|NO_CONFLICT)`?|\bNO_CONFLICT\b|经核查无(?:原稿)?冲突)",
+    re.IGNORECASE,
+)
+BRIEF_EMPTY_VALUE_RE = re.compile(
+    r"^(?:待填|待定|待确认|未确认|暂无|未定|无|N/A|NA|NONE|TBD|TODO|___+)$",
+    re.IGNORECASE,
+)
+HALLMARK_INVALID_VAL_RE = re.compile(
+    r"(?:待确认|未确认|待定|缺失|暂无|未定|待补|待填|___+|\[[^\]]*\]|\b(?:TBD|TODO|N/A|NA|NONE)\b|^无$)",
+    re.IGNORECASE,
+)
+PLAIN_GOLD_MAIN_STONE_RE = re.compile(
+    r"^(?:NOT_APPLICABLE|无主石|素金|素金无石|无主石[/（(]素金[）)]?|素金[/（(]无主石[）)]?)$",
+    re.IGNORECASE,
+)
+ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]")
+CJK_GAP_RE = re.compile(r"(?<=[\u4e00-\u9fff])[\s\t·•・]+(?=[\u4e00-\u9fff])")
+CLAUSE_SPLIT_RE = re.compile(r"[，。；！？!?;\n]+")
 
 STAGE_BRIEF_ANCHORS: dict[str, list[str]] = {
     "01": ["## 1.", "## 2.", "基准金价", "外观侵权避雷"],
@@ -123,12 +182,11 @@ def extract_markdown_refs(text: str) -> list[str]:
             tok = raw_tok.strip().strip("`\"'")
             if tok:
                 refs.append(tok)
-    # Preserve order while deduplicating
     return list(dict.fromkeys(refs))
 
 
 def parse_first_float(value: object) -> float | None:
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
     if isinstance(value, str):
         m = re.search(r"\d+(?:\.\d+)?", value)
@@ -137,12 +195,99 @@ def parse_first_float(value: object) -> float | None:
     return None
 
 
+def _brief_header_block(text: str) -> str:
+    header_lines: list[str] = []
+    for line in text.splitlines():
+        if re.match(r"^##\s+1\.", line.strip()):
+            break
+        header_lines.append(line)
+    return "\n".join(header_lines)
+
+
+def parse_project_mode(text: str) -> str:
+    """Extract projectMode (`new` | `takeover`) from BRIEF header; defaults to `new` for backward compatibility."""
+    header = _brief_header_block(text or "")
+    for line in header.splitlines():
+        if re.search(r"\bnew\s*/\s*takeover\b", line, re.IGNORECASE):
+            continue
+        m = PROJECT_MODE_RE.search(line)
+        if m:
+            return m.group(1).lower()
+    return "new"
+
+
+def parse_brief_status(text: str) -> tuple[str | None, int | None]:
+    """Parse exact standalone status from BRIEF header; only exact `LOCKED-S1..S6` counts as frozen."""
+    header = _brief_header_block(text or "")
+    m = STATUS_LINE_RE.search(header)
+    if not m:
+        return None, None
+    raw_status = m.group(1).strip().strip("`*")
+    m_lock = LOCKED_EXACT_RE.match(raw_status)
+    if m_lock:
+        return "LOCKED", int(m_lock.group(1))
+    return raw_status or None, None
+
+
+def scan_markdown_extreme_numerics(text: str, limits: dict | None = None) -> tuple[bool, bool, bool, list[dict]]:
+    """Extract numeric mm values near craft keywords and compare against thresholds (replaces rigid regex)."""
+    lim = limits or load_json(GATES_PATH).get("engineeringLimits", {})
+    min_wall = float(lim.get("minWallThicknessMm", 0.80))
+    min_hollow = float(lim.get("minFiligreeWallMm", 0.65))
+    min_main_prong = float(lim.get("minMainProngDiameterMm", 0.80))
+    min_pave_prong = float(lim.get("minPaveProngDiameterMm", 0.55))
+
+    extreme_pave = False
+    extreme_wall = False
+    extreme_prong = False
+    hits: list[dict] = []
+
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if "具名引用 `craft-standards-matrix.json`" in line:
+            continue
+        for clause in re.split(r"[|｜，,。；;！？!?\n]+", line):
+            if not clause.strip():
+                continue
+            for m in NUM_MM_RE.finditer(clause):
+                op = m.group("op") or ""
+                try:
+                    val = float(m.group("val"))
+                except ValueError:
+                    continue
+                if not math.isfinite(val) or val <= 0.0:
+                    continue
+                before = clause[max(0, m.start() - 24) : m.start()]
+                after = clause[m.end() : min(len(clause), m.end() + 20)]
+                if NEG_NUMERIC_PROHIBIT_RE.search(before):
+                    continue
+                window = before + " " + after
+                # Skip positive lower-bound gate declarations like ">= 0.80mm" when threshold itself is safe
+                is_lower_bound = bool(op)
+                if EXTREME_PAVE_KW_RE.search(window) and val < 0.80 and not (is_lower_bound and val >= 0.80):
+                    extreme_pave = True
+                    hits.append({"line": lineno, "kind": "extreme_pave", "valueMm": val, "snippet": clause.strip()[:60]})
+                elif EXTREME_PRONG_KW_RE.search(window):
+                    is_main = bool(MAIN_PRONG_KW_RE.search(window))
+                    thresh = min_main_prong if is_main else min_pave_prong
+                    if val < thresh and not (is_lower_bound and val >= thresh):
+                        extreme_prong = True
+                        hits.append({"line": lineno, "kind": "extreme_prong", "valueMm": val, "snippet": clause.strip()[:60]})
+                elif EXTREME_WALL_KW_RE.search(window):
+                    is_hollow = bool(HOLLOW_SKELETON_KW_RE.search(clause))
+                    thresh = min_hollow if is_hollow else min_wall
+                    if val < thresh and not (is_lower_bound and val >= thresh):
+                        extreme_wall = True
+                        hits.append({"line": lineno, "kind": "extreme_wall", "valueMm": val, "snippet": clause.strip()[:60]})
+    return extreme_pave, extreme_wall, extreme_prong, hits
+
+
 def check_markdown_evidence(
     text: str,
     label: str,
     require_refs: bool,
     valid_ids: set[str],
     bench_ids: set[str],
+    production_approval: bool = False,
 ) -> tuple[list[str], list[str], dict]:
     errs: list[str] = []
     warns: list[str] = []
@@ -153,25 +298,28 @@ def check_markdown_evidence(
     for u in unknown:
         errs.append(f"[EVIDENCE_REF_UNKNOWN] {label} 引用未知或伪造工艺证据 ID：{u}")
 
-    extreme_pave = bool(EXTREME_PAVE_RE.search(text))
-    extreme_wall = bool(EXTREME_WALL_RE.search(text))
+    extreme_pave, extreme_wall, extreme_prong, num_hits = scan_markdown_extreme_numerics(text)
     bench_ref_hits = [r for r in valid_found if r in bench_ids]
     has_bench_sign = any(r.startswith("BENCH:") for r in valid_found)
-    # Ignore the template guidance hint line when checking whether the author explicitly tagged bench test
     non_template_lines = [ln for ln in text.splitlines() if "具名引用 `craft-standards-matrix.json`" not in ln]
     has_bench_tag = BENCH_TEST_TAG in "\n".join(non_template_lines)
 
-    bench_required = extreme_pave or extreme_wall or bool(bench_ref_hits)
-    if extreme_pave or extreme_wall:
-        if not valid_found:
-            errs.append(
-                f"[EVIDENCE_REF_MISSING_FOR_EXTREME] {label} 含极限微镶/极薄壁声明，"
-                "必须具名引用 craft-standards-matrix.json 对应 ID 或 BENCH: 试版记录"
-            )
+    has_extreme_numeric = extreme_pave or extreme_wall or extreme_prong
+    bench_required = has_extreme_numeric or bool(bench_ref_hits)
+    if has_extreme_numeric and not valid_found:
+        errs.append(
+            f"[EVIDENCE_REF_MISSING_FOR_EXTREME] {label} 含极限微镶/微钉/极薄壁声明，"
+            "必须具名引用 craft-standards-matrix.json 对应 ID 或 BENCH: 试版记录"
+        )
     if bench_required and not (has_bench_tag or has_bench_sign):
         errs.append(
             f"[BENCH_TEST_TAG_MISSING] {label} 涉及极限或待试版工艺，但缺少 "
             f"{BENCH_TEST_TAG} 标注或已完成试版的 BENCH:<单号> 引用"
+        )
+    elif bench_required and production_approval and not has_bench_sign:
+        errs.append(
+            f"[BENCH_APPROVAL_REQUIRED_FOR_PRODUCTION] {label} 处于量产批准/工厂发单模式，"
+            "极限工艺仅有评审标注而缺少已完成试版的 BENCH:<单号> 批准凭据"
         )
 
     if require_refs and not valid_found:
@@ -183,12 +331,18 @@ def check_markdown_evidence(
             f"[EVIDENCE_REF_RECOMMENDED] {label} 提及工艺标准号或维氏硬度数值，建议补充 evidence_refs 溯源"
         )
 
+    bench_state = "NOT_REQUIRED"
+    if bench_required:
+        bench_state = "BENCH_APPROVED" if has_bench_sign else ("REVIEW_ONLY" if has_bench_tag else "MISSING")
+
     summary = {
         "foundRefs": valid_found,
         "unknownRefs": unknown,
         "benchTestRequired": bench_required,
         "benchTestTagged": has_bench_tag,
         "benchTestSigned": has_bench_sign,
+        "benchApprovalState": bench_state,
+        "extremeNumericHits": num_hits,
     }
     return errs, warns, summary
 
@@ -211,58 +365,473 @@ def find_brief_placeholders(text: str, stage: str | None) -> list[tuple[int, str
     return hits
 
 
-def check_conflict_decisions(conflict_path: Path) -> tuple[list[str], list[str]]:
+def find_brief_empty_required_fields(text: str, stage: str | None) -> list[tuple[int, str]]:
+    """Detect empty or unfilled values on key bold bullet fields up to the frozen section."""
+    max_sec = STAGE_MAX_BRIEF_SECTION.get(stage or "", 8)
+    current_sec = 0
+    hits: list[tuple[int, str]] = []
+    kv_re = re.compile(r"^\s*[-*]\s*\*\*([^*]+)\*\*\s*[：:]\s*(.*)$")
+    for lineno, line in enumerate(text.splitlines(), 1):
+        m_sec = re.match(r"^##\s+(\d+)\.", line.strip())
+        if m_sec:
+            current_sec = int(m_sec.group(1))
+        if current_sec > max_sec:
+            continue
+        m_kv = kv_re.match(line)
+        if not m_kv:
+            continue
+        key = m_kv.group(1).strip()
+        raw_val = m_kv.group(2).strip()
+        if "待解锁宣称" in key:
+            continue
+        cleaned = SAFE_RUNTIME_TAG_RE.sub(" ", raw_val).strip().strip("`*_")
+        if not cleaned or BRIEF_EMPTY_VALUE_RE.match(cleaned):
+            hits.append((lineno, key))
+    return hits
+
+
+def check_brief_sku_table(text: str, stage: str | None) -> tuple[bool, str | None]:
+    """Check section 4 SKU matrix has at least one real SKU row for stage 02+."""
+    if stage not in ("02", "03", "04", "05", "06"):
+        return True, None
+    lines = text.splitlines()
+    sec4_lines: list[str] = []
+    in_sec4 = False
+    for line in lines:
+        s = line.strip()
+        if re.match(r"^##\s+4\.", s):
+            in_sec4 = True
+            continue
+        if in_sec4 and re.match(r"^##\s+\d+\.", s):
+            break
+        if in_sec4:
+            sec4_lines.append(s)
+
+    if not in_sec4:
+        if stage == "02":
+            return False, "阶段 02 缺少 ## 4. SKU 矩阵与配石材质体系章节"
+        return True, None
+
+    valid_rows = 0
+    for s in sec4_lines:
+        if not s:
+            continue
+        if s.startswith("|"):
+            if re.match(r"^\|[\s:\-|]+\|$", s):
+                continue
+            if "SKU 编号" in s and "品类与角色" in s:
+                continue
+            cells = [c.strip().strip("`") for c in s.strip("|").split("|")]
+            non_empty = [c for c in cells if c and not BRIEF_UNFILLED_RE.search(c) and not BRIEF_EMPTY_VALUE_RE.match(c)]
+            if len(non_empty) >= 2:
+                valid_rows += 1
+        elif re.match(r"^[-*]\s+.+", s):
+            body = re.sub(r"^[-*]\s+", "", s).strip()
+            if body and not BRIEF_UNFILLED_RE.search(body) and not BRIEF_EMPTY_VALUE_RE.match(body):
+                valid_rows += 1
+
+    if valid_rows == 0:
+        return False, f"阶段 {stage} 的 ## 4. SKU 矩阵表无任何有效 SKU 数据行（禁止空表冻结）"
+    return True, None
+
+
+def check_stage05_hallmark(
+    text: str,
+    gates: dict,
+    is_template_mode: bool,
+) -> tuple[list[str], list[str]]:
+    """Verify stage 05 national compliance label 5 elements with value extraction (no naive substring pass)."""
+    errs: list[str] = []
+    warns: list[str] = []
+    req_fields = gates.get("packagingGates", {}).get("requiredComplianceFields", [])
+
+    for field in req_fields:
+        if field not in text:
+            errs.append(f"[COMPLIANCE_LABEL_MISSING] 阶段 5 缺少国标挂牌/印记必填要素：{field}")
+            continue
+
+        # Try extracting concrete value from markdown table row or KV syntax
+        extracted_val: str | None = None
+        tbl_re = re.compile(
+            rf"^\|\s*\**`?{re.escape(field)}(?:标识|号)?(?:\([^)|]*\)|（[^）|]*）)?`?\**\s*\|\s*([^|]+)\|",
+            re.MULTILINE,
+        )
+        m_tbl = tbl_re.search(text)
+        if m_tbl:
+            extracted_val = m_tbl.group(1).strip()
+        else:
+            kv_re = re.compile(
+                rf"{re.escape(field)}(?:标识|号)?(?:\([^)\n]*\)|（[^）\n]*）)?\s*[：:]\s*([^\n|；;]+)"
+            )
+            m_kv = kv_re.search(text)
+            if m_kv:
+                extracted_val = m_kv.group(1).strip()
+
+        if extracted_val is None:
+            if is_template_mode:
+                warns.append(f"[COMPLIANCE_LABEL_TEMPLATE_WARN] 模板模式：要素「{field}」尚未填入具体实测/挂牌值")
+            else:
+                errs.append(
+                    f"[COMPLIANCE_LABEL_UNFILLED] 阶段 5 挂牌要素「{field}」仅出现标题词而未填写具体值（须使用「{field}：<实值>」或表格列明）"
+                )
+            continue
+
+        val_clean = extracted_val.strip().strip("`*_")
+        # Allow plain gold items to explicitly mark main stone as NOT_APPLICABLE / 无主石 / 素金
+        if field == "主石规范名称" and PLAIN_GOLD_MAIN_STONE_RE.match(val_clean):
+            continue
+        if not val_clean or HALLMARK_INVALID_VAL_RE.search(val_clean):
+            if is_template_mode:
+                warns.append(f"[COMPLIANCE_LABEL_TEMPLATE_WARN] 模板模式：要素「{field}」当前为占位/未定值（{val_clean or '空'}）")
+            else:
+                errs.append(
+                    f"[COMPLIANCE_LABEL_UNFILLED] 阶段 5 挂牌要素「{field}」为未填/否定态（{val_clean or '空'}），禁止带待确认/暂无/TBD 冻结"
+                )
+    return errs, warns
+
+
+def _as_finite_float(val: object, field: str, errs: list[str]) -> float | None:
+    if isinstance(val, bool) or val is None:
+        errs.append(f"[PACKAGING_SPEC_INVALID] packagingSpec 字段 {field} 缺失或非合法数值：{val!r}")
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        errs.append(f"[PACKAGING_SPEC_INVALID] packagingSpec 字段 {field} 无法解析为数值：{val!r}")
+        return None
+    if not math.isfinite(f) or f < 0.0:
+        errs.append(f"[PACKAGING_SPEC_INVALID] packagingSpec 字段 {field} 须为有限非负数：{val!r}")
+        return None
+    return f
+
+
+def check_packaging_spec(
+    spec: dict,
+    tech_pack: dict | None,
+    gates: dict,
+    materials: dict,
+) -> tuple[list[str], list[str], dict]:
+    """Validate structured packaging tolerances, printing minimums, anti-tarnish liner & cost ratio."""
+    errs: list[str] = []
+    warns: list[str] = []
+    pg = gates.get("packagingGates", {})
+    min_ins = float(pg.get("minInsertClearanceMm", 2.0))
+    max_ins = float(pg.get("maxInsertClearanceMm", 5.0))
+    min_headroom_add = float(pg.get("minLidCrownHeadroomMm", 4.0))
+    min_foil_h = float(pg.get("minFoilTextHeightMm", 2.2))
+    min_foil_w = float(pg.get("minFoilLineWidthMm", 0.25))
+    min_bleed = float(pg.get("printBleedMm", 3.0))
+    max_pkg_ratio = float(pg.get("maxPackagingCostRatio", 0.06))
+
+    tp = tech_pack or {}
+    tp_dims = tp.get("dimensionsMm") or {}
+    tp_metal = tp.get("metalSpec") or {}
+    tp_bom = tp.get("bomEconomics") or {}
+
+    alloy = spec.get("alloy") or tp_metal.get("alloy") or tp.get("alloy")
+    lwh = spec.get("productOverallLWHMm") or tp_dims.get("overallLWH")
+    crown_h = spec.get("crownHeightMm") if spec.get("crownHeightMm") is not None else tp_dims.get("crownHeight")
+
+    # 1. Insert clearance (+2.0mm..+5.0mm relative to overallLWH)
+    if spec.get("insertClearanceMm") is not None:
+        raw_cl = spec.get("insertClearanceMm")
+        cl_list = raw_cl if isinstance(raw_cl, list) else [raw_cl]
+        for idx, cv in enumerate(cl_list, 1):
+            cf = _as_finite_float(cv, f"insertClearanceMm[{idx}]", errs)
+            if cf is not None and not (min_ins <= cf <= max_ins):
+                errs.append(
+                    f"[PACKAGING_INSERT_CLEARANCE_VIOLATION] 内衬外廓余量 #{idx} 为 {cf:.2f}mm，须在 [{min_ins:.1f}, {max_ins:.1f}]mm 区间"
+                )
+    elif spec.get("insertSlotLWMm") is not None:
+        slot_lw = spec.get("insertSlotLWMm")
+        if not isinstance(slot_lw, list) or len(slot_lw) < 2 or not isinstance(lwh, list) or len(lwh) < 2:
+            errs.append("[PACKAGING_INSERT_CLEARANCE_VIOLATION] 核验 insertSlotLWMm 需提供完整 2 维内衬槽尺寸与产品 overallLWH")
+        else:
+            for axis_lbl, s_val, p_val in (("L", slot_lw[0], lwh[0]), ("W", slot_lw[1], lwh[1])):
+                sf = _as_finite_float(s_val, f"insertSlotLWMm.{axis_lbl}", errs)
+                pf = _as_finite_float(p_val, f"overallLWH.{axis_lbl}", errs)
+                if sf is not None and pf is not None:
+                    diff = sf - pf
+                    if not (min_ins <= diff <= max_ins):
+                        errs.append(
+                            f"[PACKAGING_INSERT_CLEARANCE_VIOLATION] 内衬 {axis_lbl} 轴余量 {diff:.2f}mm（槽 {sf:.2f} - 品 {pf:.2f}），"
+                            f"越出 [{min_ins:.1f}, {max_ins:.1f}]mm 门禁"
+                        )
+    else:
+        errs.append("[PACKAGING_INSERT_CLEARANCE_VIOLATION] packagingSpec 缺少 insertSlotLWMm 或 insertClearanceMm 字段")
+
+    # 2. Lid inner headroom (>= crownHeight + 4.0mm)
+    lid_h = _as_finite_float(spec.get("lidInnerHeadroomMm"), "lidInnerHeadroomMm", errs)
+    crown_f = _as_finite_float(crown_h, "crownHeightMm", errs) if crown_h is not None else None
+    if crown_h is None:
+        errs.append("[PACKAGING_LID_HEADROOM_VIOLATION] 缺少产品冠高 crownHeightMm（可由 --tech-pack 自动继承）")
+    elif lid_h is not None and crown_f is not None:
+        req_lid = crown_f + min_headroom_add
+        if lid_h < req_lid:
+            errs.append(
+                f"[PACKAGING_LID_HEADROOM_VIOLATION] 盒盖内净高 {lid_h:.2f}mm 低于冠高+4.0mm 门禁（{crown_f:.2f}+{min_headroom_add:.1f}={req_lid:.2f}mm）"
+            )
+
+    # 3. Foil stamping minimum text height (>= 2.2mm)
+    foil_h = _as_finite_float(spec.get("foilTextHeightMm"), "foilTextHeightMm", errs)
+    if foil_h is not None and foil_h < min_foil_h:
+        errs.append(f"[PACKAGING_FOIL_TEXT_TOO_SMALL] 烫金最小字高 {foil_h:.2f}mm 低于红线 {min_foil_h:.2f}mm")
+
+    # 4. Foil stamping minimum line width (>= 0.25mm)
+    foil_w = _as_finite_float(spec.get("foilLineWidthMm"), "foilLineWidthMm", errs)
+    if foil_w is not None and foil_w < min_foil_w:
+        errs.append(f"[PACKAGING_FOIL_LINE_TOO_THIN] 烫金最小线宽 {foil_w:.2f}mm 低于红线 {min_foil_w:.2f}mm")
+
+    # 5. Print bleed (>= 3.0mm)
+    bleed = _as_finite_float(spec.get("printBleedMm"), "printBleedMm", errs)
+    if bleed is not None and bleed < min_bleed:
+        errs.append(f"[PACKAGING_BLEED_INSUFFICIENT] 印刷出血 {bleed:.2f}mm 低于红线 {min_bleed:.2f}mm")
+
+    # 6. Anti-tarnish sulfur-free liner for tarnish-sensitive alloys (Ag925 / Au750-RG / Au585)
+    tarnish_sensitive = False
+    metals = materials.get("metals", {})
+    if alloy and alloy in metals:
+        tarnish_sensitive = bool(metals[alloy].get("tarnishSensitive", False))
+    elif alloy:
+        warns.append(f"[PACKAGING_ALLOY_UNKNOWN_WARN] 未知成色 {alloy}，无法自动查表判断氧化敏感性")
+    if tarnish_sensitive:
+        if spec.get("sulfurFreeLiner") is not True:
+            errs.append(
+                f"[PACKAGING_SULFUR_FREE_LINER_REQUIRED] 易氧化材质 {alloy} 强制要求无硫防氧化内衬（sulfurFreeLiner 须为 true）"
+            )
+        if alloy == "Ag925" and spec.get("antiTarnishSealedBag") is not True:
+            warns.append("[PACKAGING_SEALED_BAG_WARN] Ag925 银饰建议同步配置独立密封 PE 防氧化袋（antiTarnishSealedBag: true）")
+
+    # 7. Packaging cost ratio (<= maxPackagingCostRatio, unrounded float comparison)
+    pkg_cost_raw = spec.get("packagingCost") if spec.get("packagingCost") is not None else tp_bom.get("packagingCost")
+    retail_raw = spec.get("retailPrice") if spec.get("retailPrice") is not None else tp_bom.get("retailPrice")
+    pkg_ratio_out = None
+    if pkg_cost_raw is not None and retail_raw is not None:
+        pkg_c = _as_finite_float(pkg_cost_raw, "packagingCost", errs)
+        ret_p = _as_finite_float(retail_raw, "retailPrice", errs)
+        if pkg_c is not None and ret_p is not None:
+            if ret_p <= 0.0:
+                errs.append("[PACKAGING_COST_RATIO_EXCEEDED] retailPrice 必须大于 0 以核验包材占比")
+            else:
+                ratio = pkg_c / ret_p
+                pkg_ratio_out = round(ratio, 4)
+                if ratio > max_pkg_ratio:
+                    errs.append(
+                        f"[PACKAGING_COST_RATIO_EXCEEDED] 包材成本占比 {ratio * 100:.2f}% 超过上限 "
+                        f"{max_pkg_ratio * 100:.2f}%（¥{pkg_c:.2f} / ¥{ret_p:.2f}）"
+                    )
+    else:
+        errs.append("[PACKAGING_COST_RATIO_EXCEEDED] packagingSpec 缺少 packagingCost 或 retailPrice（可由 --tech-pack 自动继承）")
+
+    summary = {
+        "checked": True,
+        "alloy": alloy,
+        "tarnishSensitive": tarnish_sensitive,
+        "sulfurFreeLiner": spec.get("sulfurFreeLiner"),
+        "packagingCostRatio": pkg_ratio_out,
+        "passed": len(errs) == 0,
+    }
+    return errs, warns, summary
+
+
+def check_conflict_decisions(conflict_path: Path) -> tuple[list[str], list[str], dict]:
     errs: list[str] = []
     warns: list[str] = []
     if not conflict_path.is_file():
-        return [f"[CONFLICT_DOC_MISSING] 未找到原稿冲突裁决表：{conflict_path}"], warns
+        return (
+            [f"[CONFLICT_DOC_MISSING] 未找到原稿冲突裁决表：{conflict_path}"],
+            warns,
+            {"status": "MISSING", "decisionEntries": 0},
+        )
 
     text = conflict_path.read_text(encoding="utf-8")
     decision_rows = 0
+    in_conflict_table = False
+    no_conflict_declared = bool(CONFLICT_NO_CONFLICT_RE.search(text))
+
+    # Block state for multi-line bullet conflict items
+    cur_block_id: str | None = None
+    cur_block_line: int = 0
+    cur_block_checked: int = 0
+    cur_block_unchecked: int = 0
+    cur_block_undecided: bool = False
+
+    def flush_block() -> None:
+        nonlocal cur_block_id, cur_block_line, cur_block_checked, cur_block_unchecked, cur_block_undecided, decision_rows
+        if cur_block_id is None:
+            return
+        if cur_block_checked > 0 or cur_block_unchecked > 0 or cur_block_undecided:
+            decision_rows += 1
+            if cur_block_checked >= 2:
+                errs.append(
+                    f"[CONFLICT_AMBIGUOUS] {conflict_path.name} 第 {cur_block_line} 行冲突块 {cur_block_id} 同时勾选多个互斥选项（checked={cur_block_checked}）"
+                )
+            elif cur_block_checked == 0 or cur_block_undecided:
+                errs.append(
+                    f"[CONFLICT_UNRESOLVED] {conflict_path.name} 第 {cur_block_line} 行冲突块 {cur_block_id} 尚未唯一勾选拍板或处于未定态"
+                )
+        cur_block_id = None
+        cur_block_line = 0
+        cur_block_checked = 0
+        cur_block_unchecked = 0
+        cur_block_undecided = False
+
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line:
             continue
+
+        # Table rows
         if line.startswith("|"):
-            # Skip markdown separator and header rows
+            flush_block()
             if re.match(r"^\|[\s:\-|]+\|$", line):
                 continue
-            if "冲突编号" in line and "拍板裁决" in line:
+            if ("冲突编号" in line or "冲突维度" in line) and ("拍板" in line or "裁决" in line):
+                in_conflict_table = True
                 continue
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            first_cell = cells[0].strip("`*") if cells else f"L{lineno}"
+            decision_cell = cells[-1] if cells else line
             checked = len(re.findall(r"\[[xX]\]", line))
             unchecked = len(re.findall(r"\[\s\]", line))
-            if checked == 0 and unchecked == 0:
+            is_no_conflict_row = bool(CONFLICT_NO_CONFLICT_RE.search(line)) and checked <= 1 and unchecked == 0
+            if is_no_conflict_row:
+                no_conflict_declared = True
                 continue
+
+            has_conflict_id = bool(re.match(r"^(?:C|CF)[-_]?\d+$|^#\d+$|^冲突\s*\d+$", first_cell, re.IGNORECASE))
+            if checked == 0 and unchecked == 0 and not (in_conflict_table and (has_conflict_id or CONFLICT_UNDECIDED_RE.search(decision_cell))):
+                continue
+
             decision_rows += 1
-            first_cell = line.split("|")[1].strip().strip("`") if len(line.split("|")) > 2 else f"L{lineno}"
-            if checked == 0 and unchecked > 0:
+            if checked >= 2:
+                errs.append(
+                    f"[CONFLICT_AMBIGUOUS] {conflict_path.name} 第 {lineno} 行冲突项 {first_cell} 同时勾选多个互斥选项（checked={checked}）"
+                )
+            elif checked == 0:
                 errs.append(
                     f"[CONFLICT_UNRESOLVED] {conflict_path.name} 第 {lineno} 行冲突项 {first_cell} 尚未勾选拍板裁决"
                 )
-            elif checked >= 2 and ("/" in line or "二选一" in line):
+            elif CONFLICT_UNDECIDED_RE.search(decision_cell):
                 errs.append(
-                    f"[CONFLICT_AMBIGUOUS] {conflict_path.name} 第 {lineno} 行冲突项 {first_cell} 同时勾选多个互斥选项"
+                    f"[CONFLICT_UNRESOLVED] {conflict_path.name} 第 {lineno} 行冲突项 {first_cell} 裁决列仍含未定态字样"
                 )
-        elif re.match(r"^[-*]\s*\[\s\]", line):
-            decision_rows += 1
-            errs.append(
-                f"[CONFLICT_UNRESOLVED] {conflict_path.name} 第 {lineno} 行存在未勾选裁决项：{line[:40]}"
-            )
+            continue
 
-    signoff_ok = False
-    for m_sig in CONFLICT_SIGNOFF_RE.finditer(text):
-        val = m_sig.group(1).strip().strip("`*_")
-        if val and not CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(val):
-            signoff_ok = True
-            break
-    has_placeholder_date = bool(re.search(r"\bYYYY-MM-DD\b", text))
-    if not signoff_ok or has_placeholder_date:
-        errs.append(
-            f"[CONFLICT_SIGNOFF_MISSING] {conflict_path.name} 缺少有效决策者签字确认或残留占位日期 YYYY-MM-DD"
+        in_conflict_table = False
+
+        # Heading or bullet defining a conflict block
+        m_hdr = re.match(r"^#{2,4}\s*`?((?:C|CF)[-_]?\d+|冲突\s*\d+)`?(?:\b|[\s：:·\-]|$)", line, re.IGNORECASE)
+        if m_hdr:
+            flush_block()
+            cur_block_id = m_hdr.group(1).strip()
+            cur_block_line = lineno
+            if CONFLICT_UNDECIDED_RE.search(line):
+                cur_block_undecided = True
+            continue
+
+        m_blk_bullet = re.match(
+            r"^[-*]\s*(?:\*\*)?`?((?:C|CF)[-_]?\d+|冲突\s*\d+)`?(?:\*\*)?(?:[\s：:·\-].*)?$",
+            line,
+            re.IGNORECASE,
         )
+        if m_blk_bullet and not re.search(r"\[[ xX]\]", line):
+            flush_block()
+            cur_block_id = m_blk_bullet.group(1).strip()
+            cur_block_line = lineno
+            if CONFLICT_UNDECIDED_RE.search(line):
+                cur_block_undecided = True
+            continue
+
+        # Signoff line closes any active bullet block
+        if CONFLICT_SIGNOFF_RE.search(line):
+            flush_block()
+            continue
+
+        # Bullet checkbox line
+        if re.match(r"^[-*]\s*\[[ xX]\]", line):
+            checked = len(re.findall(r"\[[xX]\]", line))
+            unchecked = len(re.findall(r"\[\s\]", line))
+            if checked == 1 and unchecked == 0 and CONFLICT_NO_CONFLICT_RE.search(line) and cur_block_id is None:
+                no_conflict_declared = True
+                continue
+            if checked + unchecked >= 2:
+                # Single-line multi-option bullet item
+                flush_block()
+                decision_rows += 1
+                if checked >= 2:
+                    errs.append(
+                        f"[CONFLICT_AMBIGUOUS] {conflict_path.name} 第 {lineno} 行存在多个互斥选项同时勾选：{line[:48]}"
+                    )
+                elif checked == 0 or CONFLICT_UNDECIDED_RE.search(line):
+                    errs.append(
+                        f"[CONFLICT_UNRESOLVED] {conflict_path.name} 第 {lineno} 行存在未勾选或未定裁决项：{line[:48]}"
+                    )
+            elif cur_block_id is not None:
+                cur_block_checked += checked
+                cur_block_unchecked += unchecked
+                if checked > 0 and CONFLICT_UNDECIDED_RE.search(line):
+                    cur_block_undecided = True
+            else:
+                decision_rows += 1
+                if unchecked > 0 or CONFLICT_UNDECIDED_RE.search(line):
+                    errs.append(
+                        f"[CONFLICT_UNRESOLVED] {conflict_path.name} 第 {lineno} 行存在未勾选或未定裁决项：{line[:48]}"
+                    )
+            continue
+
+        if cur_block_id is not None and re.match(r"^#{1,4}\s+", line):
+            flush_block()
+
+    flush_block()
+
+    # Signoff person & real valid ISO date check
+    signoff_person_ok = False
+    for m_sig in CONFLICT_SIGNOFF_RE.finditer(text):
+        raw_val = m_sig.group(1)
+        # Strip trailing date portion on same line (e.g. "王总 2026-12-30" or "王总 日期：2026-12-30")
+        person_part = re.split(r"(?:日期|Date)\s*[：:]|\b\d{4}-\d{2}-\d{2}\b", raw_val, maxsplit=1, flags=re.IGNORECASE)[0]
+        val = person_part.strip().strip("`*_·|;；,，")
+        if val and not CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(val):
+            signoff_person_ok = True
+            break
+
+    has_placeholder_date = bool(re.search(r"\bYYYY-MM-DD\b", text))
+    iso_dates_raw = ISO_DATE_RE.findall(text)
+    valid_dates: list[str] = []
+    invalid_dates: list[str] = []
+    for ds in iso_dates_raw:
+        try:
+            date.fromisoformat(ds)
+            valid_dates.append(ds)
+        except ValueError:
+            invalid_dates.append(ds)
+
+    if not signoff_person_ok or has_placeholder_date or len(valid_dates) == 0 or len(invalid_dates) > 0:
+        detail = []
+        if not signoff_person_ok:
+            detail.append("缺有效签字人")
+        if has_placeholder_date:
+            detail.append("残留占位日期 YYYY-MM-DD")
+        if invalid_dates:
+            detail.append(f"含非法日期 {','.join(invalid_dates)}")
+        if len(valid_dates) == 0 and not invalid_dates:
+            detail.append("缺少真实签署日期（YYYY-MM-DD）")
+        errs.append(f"[CONFLICT_SIGNOFF_MISSING] {conflict_path.name} 签字确认无效（{'；'.join(detail)}）")
+
+    status = "RESOLVED"
     if decision_rows == 0:
-        warns.append(f"[CONFLICT_DOC_EMPTY_WARN] {conflict_path.name} 未检出复选框裁决条目")
-    return errs, warns
+        if no_conflict_declared:
+            status = "NO_CONFLICT_SIGNED" if len(errs) == 0 else "NO_CONFLICT_UNSIGNED"
+        else:
+            status = "EMPTY_UNRESOLVED"
+            errs.append(
+                f"[CONFLICT_UNRESOLVED] {conflict_path.name} 未检出任何有效冲突裁决条目，且未显式签署「无冲突 / NO_CONFLICT」"
+            )
+    elif len(errs) > 0:
+        status = "BLOCKED"
+
+    return errs, warns, {"status": status, "decisionEntries": decision_rows, "noConflictDeclared": no_conflict_declared}
 
 
 def parse_brief_price_date(text: str) -> date | None:
@@ -291,8 +860,9 @@ def check_price_freshness(
     warns: list[str] = []
     ref_day = date.fromisoformat(as_of_date_str) if as_of_date_str else date.today()
     price_day = parse_brief_price_date(text)
-    frozen_match = FROZEN_STATUS_RE.search(text or "")
-    frozen_exempt = bool(allow_frozen_price or (frozen_match and stage in ("03", "04", "05", "06")))
+    status_kind, frozen_stage_num = parse_brief_status(text)
+    is_truly_frozen = status_kind == "LOCKED" and frozen_stage_num is not None
+    auto_frozen_exempt = is_truly_frozen and frozen_stage_num >= 2 and stage in ("03", "04", "05", "06")
 
     age_days = (ref_day - price_day).days if price_day is not None else None
     summary = {
@@ -300,20 +870,46 @@ def check_price_freshness(
         "priceDate": price_day.isoformat() if price_day else None,
         "ageDays": age_days,
         "maxPriceAgeDays": int(max_price_age_days),
-        "frozenExempt": frozen_exempt,
+        "frozenStatus": f"LOCKED-S{frozen_stage_num}" if is_truly_frozen else status_kind,
+        "frozenExempt": False,
         "status": "OK",
     }
 
-    if frozen_exempt:
+    # 1. Hard-block any future price date regardless of --strict-price-date or --allow-frozen-price
+    if age_days is not None and age_days < 0:
+        summary["status"] = "PRICE_DATE_IN_FUTURE"
+        errs.append(
+            f"[PRICE_DATE_IN_FUTURE] 基准金价日期 {price_day.isoformat()} 晚于评估日 {ref_day.isoformat()}"
+            f"（超前 {-age_days} 天），禁止填写未来金价日期"
+        )
+        return errs, warns, summary
+
+    # 2. Explicit --allow-frozen-price requires standalone LOCKED-S1..S6 (blocks DRAFT or template text)
+    if allow_frozen_price:
+        if not is_truly_frozen:
+            summary["status"] = "FROZEN_PRICE_EXEMPT_INVALID"
+            errs.append(
+                f"[FROZEN_PRICE_EXEMPT_INVALID] 当前 BRIEF 状态为 {status_kind or '未声明'}（非独立 LOCKED-S1..S6 冻结态），"
+                "严禁对 DRAFT 或未冻结模板使用 --allow-frozen-price 豁免金价时效"
+            )
+            return errs, warns, summary
+        summary["frozenExempt"] = True
         summary["status"] = "FROZEN_EXEMPT"
         return errs, warns, summary
+
+    # 3. Auto-exempt downstream frozen stages (LOCKED-S2..S6 in stage 03..06)
+    if auto_frozen_exempt:
+        summary["frozenExempt"] = True
+        summary["status"] = "FROZEN_EXEMPT"
+        return errs, warns, summary
+
     if is_builtin_template and not strict_price_date:
         summary["status"] = "TEMPLATE_EXEMPT"
         return errs, warns, summary
 
-    # Only enforce freshness on opening stages (01/02) or unlocked drafts (no LOCKED-S2..S6)
-    needs_fresh_check = (stage in ("01", "02", None)) or (not frozen_match)
+    needs_fresh_check = (stage in ("01", "02", None)) or (not is_truly_frozen)
     if not needs_fresh_check:
+        summary["frozenExempt"] = True
         summary["status"] = "FROZEN_EXEMPT"
         return errs, warns, summary
 
@@ -348,7 +944,7 @@ def check_brief(
     max_price_age_days: int = 7,
     strict_price_date: bool = False,
     allow_frozen_price: bool = False,
-) -> tuple[list[str], list[str], dict, dict | None]:
+) -> tuple[list[str], list[str], dict, dict | None, str, bool]:
     errs: list[str] = []
     warns: list[str] = []
     empty_sum = {
@@ -359,28 +955,31 @@ def check_brief(
         "benchTestSigned": False,
     }
     if not brief_path.is_file():
-        return [f"[BRIEF_MISSING] 未找到单一真相源文档：{brief_path}"], warns, empty_sum, None
+        return [f"[BRIEF_MISSING] 未找到单一真相源文档：{brief_path}"], warns, empty_sum, None, "new", False
     text = brief_path.read_text(encoding="utf-8")
+    project_mode = parse_project_mode(text)
     if len(text.strip()) < 120:
         errs.append("[BRIEF_TOO_SHORT] COLLECTION_BRIEF.md 内容过短，疑似未填写有效信息")
     if stage and stage in STAGE_BRIEF_ANCHORS:
         for anchor in STAGE_BRIEF_ANCHORS[stage]:
             if anchor not in text:
                 errs.append(f"[BRIEF_STAGE_{stage}_ANCHOR_MISSING] 阶段 {stage} 缺少必填字段锚点：{anchor}")
-    if stage == "05":
-        gates = load_json(GATES_PATH)
-        for req_field in gates.get("packagingGates", {}).get("requiredComplianceFields", []):
-            if req_field not in text:
-                errs.append(f"[COMPLIANCE_LABEL_MISSING] 阶段 5 缺少国标挂牌/印记必填要素：{req_field}")
 
     builtin_tpl = (PACK_DIR / "templates/COLLECTION_BRIEF.md").resolve()
     is_builtin_template = brief_path.resolve() == builtin_tpl
+    is_template_mode = (is_builtin_template or allow_template) and (not strict_placeholders)
+
+    if stage == "05":
+        gates = load_json(GATES_PATH)
+        h_errs, h_warns = check_stage05_hallmark(text, gates, is_template_mode=is_template_mode)
+        errs.extend(h_errs)
+        warns.extend(h_warns)
 
     # 1A progressive unfilled-template guard (exempts builtin template unless --strict-placeholders)
     placeholder_hits = find_brief_placeholders(text, stage)
     if placeholder_hits:
         sample_str = ", ".join(f"L{ln}:{tok}" for ln, tok in placeholder_hits[:4])
-        if strict_placeholders or (not allow_template and not is_builtin_template):
+        if not is_template_mode:
             errs.append(
                 f"[BRIEF_UNFILLED_PLACEHOLDER] {brief_path.name} 在当前/前置冻结段存在 {len(placeholder_hits)} 处未填写模板占位符（{sample_str}）"
             )
@@ -388,6 +987,25 @@ def check_brief(
             warns.append(
                 f"[BRIEF_TEMPLATE_UNFILLED_WARN] {brief_path.name} 含 {len(placeholder_hits)} 处模板占位符（{sample_str}），已按模板模式放行"
             )
+
+    empty_fields = find_brief_empty_required_fields(text, stage)
+    if empty_fields:
+        sample_f = ", ".join(f"L{ln}:{k}" for ln, k in empty_fields[:4])
+        if not is_template_mode:
+            errs.append(
+                f"[BRIEF_REQUIRED_FIELD_EMPTY] {brief_path.name} 在当前/前置冻结段存在 {len(empty_fields)} 处核心必填缺项/空值（{sample_f}）"
+            )
+        else:
+            warns.append(
+                f"[BRIEF_TEMPLATE_UNFILLED_WARN] {brief_path.name} 含 {len(empty_fields)} 处未填核心字段（{sample_f}），已按模板模式放行"
+            )
+
+    sku_ok, sku_msg = check_brief_sku_table(text, stage)
+    if not sku_ok and sku_msg:
+        if not is_template_mode:
+            errs.append(f"[BRIEF_SKU_TABLE_EMPTY] {sku_msg}")
+        else:
+            warns.append(f"[BRIEF_TEMPLATE_UNFILLED_WARN] 模板模式放行：{sku_msg}")
 
     p_errs, p_warns, p_sum = check_price_freshness(
         text,
@@ -406,7 +1024,190 @@ def check_brief(
     )
     errs.extend(ev_errs)
     warns.extend(ev_warns)
-    return errs, warns, ev_sum, p_sum
+    return errs, warns, ev_sum, p_sum, project_mode, is_template_mode
+
+
+def _infer_product_category(tp: dict, errs: list[str]) -> str:
+    raw_cat = tp.get("productCategory")
+    if raw_cat is not None and str(raw_cat).strip() != "":
+        cat = str(raw_cat).strip().lower()
+        if cat not in VALID_PRODUCT_CATEGORIES:
+            errs.append(
+                f"[PRODUCT_CATEGORY_INVALID] 非法 productCategory：{raw_cat!r}"
+                f"（仅支持 {'/'.join(VALID_PRODUCT_CATEGORIES)}）"
+            )
+            return "ring"
+        return cat
+    sku_code = str(tp.get("skuCode", "")).upper()
+    sku_name = str(tp.get("skuName", ""))
+    if re.search(r"(?:^|[-_])(?:RG|RING)(?:$|[-_\d])", sku_code) or "戒" in sku_name:
+        return "ring"
+    if re.search(r"(?:^|[-_])(?:BR|BRACELET|BANGLE)(?:$|[-_\d])", sku_code) or any(k in sku_name for k in ("手链", "手镯")):
+        return "bracelet"
+    if re.search(r"(?:^|[-_])(?:ER|EAR)(?:$|[-_\d])", sku_code) or "耳" in sku_name:
+        return "earring"
+    if re.search(r"(?:^|[-_])(?:PD|PENDANT)(?:$|[-_\d])", sku_code) or "吊坠" in sku_name:
+        return "pendant"
+    if re.search(r"(?:^|[-_])(?:NK|NECKLACE)(?:$|[-_\d])", sku_code) or "项链" in sku_name:
+        return "necklace"
+    if re.search(r"(?:^|[-_])(?:BC|BROOCH)(?:$|[-_\d])", sku_code) or "胸针" in sku_name:
+        return "brooch"
+    return "unknown"
+
+
+def _infer_wear_class(tp: dict, category: str, errs: list[str]) -> str:
+    raw_wc = tp.get("wearClass")
+    if raw_wc is not None and str(raw_wc).strip() != "":
+        wc = str(raw_wc).strip().lower()
+        if wc not in VALID_WEAR_CLASSES:
+            errs.append(f"[WEAR_CLASS_INVALID] 非法 wearClass：{raw_wc!r}（仅支持 {'/'.join(VALID_WEAR_CLASSES)}）")
+            return "high_impact" if category in ("ring", "bracelet") else "daily"
+        return wc
+    return "high_impact" if category in ("ring", "bracelet") else "low_impact"
+
+
+def _parse_wax_setting_text(setting_stage: str) -> bool:
+    for clause in re.split(r"[，,；;。/、\n]+", setting_stage or ""):
+        cleaned = NEG_WAX_SPAN_RE.sub(" ", clause)
+        if POS_WAX_RE.search(cleaned):
+            return True
+    return False
+
+
+def _parse_exposed_prong_text(setting_type: str) -> bool:
+    has_protective = False
+    has_prong = False
+    for clause in re.split(r"[，,；;。/、\n]+", setting_type or ""):
+        c_prot = NEG_PROTECTIVE_SPAN_RE.sub(" ", clause)
+        if POS_PROTECTIVE_RE.search(c_prot):
+            has_protective = True
+        c_prong = NEG_PRONG_SPAN_RE.sub(" ", clause)
+        if POS_PRONG_RE.search(c_prong):
+            has_prong = True
+    return has_prong and not has_protective
+
+
+def _positive_finite(val: object, field: str, errs: list[str], code: str = "TECH_PACK_NUMERIC_INVALID") -> float | None:
+    if isinstance(val, bool) or val is None:
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        errs.append(f"[{code}] 字段 {field} 无法解析为有限数值：{val!r}")
+        return None
+    if not math.isfinite(f) or f <= 0.0:
+        errs.append(f"[{code}] 字段 {field} 须为有限正数：{val!r}")
+        return None
+    return f
+
+
+def _validate_bench_tests(
+    tp: dict,
+    valid_ids: set[str],
+    errs: list[str],
+    as_of_date: str | None = None,
+) -> tuple[bool, bool, str, set[str]]:
+    """Validate structured benchTests[] bindings (SKU + part + process + revision + real signoff)."""
+    sku_code = str(tp.get("skuCode", "")).strip()
+    revision = str(tp.get("version", "")).strip()
+    ref_day = date.fromisoformat(as_of_date) if as_of_date else date.today()
+    raw_bt = tp.get("benchTests")
+
+    has_pending_or_review = False
+    has_approved = False
+    approved_processes: set[str] = set()
+    seen_states: set[str] = set()
+
+    if raw_bt is not None:
+        if not isinstance(raw_bt, list):
+            errs.append("[BENCH_RECORD_INVALID] FACTORY_TECH_PACK.json 的 benchTests 必须为数组")
+        else:
+            for idx, rec in enumerate(raw_bt, 1):
+                if not isinstance(rec, dict):
+                    errs.append(f"[BENCH_RECORD_INVALID] benchTests[{idx}] 必须为对象")
+                    continue
+                status = str(rec.get("status", "")).strip().upper()
+                if status not in VALID_BENCH_STATUSES:
+                    errs.append(
+                        f"[BENCH_RECORD_INVALID] benchTests[{idx}] 状态非法：{status!r}"
+                        f"（仅支持 {'/'.join(VALID_BENCH_STATUSES)}）"
+                    )
+                    continue
+                seen_states.add(status)
+                rec_sku = str(rec.get("skuCode", "")).strip()
+                rec_rev = str(rec.get("revision", "")).strip()
+                rec_part = str(rec.get("partName", "")).strip()
+                rec_proc = str(rec.get("processId", "")).strip()
+                if sku_code and rec_sku and rec_sku != sku_code:
+                    errs.append(
+                        f"[BENCH_RECORD_INVALID] benchTests[{idx}] skuCode={rec_sku} 与起版单 {sku_code} 不一致"
+                    )
+                if revision and rec_rev and rec_rev != revision:
+                    errs.append(
+                        f"[BENCH_RECORD_INVALID] benchTests[{idx}] revision={rec_rev} 与起版单版本 {revision} 不一致"
+                    )
+                if rec_proc and not is_valid_evidence_ref(rec_proc, valid_ids):
+                    errs.append(f"[BENCH_RECORD_INVALID] benchTests[{idx}] 引用未知工艺 processId={rec_proc}")
+
+                if status in ("REVIEW_ONLY", "BENCH_PENDING"):
+                    has_pending_or_review = True
+                elif status == "BENCH_APPROVED":
+                    bench_id = str(rec.get("benchId", "")).strip()
+                    signed_by = str(rec.get("signedBy", "")).strip()
+                    signed_date_raw = str(rec.get("signedDate", "")).strip()
+                    bad_parts: list[str] = []
+                    if not BENCH_ID_RE.match(bench_id):
+                        bad_parts.append(f"benchId 非法({bench_id or '空'})")
+                    if not rec_sku or (sku_code and rec_sku != sku_code):
+                        bad_parts.append("缺少匹配 skuCode")
+                    if not rec_rev or (revision and rec_rev != revision):
+                        bad_parts.append("缺少匹配 revision")
+                    if not rec_part or CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(rec_part):
+                        bad_parts.append("缺少有效 partName")
+                    if not rec_proc:
+                        bad_parts.append("缺少 processId")
+                    if not signed_by or CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(signed_by):
+                        bad_parts.append("缺少有效 signedBy")
+                    if not signed_date_raw or "YYYY-MM-DD" in signed_date_raw:
+                        bad_parts.append("缺少真实 signedDate")
+                    else:
+                        try:
+                            sd = date.fromisoformat(signed_date_raw)
+                            if sd > ref_day:
+                                bad_parts.append(f"signedDate {signed_date_raw} 晚于评估日")
+                        except ValueError:
+                            bad_parts.append(f"signedDate 格式非法({signed_date_raw})")
+                    if bad_parts:
+                        errs.append(
+                            f"[BENCH_RECORD_INVALID] benchTests[{idx}] 声明 BENCH_APPROVED 但凭据无效：{'；'.join(bad_parts)}"
+                        )
+                    else:
+                        has_approved = True
+                        approved_processes.add(rec_proc)
+
+    # Reject placeholder legacy benchTestSignoff strings
+    legacy_signoff = tp.get("benchTestSignoff")
+    if legacy_signoff is not None and str(legacy_signoff).strip() != "":
+        ls = str(legacy_signoff).strip()
+        if CONFLICT_SIGNOFF_PLACEHOLDER_RE.search(ls):
+            errs.append(f"[BENCH_RECORD_INVALID] benchTestSignoff 含占位/未定内容：{ls!r}")
+        elif not raw_bt:
+            has_approved = True
+
+    raw_bt_status = str(tp.get("benchTestStatus", "")).strip().upper()
+    if raw_bt_status in ("REVIEW_ONLY", "BENCH_PENDING", "UNVERIFIED_NEEDS_BENCH_TEST"):
+        has_pending_or_review = True
+        seen_states.add("REVIEW_ONLY" if raw_bt_status == "UNVERIFIED_NEEDS_BENCH_TEST" else raw_bt_status)
+
+    if has_approved and not has_pending_or_review:
+        state_lbl = "BENCH_APPROVED"
+    elif "BENCH_PENDING" in seen_states:
+        state_lbl = "BENCH_PENDING"
+    elif has_pending_or_review:
+        state_lbl = "REVIEW_ONLY"
+    else:
+        state_lbl = "NONE"
+    return has_pending_or_review, has_approved, state_lbl, approved_processes
 
 
 def check_tech_pack_engineering(
@@ -415,7 +1216,9 @@ def check_tech_pack_engineering(
     valid_ids: set[str],
     bench_ids: set[str],
     override_ids: set[str],
-) -> tuple[list[str], list[str], dict]:
+    production_approval: bool = False,
+    as_of_date: str | None = None,
+) -> tuple[list[str], list[str], dict, dict | None]:
     errs: list[str] = []
     warns: list[str] = []
     empty_sum = {
@@ -424,9 +1227,10 @@ def check_tech_pack_engineering(
         "benchTestRequired": False,
         "benchTestTagged": False,
         "benchTestSigned": False,
+        "benchApprovalState": "NOT_REQUIRED",
     }
     if not tp_path.is_file():
-        return [f"[TECH_PACK_MISSING] 未找到起版参数单：{tp_path}"], warns, empty_sum
+        return [f"[TECH_PACK_MISSING] 未找到起版参数单：{tp_path}"], warns, empty_sum, None
     raw_text = tp_path.read_text(encoding="utf-8")
     tp = json.loads(raw_text)
     materials = load_json(MATERIALS_PATH)
@@ -445,79 +1249,255 @@ def check_tech_pack_engineering(
     for u in unknown:
         errs.append(f"[EVIDENCE_REF_UNKNOWN] 起版单引用未知或伪造工艺证据 ID：{u}")
 
-    has_bench_tag = BENCH_TEST_TAG in raw_text or str(tp.get("benchTestStatus", "")).strip() == "UNVERIFIED_NEEDS_BENCH_TEST"
-    has_bench_sign = any(r.startswith("BENCH:") for r in valid_found) or bool(str(tp.get("benchTestSignoff", "")).strip())
+    bt_pending_or_review, bt_approved, bt_state, approved_procs = _validate_bench_tests(
+        tp, valid_ids, errs, as_of_date=as_of_date
+    )
+    has_bench_tag = (
+        BENCH_TEST_TAG in raw_text
+        or bt_pending_or_review
+        or str(tp.get("benchTestStatus", "")).strip() == "UNVERIFIED_NEEDS_BENCH_TEST"
+    )
+    has_legacy_ref_sign = any(r.startswith("BENCH:") for r in valid_found)
+    has_bench_sign = bt_approved or (has_legacy_ref_sign and not tp.get("benchTests"))
     has_electroform_override = "GOLD-ELECTROFORM-3D5D" in valid_found and "GOLD-ELECTROFORM-3D5D" in override_ids
 
     dims = tp.get("dimensionsMm") or {}
     min_wall = dims.get("minWallThickness")
+    min_wall_lim = float(limits["minWallThicknessMm"])
+    min_hollow_lim = float(limits.get("minFiligreeWallMm", 0.65))
+    min_decor_lim = float(limits.get("minFiligreeDecorWallMm", 0.15))
     extreme_wall = False
     if min_wall is None:
-        errs.append(f"[MIN_WALL_VIOLATION] 最小壁厚缺失，低于硬门禁 {limits['minWallThicknessMm']}mm")
+        errs.append(f"[MIN_WALL_VIOLATION] 最小壁厚缺失，低于硬门禁 {min_wall_lim}mm")
     else:
-        min_wall_f = float(min_wall)
-        if min_wall_f < float(limits["minWallThicknessMm"]):
-            if has_electroform_override and min_wall_f >= 0.15:
+        min_wall_f = _positive_finite(min_wall, "dimensionsMm.minWallThickness", errs, "MIN_WALL_VIOLATION")
+        if min_wall_f is not None and min_wall_f + 1e-4 < min_wall_lim:
+            if has_electroform_override and min_wall_f + 1e-4 >= min_decor_lim:
                 extreme_wall = True
             else:
                 errs.append(
-                    f"[MIN_WALL_VIOLATION] 最小壁厚 {min_wall}mm 低于硬门禁 {limits['minWallThicknessMm']}mm"
+                    f"[MIN_WALL_VIOLATION] 最小壁厚 {min_wall}mm 低于硬门禁 {min_wall_lim}mm"
                 )
 
-    sku_code = str(tp.get("skuCode", "")).upper()
-    is_ring = "RG" in sku_code or "RING" in sku_code or "戒" in str(tp.get("skuName", ""))
-    if is_ring:
+    # Align 3-tier wall thicknesses when structured wallThicknessByTierMm is declared
+    tier_walls = dims.get("wallThicknessByTierMm")
+    if isinstance(tier_walls, dict):
+        sw_tier = tier_walls.get("structural")
+        if sw_tier is not None:
+            swf = _positive_finite(sw_tier, "dimensionsMm.wallThicknessByTierMm.structural", errs, "MIN_WALL_VIOLATION")
+            if swf is not None and swf + 1e-4 < min_wall_lim:
+                if has_electroform_override and swf + 1e-4 >= min_decor_lim:
+                    extreme_wall = True
+                else:
+                    errs.append(f"[MIN_WALL_VIOLATION] 承力层壁厚 {sw_tier}mm < {min_wall_lim}mm")
+        hw_tier = tier_walls.get("hollow_skeleton")
+        if hw_tier is not None:
+            hwf = _positive_finite(hw_tier, "dimensionsMm.wallThicknessByTierMm.hollow_skeleton", errs, "HOLLOW_SKELETON_WALL_TOO_THIN")
+            if hwf is not None and hwf + 1e-4 < min_hollow_lim:
+                errs.append(f"[HOLLOW_SKELETON_WALL_TOO_THIN] 镂空骨架层壁厚 {hw_tier}mm < {min_hollow_lim}mm")
+        dw_tier = tier_walls.get("filigree_decor")
+        if dw_tier is not None:
+            dwf = _positive_finite(dw_tier, "dimensionsMm.wallThicknessByTierMm.filigree_decor", errs, "FILIGREE_WALL_TOO_THIN")
+            if dwf is not None and dwf + 1e-4 < min_decor_lim:
+                errs.append(f"[FILIGREE_WALL_TOO_THIN] 细金丝/微装饰层壁厚 {dw_tier}mm < {min_decor_lim}mm")
+
+    category = _infer_product_category(tp, errs)
+    wear_class = _infer_wear_class(tp, category, errs)
+    is_high_impact = category in ("ring", "bracelet") or wear_class == "high_impact"
+
+    # Universal fillet radius check (>= 0.20mm)
+    min_fillet = float(limits.get("minFilletRadiusMm", 0.20))
+    if "filletRadiusMm" in dims and dims.get("filletRadiusMm") is not None:
+        fr = _positive_finite(dims.get("filletRadiusMm"), "dimensionsMm.filletRadiusMm", errs, "FILLET_RADIUS_TOO_SMALL")
+        if fr is not None and fr + 1e-4 < min_fillet:
+            errs.append(f"[FILLET_RADIUS_TOO_SMALL] 贴肤/镂空倒角半径 {fr}mm < 硬门禁 {min_fillet}mm")
+
+    # Ring ergonomic checks
+    if category == "ring":
         sw = dims.get("shankWidthBottom")
         st = dims.get("shankThicknessBottom")
-        if sw is not None and float(sw) < float(limits["minRingShankWidthBottomMm"]):
-            errs.append(f"[RING_SHANK_WIDTH] 戒臂底宽 {sw}mm < {limits['minRingShankWidthBottomMm']}mm")
-        if st is not None and float(st) < float(limits["minRingShankThicknessBottomMm"]):
-            errs.append(f"[RING_SHANK_THICKNESS] 戒臂底厚 {st}mm < {limits['minRingShankThicknessBottomMm']}mm")
+        ch = dims.get("crownHeight")
+        if sw is not None:
+            swf = _positive_finite(sw, "dimensionsMm.shankWidthBottom", errs, "RING_SHANK_WIDTH")
+            if swf is not None and swf + 1e-4 < float(limits["minRingShankWidthBottomMm"]):
+                errs.append(f"[RING_SHANK_WIDTH] 戒臂底宽 {sw}mm < {limits['minRingShankWidthBottomMm']}mm")
+        if st is not None:
+            stf = _positive_finite(st, "dimensionsMm.shankThicknessBottom", errs, "RING_SHANK_THICKNESS")
+            if stf is not None and stf + 1e-4 < float(limits["minRingShankThicknessBottomMm"]):
+                errs.append(f"[RING_SHANK_THICKNESS] 戒臂底厚 {st}mm < {limits['minRingShankThicknessBottomMm']}mm")
+        if ch is not None:
+            chf = _positive_finite(ch, "dimensionsMm.crownHeight", errs, "RING_CROWN_HEIGHT_EXCEEDED")
+            max_ch = float(limits.get("maxDailyRingCrownHeightMm", 7.50))
+            if chf is not None and chf - 1e-4 > max_ch:
+                if wear_class in ("high_impact", "daily"):
+                    errs.append(f"[RING_CROWN_HEIGHT_EXCEEDED] 日常/高磕碰戒指冠高 {ch}mm > 上限 {max_ch}mm（易勾挂磕碰）")
+                else:
+                    warns.append(f"[RING_CROWN_HEIGHT_WARN] 低磕碰礼服戒冠高 {ch}mm > 日常建议 {max_ch}mm，请确认佩戴场景")
+        if dims.get("comfortFitInnerArc") is False:
+            warns.append("[RING_COMFORT_FIT_WARN] 戒指未启用内壁贴肤微弧（comfortFitInnerArc=false），建议确认佩戴舒适度")
+
+    # Earring ergonomic checks (<= 4.5g daily warn; > 6.0g requires large disc clutch or clip-on)
+    if category == "earring":
+        max_ear_w = float(limits.get("maxDailySingleEarringWeightG", 4.50))
+        raw_ear_w = dims.get("singlePieceWeightG")
+        if raw_ear_w is None:
+            raw_ear_w = (tp.get("weightAndVolume") or {}).get("estimatedNetWeightG")
+        if raw_ear_w is not None:
+            ew = _positive_finite(raw_ear_w, "singlePieceWeightG", errs, "EARRING_WEIGHT_INVALID")
+            backing = str(dims.get("earringBacking", tp.get("earringBacking", ""))).strip().lower()
+            has_support = backing in ("large_disc_clutch", "clip_on") or bool(dims.get("hasLargeClutchOrClip", False))
+            if ew is not None:
+                if ew > 6.0 and not has_support:
+                    errs.append(
+                        f"[EARRING_WEIGHT_SUPPORT_REQUIRED] 耳饰单只重 {ew:.2f}g > 6.00g，"
+                        "必须配置大飞碟耳堵（earringBacking=large_disc_clutch）或改耳夹（clip_on）"
+                    )
+                elif ew > max_ear_w:
+                    warns.append(
+                        f"[EARRING_WEIGHT_WARN] 耳饰单只重 {ew:.2f}g 超过日常舒适上限 {max_ear_w:.2f}g，请确认耳垂承重"
+                    )
+        if dims.get("earPostDiameterMm") is not None:
+            epd = _positive_finite(dims.get("earPostDiameterMm"), "dimensionsMm.earPostDiameterMm", errs)
+            if epd is not None and not (0.75 - 1e-4 <= epd <= 0.85 + 1e-4):
+                warns.append(f"[EARRING_POST_SPEC_WARN] 耳针直径 {epd}mm 超出推荐区间 0.75–0.85mm")
+        if dims.get("earPostLengthMm") is not None:
+            epl = _positive_finite(dims.get("earPostLengthMm"), "dimensionsMm.earPostLengthMm", errs)
+            if epl is not None and not (9.5 - 1e-4 <= epl <= 11.0 + 1e-4):
+                warns.append(f"[EARRING_POST_SPEC_WARN] 耳针有效长 {epl}mm 超出推荐区间 9.5–11.0mm")
+
+    # Pendant bail clearance check (>= chainClaspMaxMm + 0.60mm)
+    if category == "pendant":
+        bail_raw = dims.get("bailInnerDiameterMm")
+        clasp_raw = dims.get("chainClaspMaxMm")
+        if bail_raw is not None and clasp_raw is not None:
+            bail_d = _positive_finite(bail_raw, "dimensionsMm.bailInnerDiameterMm", errs, "PENDANT_BAIL_CLEARANCE_VIOLATION")
+            clasp_d = _positive_finite(clasp_raw, "dimensionsMm.chainClaspMaxMm", errs, "PENDANT_BAIL_CLEARANCE_VIOLATION")
+            min_bail_cl = float(limits.get("minPendantBailClearanceMm", 0.60))
+            if bail_d is not None and clasp_d is not None and bail_d + 1e-4 < clasp_d + min_bail_cl:
+                errs.append(
+                    f"[PENDANT_BAIL_CLEARANCE_VIOLATION] 吊坠过链孔内径 {bail_d:.2f}mm 低于链尾扣+余量门禁"
+                    f"（{clasp_d:.2f}+{min_bail_cl:.2f}={clasp_d + min_bail_cl:.2f}mm）"
+                )
 
     gem_db = materials.get("gemstones", {})
+    min_main_prong = float(limits.get("minMainProngDiameterMm", 0.80))
+    min_pave_prong = float(limits.get("minPaveProngDiameterMm", 0.55))
     extreme_pave = False
     for idx, gem in enumerate(tp.get("gemstoneTable") or [], 1):
         gkey = gem.get("speciesKey")
+        role = str(gem.get("role", ""))
         setting_type = str(gem.get("settingType", ""))
         setting_stage = str(gem.get("settingStage", ""))
         mohs = gem.get("mohsHardness")
         heat_sensitive = bool(gem.get("heatSensitive", False))
 
+        # Structured settingMethod & settingStageCode first; negation-aware text fallback for legacy files
+        raw_sm = gem.get("settingMethod")
+        text_exposed_prong = _parse_exposed_prong_text(setting_type)
+        if raw_sm is not None and str(raw_sm).strip() != "":
+            sm = str(raw_sm).strip().lower()
+            if sm not in VALID_SETTING_METHODS:
+                errs.append(f"[GEM_SETTING_METHOD_INVALID] 宝石#{idx} 非法 settingMethod：{raw_sm!r}")
+                is_exposed_prong = text_exposed_prong
+            else:
+                struct_exposed = sm in ("prong", "pave")
+                if setting_type and (struct_exposed != text_exposed_prong):
+                    warns.append(
+                        f"[SETTING_FIELD_TEXT_CONFLICT_WARN] 宝石#{idx} 结构化 settingMethod={sm} 与描述「{setting_type}」冲突"
+                    )
+                is_exposed_prong = struct_exposed or text_exposed_prong
+        else:
+            sm = ""
+            is_exposed_prong = text_exposed_prong
+
+        raw_sc = gem.get("settingStageCode")
+        text_wax_setting = _parse_wax_setting_text(setting_stage)
+        if raw_sc is not None and str(raw_sc).strip() != "":
+            sc = str(raw_sc).strip().lower()
+            if sc not in VALID_SETTING_STAGE_CODES:
+                errs.append(f"[GEM_SETTING_STAGE_INVALID] 宝石#{idx} 非法 settingStageCode：{raw_sc!r}")
+                is_wax_setting = text_wax_setting
+            else:
+                struct_wax = sc == "wax_set"
+                if setting_stage and (struct_wax != text_wax_setting):
+                    warns.append(
+                        f"[SETTING_FIELD_TEXT_CONFLICT_WARN] 宝石#{idx} 结构化 settingStageCode={sc} 与描述「{setting_stage}」冲突"
+                    )
+                is_wax_setting = struct_wax or text_wax_setting
+        else:
+            is_wax_setting = text_wax_setting
+
         size_val = parse_first_float(gem.get("sizeMm"))
         if size_val is not None and size_val < 0.80:
             extreme_pave = True
+
+        # Prong diameter numeric check
+        raw_pd = gem.get("prongDiameterMm")
+        if raw_pd is not None:
+            pd_f = _positive_finite(raw_pd, f"gemstoneTable[{idx}].prongDiameterMm", errs, "MAIN_PRONG_TOO_THIN")
+            if pd_f is not None:
+                if "主石" in role and sm != "pave":
+                    if pd_f + 1e-4 < min_main_prong:
+                        errs.append(f"[MAIN_PRONG_TOO_THIN] 宝石#{idx} 主石爪径 {pd_f}mm < 硬门禁 {min_main_prong}mm")
+                elif pd_f + 1e-4 < min_pave_prong:
+                    extreme_pave = True
 
         if gkey and gkey in gem_db:
             ref = gem_db[gkey]
             mohs = ref["mohs"] if mohs is None else mohs
             heat_sensitive = heat_sensitive or bool(ref["heatSensitive"])
-            if not ref.get("waxSettingAllowed", True) and ("蜡镶" in setting_stage or "高温" in setting_stage):
-                errs.append(f"[GEM_HEAT_VIOLATION] 宝石#{idx}({ref['label']}) 严禁蜡镶或高温焊烧：{setting_stage}")
-            if is_ring and not ref.get("exposedProngRingAllowed", True) and ("爪" in setting_type and "包" not in setting_type):
+            if not ref.get("waxSettingAllowed", True) and is_wax_setting:
+                errs.append(f"[GEM_HEAT_VIOLATION] 宝石#{idx}({ref['label']}) 严禁蜡镶或高温焊烧：{setting_stage or raw_sc}")
+            if is_high_impact and not ref.get("exposedProngRingAllowed", True) and is_exposed_prong:
                 errs.append(
-                    f"[GEM_MOHS_SETTING_VIOLATION] 戒指品类宝石#{idx}({ref['label']}, 莫氏 {mohs}) "
-                    f"严禁露边高爪镶（{setting_type}），须改包镶或护边"
+                    f"[GEM_MOHS_SETTING_VIOLATION] 高磕碰品类({category})宝石#{idx}({ref['label']}, 莫氏 {mohs}) "
+                    f"严禁露边高爪镶（{setting_type or sm}），须改包镶或护边"
                 )
         else:
-            if heat_sensitive and ("蜡镶" in setting_stage or "高温" in setting_stage):
+            if heat_sensitive and is_wax_setting:
                 errs.append(f"[GEM_HEAT_VIOLATION] 热敏宝石#{idx} 严禁蜡镶或高温焊烧")
-            if is_ring and mohs is not None and float(mohs) < 7.0 and ("爪" in setting_type and "包" not in setting_type):
-                errs.append(f"[GEM_MOHS_SETTING_VIOLATION] 戒指品类软宝石#{idx}(莫氏 {mohs}<7.0) 严禁露边高爪镶")
+            if is_high_impact and mohs is not None and float(mohs) < 7.0 and is_exposed_prong:
+                errs.append(f"[GEM_MOHS_SETTING_VIOLATION] 高磕碰品类({category})软宝石#{idx}(莫氏 {mohs}<7.0) 严禁露边高爪镶")
 
     bench_ref_hits = [r for r in valid_found if r in bench_ids]
+    required_extreme_procs: set[str] = set(bench_ref_hits)
+    if extreme_pave:
+        required_extreme_procs.add("PAVE-TIER-L1-EXTREME")
+    if extreme_wall:
+        required_extreme_procs.add("GOLD-ELECTROFORM-3D5D")
     bench_required = extreme_pave or extreme_wall or bool(bench_ref_hits)
 
     if extreme_pave and ("PAVE-TIER-L1-EXTREME" not in valid_found and not has_bench_sign):
         errs.append(
-            "[EVIDENCE_REF_MISSING_FOR_EXTREME] 起版单含 <0.80mm 极限微镶厘石，必须在 evidenceRefs "
+            "[EVIDENCE_REF_MISSING_FOR_EXTREME] 起版单含 <0.80mm 极限微镶厘石或 <0.55mm 微钉，必须在 evidenceRefs "
             "中具名引用 PAVE-TIER-L1-EXTREME 或已完成试版的 BENCH:<单号>"
         )
-    if bench_required and not (has_bench_tag or has_bench_sign):
-        errs.append(
-            f"[BENCH_TEST_TAG_MISSING] 起版单涉及极限或待试版工艺，缺少 {BENCH_TEST_TAG} 标注或 BENCH:<单号> 签字"
-        )
+    if bench_required:
+        if not (has_bench_tag or has_bench_sign):
+            errs.append(
+                f"[BENCH_TEST_TAG_MISSING] 起版单涉及极限或待试版工艺，缺少 {BENCH_TEST_TAG} 标注或 BENCH:<单号> 签字"
+            )
+        elif production_approval:
+            # Production / factory signoff strictly requires BENCH_APPROVED covering triggered processes
+            procs_covered = (not required_extreme_procs) or required_extreme_procs.issubset(approved_procs)
+            if not bt_approved or (tp.get("benchTests") is not None and not procs_covered):
+                missing_p = sorted(required_extreme_procs - approved_procs)
+                errs.append(
+                    "[BENCH_APPROVAL_REQUIRED_FOR_PRODUCTION] 量产批准/工厂发单模式禁止未批试版工艺放行"
+                    f"（当前状态：{bt_state}；缺少已签字 BENCH_APPROVED 覆盖工艺：{', '.join(missing_p) or 'ALL'}）"
+                )
+        elif not bt_approved and has_bench_tag:
+            warns.append(
+                f"[BENCH_STATUS_NOT_PRODUCTION_READY_WARN] 起版单极限工艺当前仅处设计评审/待试版态（{bt_state}），"
+                "阶段 03 评审放行，量产发单（--production-approval / 阶段 04 终签）前须补齐 BENCH_APPROVED 签字"
+            )
+
     if require_refs and not valid_found:
         errs.append("[EVIDENCE_REF_MISSING] 开启 --require-evidence-refs 时，起版单必须提供有效 evidenceRefs")
+
+    final_bench_state = "NOT_REQUIRED"
+    if bench_required:
+        final_bench_state = "BENCH_APPROVED" if bt_approved else (bt_state if bt_state != "NONE" else ("REVIEW_ONLY" if has_bench_tag else "MISSING"))
 
     summary = {
         "foundRefs": valid_found,
@@ -525,11 +1505,126 @@ def check_tech_pack_engineering(
         "benchTestRequired": bench_required,
         "benchTestTagged": has_bench_tag,
         "benchTestSigned": has_bench_sign,
+        "benchApprovalState": final_bench_state,
+        "productCategory": category,
+        "wearClass": wear_class,
     }
-    return errs, warns, summary
+    return errs, warns, summary, tp
 
 
-def check_marketing_copy(copy_path: Path) -> tuple[list[str], list[str]]:
+def _normalize_compliance_views(raw_line: str) -> tuple[str, str]:
+    """Return (nfkc_clean, cjk_compact) to catch zero-width and intra-CJK-space evasion."""
+    norm = ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFKC", raw_line))
+    compact = CJK_GAP_RE.sub("", norm)
+    return norm, compact
+
+
+def _is_meta_compliance_context(clause: str, start: int, end: int, exempt_cfg: dict) -> bool:
+    before = clause[:start]
+    after = clause[end:]
+    pref_pat = exempt_cfg.get("metaCompliancePrefix", "")
+    suff_pat = exempt_cfg.get("metaComplianceSuffix", "")
+    if pref_pat and re.search(pref_pat, before):
+        return True
+    if suff_pat and re.search(suff_pat, after):
+        return True
+    return False
+
+
+def _scan_ad_compliance_line(
+    raw_line: str,
+    loc_label: str,
+    gates: dict,
+    copy_context: str,
+) -> tuple[list[str], list[str]]:
+    errs: list[str] = []
+    warns: list[str] = []
+    exempt_cfg = gates.get("advertisingExemptionPatterns") or {}
+    promo_pat = exempt_cfg.get("legitimatePromo", "")
+    norm_line, compact_line = _normalize_compliance_views(raw_line)
+
+    # Check unresolved [NEED_UNLOCK] tags by context
+    for m_nu in NEED_UNLOCK_RE.finditer(norm_line):
+        if copy_context == "public_copy":
+            errs.append(
+                f"[PUBLIC_COPY_UNRESOLVED_CLAIM] {loc_label} 正式对外文案残留未解锁声明标签：{m_nu.group(0)}"
+            )
+        else:
+            warns.append(
+                f"[INTERNAL_COPY_UNRESOLVED_CLAIM_WARN] {loc_label} 内部/调研文案含待解锁声明标签：{m_nu.group(0)}"
+            )
+
+    # Scan each clause on both normalized & CJK-compact views, deduplicating per hit key
+    seen_hits: set[tuple[str, str]] = set()
+    terms_sorted = sorted(gates.get("advertisingForbiddenTerms", []), key=len, reverse=True)
+    patterns = gates.get("advertisingForbiddenPatterns", [])
+
+    for view_text in (norm_line, compact_line):
+        for clause in CLAUSE_SPLIT_RE.split(view_text):
+            if not clause.strip():
+                continue
+            matched_term_spans: list[tuple[int, int]] = []
+            for term in terms_sorted:
+                t_norm = ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFKC", term))
+                for m in re.finditer(re.escape(t_norm), clause):
+                    s_i, e_i = m.start(), m.end()
+                    if any(ps <= s_i and e_i <= pe for ps, pe in matched_term_spans):
+                        continue
+                    matched_term_spans.append((s_i, e_i))
+                    key = ("term", t_norm)
+                    if key in seen_hits:
+                        continue
+                    seen_hits.add(key)
+                    if _is_meta_compliance_context(clause, s_i, e_i, exempt_cfg):
+                        if copy_context == "public_copy":
+                            warns.append(
+                                f"[AD_LAW_META_TERM_PUBLIC_WARN] {loc_label} 含元合规拒绝表述（命中字面「{t_norm}」），"
+                                "未误杀但建议对外文案删除字面违禁词以防平台机审误判"
+                            )
+                        continue
+                    errs.append(f"[AD_LAW_FORBIDDEN_TERM] {loc_label} 命中中国广告法/珠宝合规违禁词：{t_norm}")
+
+            for rule in patterns:
+                if isinstance(rule, dict):
+                    pat_str = str(rule.get("pattern", ""))
+                    cat = str(rule.get("category", "pattern")).strip() or "pattern"
+                    label = str(rule.get("label", "广告法高危句式"))
+                else:
+                    pat_str = str(rule)
+                    cat = "pattern"
+                    label = "广告法高危句式"
+                if not pat_str:
+                    continue
+                for m in re.finditer(pat_str, clause):
+                    matched_txt = m.group(0)
+                    key = (f"pat:{cat}", matched_txt)
+                    if key in seen_hits:
+                        continue
+                    # Legitimate promo exemption for non-disparaging flash sale phrasing
+                    if promo_pat and "秒杀" in matched_txt and re.search(promo_pat, clause) and not re.search(
+                        r"秒杀[^，。；\n]{0,6}(?:竞品|大牌|同行|友商|专柜|一线|老牌|其他品牌|传统品牌)", clause
+                    ):
+                        continue
+                    seen_hits.add(key)
+                    if _is_meta_compliance_context(clause, m.start(), m.end(), exempt_cfg):
+                        if copy_context == "public_copy":
+                            warns.append(
+                                f"[AD_LAW_META_TERM_PUBLIC_WARN] {loc_label} 含元合规拒绝表述（命中「{matched_txt}」），"
+                                "未误杀但建议对外文案规避字面触发平台机审"
+                            )
+                        continue
+                    errs.append(f"[AD_LAW_FORBIDDEN_TERM:{cat}] {loc_label} 命中{label}：{matched_txt}")
+
+    for pat_str in gates.get("aiTellPatterns", []):
+        if re.search(pat_str, norm_line):
+            warns.append(f"[AI_TELL_DETECTED] {loc_label} 疑似命中 AI 模板句式（模式：{pat_str}）")
+    return errs, warns
+
+
+def check_marketing_copy(
+    copy_path: Path,
+    copy_context: str = "public_copy",
+) -> tuple[list[str], list[str]]:
     errs: list[str] = []
     warns: list[str] = []
     if not copy_path.is_file():
@@ -538,34 +1633,21 @@ def check_marketing_copy(copy_path: Path) -> tuple[list[str], list[str]]:
     gates = load_json(GATES_PATH)
     text = copy_path.read_text(encoding="utf-8")
     for lineno, line in enumerate(text.splitlines(), 1):
-        for term in gates.get("advertisingForbiddenTerms", []):
-            if term in line:
-                errs.append(f"[AD_LAW_FORBIDDEN_TERM] 第 {lineno} 行命中中国广告法/珠宝合规违禁词：{term}")
-        for rule in gates.get("advertisingForbiddenPatterns", []):
-            if isinstance(rule, dict):
-                pat_str = str(rule.get("pattern", ""))
-                cat = str(rule.get("category", "pattern")).strip() or "pattern"
-                label = str(rule.get("label", "广告法高危句式"))
-            else:
-                pat_str = str(rule)
-                cat = "pattern"
-                label = "广告法高危句式"
-            if pat_str:
-                m = re.search(pat_str, line)
-                if m:
-                    errs.append(
-                        f"[AD_LAW_FORBIDDEN_TERM:{cat}] 第 {lineno} 行命中{label}：{m.group(0)}"
-                    )
-        for pat_str in gates.get("aiTellPatterns", []):
-            if re.search(pat_str, line):
-                warns.append(f"[AI_TELL_DETECTED] 第 {lineno} 行疑似命中 AI 模板句式（模式：{pat_str}）")
+        l_errs, l_warns = _scan_ad_compliance_line(line, f"第 {lineno} 行", gates, copy_context=copy_context)
+        errs.extend(l_errs)
+        warns.extend(l_warns)
     return errs, warns
 
 
-def check_handoff(handoff_path: Path) -> list[str]:
+def check_handoff(
+    handoff_path: Path,
+    allow_template: bool = False,
+    strict_placeholders: bool = False,
+) -> tuple[list[str], list[str]]:
     errs: list[str] = []
+    warns: list[str] = []
     if not handoff_path.is_file():
-        return [f"[HANDOFF_MISSING] 未找到交接卡：{handoff_path}"]
+        return [f"[HANDOFF_MISSING] 未找到交接卡：{handoff_path}"], warns
     raw = handoff_path.read_bytes()
     text = raw.decode("utf-8", errors="replace")
     lines = text.splitlines()
@@ -576,7 +1658,28 @@ def check_handoff(handoff_path: Path) -> list[str]:
     for idx in range(1, 9):
         if f"{idx}.【" not in text:
             errs.append(f"[HANDOFF_SLOT_MISSING] HANDOFF.md 缺少 SHIP 8 槽位之槽位 {idx}.【...】")
-    return errs
+
+    builtin_ho = (PACK_DIR / "templates/HANDOFF.md").resolve()
+    is_builtin_handoff_template = handoff_path.resolve() == builtin_ho
+    is_template_mode = (is_builtin_handoff_template or allow_template) and (not strict_placeholders)
+
+    hits: list[tuple[int, str]] = []
+    for lineno, line in enumerate(lines, 1):
+        cleaned = SAFE_RUNTIME_TAG_RE.sub(" ", line)
+        m_hit = HANDOFF_UNFILLED_RE.search(cleaned)
+        if m_hit:
+            hits.append((lineno, m_hit.group(0).strip()))
+    if hits:
+        sample = ", ".join(f"L{ln}:{tok}" for ln, tok in hits[:4])
+        if not is_template_mode:
+            errs.append(
+                f"[HANDOFF_UNFILLED_PLACEHOLDER] {handoff_path.name} 存在 {len(hits)} 处未填写模板占位符（{sample}）"
+            )
+        else:
+            warns.append(
+                f"[HANDOFF_TEMPLATE_UNFILLED_WARN] {handoff_path.name} 含 {len(hits)} 处模板占位符（{sample}），已按模板模式放行"
+            )
+    return errs, warns
 
 
 def merge_evidence_summary(acc: dict, part: dict) -> None:
@@ -589,28 +1692,40 @@ def merge_evidence_summary(acc: dict, part: dict) -> None:
     acc["benchTestRequired"] = acc["benchTestRequired"] or bool(part.get("benchTestRequired"))
     acc["benchTestTagged"] = acc["benchTestTagged"] or bool(part.get("benchTestTagged"))
     acc["benchTestSigned"] = acc["benchTestSigned"] or bool(part.get("benchTestSigned"))
+    if part.get("benchApprovalState") and part["benchApprovalState"] != "NOT_REQUIRED":
+        acc["benchApprovalState"] = part["benchApprovalState"]
+    if part.get("extremeNumericHits"):
+        acc.setdefault("extremeNumericHits", []).extend(part["extremeNumericHits"])
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="jewelry_gate_check.py",
-        description="SHIP jewelry-rd L0 阶段门禁、宝石物理/工艺红线、循证 craft evidence_refs 溯源、广告法禁词与 8 槽位 HANDOFF 确定性校验器。",
+        description="SHIP jewelry-rd L0 阶段门禁、宝石物理/工艺红线、包装公差、循证 craft evidence_refs 溯源、广告法禁词与 8 槽位 HANDOFF 确定性校验器。",
     )
     parser.add_argument("--brief", type=Path, default=None, help="COLLECTION_BRIEF.md 路径")
     parser.add_argument("--stage", choices=["01", "02", "03", "04", "05", "06"], default=None, help="当前待检阶段编号")
-    parser.add_argument("--allow-template", action="store_true", help="允许未填占位符的模板 BRIEF 降级为 WARN 放行")
-    parser.add_argument("--strict-placeholders", action="store_true", help="严格模式：连包内建 templates/COLLECTION_BRIEF.md 原件占位符也硬阻断")
+    parser.add_argument("--allow-template", action="store_true", help="允许未填占位符的模板 BRIEF/HANDOFF 降级为 WARN 放行")
+    parser.add_argument("--strict-placeholders", action="store_true", help="严格模式：连包内建模板原件占位符也硬阻断")
     parser.add_argument("--as-of-date", default=None, help="金价时效评估基准日 YYYY-MM-DD（默认本机当天，供离线确定性测试）")
-    parser.add_argument("--max-price-age-days", type=int, default=7, help="基准金价最大允许账龄天数（默认 7 天）")
+    parser.add_argument("--max-price-age-days", type=int, default=7, help="基准金价最大允许账龄天数（默认 7 天，严禁为负数）")
     parser.add_argument("--strict-price-date", action="store_true", help="严格金价时效门禁：超龄/缺失基准金价日期由 WARN 升格阻断 ERROR")
-    parser.add_argument("--allow-frozen-price", action="store_true", help="已锁版项目显式豁免冻结基准金价日期")
-    parser.add_argument("--conflict-doc", type=Path, default=None, help="显式校验 CONFLICT_DECISIONS.md（拦截未勾选、双勾与缺签字）")
+    parser.add_argument("--allow-frozen-price", action="store_true", help="已锁版项目（须处于独立 LOCKED-S1..S6 态）显式豁免冻结基准金价日期")
+    parser.add_argument("--conflict-doc", type=Path, default=None, help="显式校验 CONFLICT_DECISIONS.md（拦截未勾选、多勾、未定态与缺签字/日期）")
     parser.add_argument("--no-auto-conflict", action="store_true", help="关闭 --brief 同目录及 00-reference-readonly/CONFLICT_DECISIONS.md 自动发现")
-    parser.add_argument("--tech-pack", type=Path, default=None, help="FACTORY_TECH_PACK.json 路径（校验壁厚、宝石耐热/硬度与 evidenceRefs）")
+    parser.add_argument("--tech-pack", type=Path, default=None, help="FACTORY_TECH_PACK.json 路径（校验壁厚、宝石耐热/硬度、evidenceRefs 及内嵌 packagingSpec）")
+    parser.add_argument("--packaging-spec", type=Path, default=None, help="可选：阶段 5 结构化包装公差/烫金/出血/防氧化 JSON 路径")
     parser.add_argument("--evidence-doc", type=Path, default=None, help="独立阶段报告 Markdown 路径（校验工艺 evidence_refs 与极限试版标注）")
     parser.add_argument("--require-evidence-refs", action="store_true", help="严格模式：强制要求存在至少 1 条合法工艺 evidence_refs（推荐阶段 03/04 开启）")
-    parser.add_argument("--copy", type=Path, default=None, help="阶段 6 推广文案路径（静态扫描广告法违禁词与 AI 腔）")
-    parser.add_argument("--handoff", type=Path, default=None, help="HANDOFF.md 路径（校验 <=40 行、<=1536B 与 8 槽位）")
+    parser.add_argument("--production-approval", action="store_true", help="量产批准/工厂发单模式：极限工艺强制要求结构化 BENCH_APPROVED 签字，拦截 REVIEW_ONLY/BENCH_PENDING")
+    parser.add_argument("--copy", type=Path, default=None, help="阶段 6 推广文案路径（静态扫描广告法违禁词、语境消歧、残余 [NEED_UNLOCK] 与 AI 腔）")
+    parser.add_argument(
+        "--copy-context",
+        choices=["public_copy", "internal_review", "research"],
+        default="public_copy",
+        help="文案合规审查语境（默认 public_copy：对外正式宣发阻断 [NEED_UNLOCK] 且元合规拒绝句降级 WARN）",
+    )
+    parser.add_argument("--handoff", type=Path, default=None, help="HANDOFF.md 路径（校验 <=40 行、<=1536B、8 槽位与未填占位符）")
     parser.add_argument("--strict-ai-tells", action="store_true", help="将 AI 模板腔告警升级为阻断错误")
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON 校验报告")
     return parser
@@ -618,11 +1733,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    if not any([args.brief, args.conflict_doc, args.tech_pack, args.evidence_doc, args.copy, args.handoff]):
+    if not any(
+        [
+            args.brief,
+            args.conflict_doc,
+            args.tech_pack,
+            args.packaging_spec,
+            args.evidence_doc,
+            args.copy,
+            args.handoff,
+        ]
+    ):
         print(
-            "[ERROR] 至少需传入 --brief / --conflict-doc / --tech-pack / --evidence-doc / --copy / --handoff 之一（见 --help）",
+            "[ERROR] 至少需传入 --brief / --conflict-doc / --tech-pack / --packaging-spec / --evidence-doc / --copy / --handoff 之一（见 --help）",
             file=sys.stderr,
         )
+        return 2
+
+    if args.max_price_age_days < 0:
+        print(f"[ERROR] --max-price-age-days 不能为负数：{args.max_price_age_days}", file=sys.stderr)
         return 2
 
     valid_ids, bench_ids, override_ids = load_craft_index()
@@ -638,15 +1767,23 @@ def main() -> int:
 
     resolved_brief: Path | None = None
     price_freshness: dict | None = None
+    project_mode = "new"
+    brief_is_template_mode = False
+    conflict_summary: dict | None = None
+    packaging_summary: dict | None = None
+    loaded_tech_pack: dict | None = None
+
+    is_production_mode = bool(args.production_approval or args.stage == "04")
+    if args.as_of_date:
+        try:
+            date.fromisoformat(args.as_of_date)
+        except ValueError:
+            print(f"[ERROR] --as-of-date 格式非法（须为 YYYY-MM-DD）：{args.as_of_date}", file=sys.stderr)
+            return 2
+
     if args.brief:
-        if args.as_of_date:
-            try:
-                date.fromisoformat(args.as_of_date)
-            except ValueError:
-                print(f"[ERROR] --as-of-date 格式非法（须为 YYYY-MM-DD）：{args.as_of_date}", file=sys.stderr)
-                return 2
         resolved_brief = args.brief.expanduser().resolve()
-        b_errs, b_warns, b_sum, price_freshness = check_brief(
+        b_errs, b_warns, b_sum, price_freshness, project_mode, brief_is_template_mode = check_brief(
             resolved_brief,
             args.stage,
             args.require_evidence_refs,
@@ -664,31 +1801,68 @@ def main() -> int:
         merge_evidence_summary(ev_summary, b_sum)
 
     if args.conflict_doc:
-        cf_errs, cf_warns = check_conflict_decisions(args.conflict_doc.expanduser().resolve())
+        cf_errs, cf_warns, conflict_summary = check_conflict_decisions(args.conflict_doc.expanduser().resolve())
         errors.extend(cf_errs)
         warnings.extend(cf_warns)
     elif resolved_brief is not None and not args.no_auto_conflict:
+        found_cf = None
         for cand in (
             resolved_brief.parent / "00-reference-readonly/CONFLICT_DECISIONS.md",
             resolved_brief.parent / "CONFLICT_DECISIONS.md",
         ):
             if cand.is_file():
-                cf_errs, cf_warns = check_conflict_decisions(cand)
-                errors.extend(cf_errs)
-                warnings.extend(cf_warns)
+                found_cf = cand
                 break
+        if found_cf is not None:
+            cf_errs, cf_warns, conflict_summary = check_conflict_decisions(found_cf)
+            errors.extend(cf_errs)
+            warnings.extend(cf_warns)
+        elif project_mode == "takeover" and not brief_is_template_mode:
+            conflict_summary = {"status": "MISSING", "decisionEntries": 0}
+            errors.append(
+                "[CONFLICT_DOC_MISSING] projectMode=takeover 存量接盘项目必须提供 "
+                "00-reference-readonly/CONFLICT_DECISIONS.md（无冲突也须显式签署 NO_CONFLICT 并附签字与日期）"
+            )
 
     if args.tech_pack:
-        t_errs, t_warns, t_sum = check_tech_pack_engineering(
+        t_errs, t_warns, t_sum, loaded_tech_pack = check_tech_pack_engineering(
             args.tech_pack.expanduser().resolve(),
             args.require_evidence_refs,
             valid_ids,
             bench_ids,
             override_ids,
+            production_approval=is_production_mode,
+            as_of_date=args.as_of_date,
         )
         errors.extend(t_errs)
         warnings.extend(t_warns)
         merge_evidence_summary(ev_summary, t_sum)
+
+    # Decision 1A: structured packagingSpec validation when --packaging-spec provided or embedded in --tech-pack
+    pkg_spec_obj: dict | None = None
+    if args.packaging_spec:
+        ps_path = args.packaging_spec.expanduser().resolve()
+        if not ps_path.is_file():
+            errors.append(f"[PACKAGING_SPEC_MISSING] 未找到结构化包装规格文件：{ps_path}")
+        else:
+            pkg_spec_obj = load_json(ps_path)
+    elif loaded_tech_pack and isinstance(loaded_tech_pack.get("packagingSpec"), dict):
+        pkg_spec_obj = loaded_tech_pack["packagingSpec"]
+
+    if pkg_spec_obj is not None:
+        p_errs, p_warns, packaging_summary = check_packaging_spec(
+            pkg_spec_obj,
+            loaded_tech_pack,
+            load_json(GATES_PATH),
+            load_json(MATERIALS_PATH),
+        )
+        errors.extend(p_errs)
+        warnings.extend(p_warns)
+    elif args.stage == "05" and args.brief and not brief_is_template_mode:
+        warnings.append(
+            "[PACKAGING_SPEC_RECOMMENDED_WARN] 阶段 05 已完成挂牌五要素真核验，建议补充 --packaging-spec <json> "
+            "或在 FACTORY_TECH_PACK.json 内嵌 packagingSpec 完成内衬余量/盒盖净空/烫金/出血/防氧化实数校验"
+        )
 
     if args.evidence_doc:
         ev_path = args.evidence_doc.expanduser().resolve()
@@ -701,32 +1875,47 @@ def main() -> int:
                 args.require_evidence_refs,
                 valid_ids,
                 bench_ids,
+                production_approval=is_production_mode,
             )
             errors.extend(d_errs)
             warnings.extend(d_warns)
             merge_evidence_summary(ev_summary, d_sum)
 
     if args.copy:
-        c_errs, c_warns = check_marketing_copy(args.copy.expanduser().resolve())
+        c_errs, c_warns = check_marketing_copy(args.copy.expanduser().resolve(), copy_context=args.copy_context)
         errors.extend(c_errs)
         if args.strict_ai_tells:
-            errors.extend(c_warns)
+            for w in c_warns:
+                if "[AI_TELL_DETECTED]" in w:
+                    errors.append(w)
+                else:
+                    warnings.append(w)
         else:
             warnings.extend(c_warns)
 
     if args.handoff:
-        errors.extend(check_handoff(args.handoff.expanduser().resolve()))
+        h_errs, h_warns = check_handoff(
+            args.handoff.expanduser().resolve(),
+            allow_template=args.allow_template,
+            strict_placeholders=args.strict_placeholders,
+        )
+        errors.extend(h_errs)
+        warnings.extend(h_warns)
 
     passed = len(errors) == 0
     report = {
         "passed": passed,
         "stage": args.stage,
+        "projectMode": project_mode,
+        "copyContext": args.copy_context if args.copy else None,
         "error_count": len(errors),
         "warning_count": len(warnings),
         "errors": errors,
         "warnings": warnings,
         "evidenceSummary": ev_summary,
         "priceFreshness": price_freshness,
+        "conflictSummary": conflict_summary,
+        "packagingSummary": packaging_summary,
     }
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -1,6 +1,6 @@
 # COLLECTION_BRIEF · [系列代号] [系列名称]
 
-> 状态：`DRAFT / LOCKED-S1..S6` | 基准金价：`Au9999 ¥___/g (YYYY-MM-DD)` | 版本：`v1.0`
+> 状态：`DRAFT / LOCKED-S1..S6` | 模式：`new / takeover` | 基准金价：`Au9999 ¥___/g (YYYY-MM-DD)` | 版本：`v1.0`
 
 ## 1. 项目边界与定位（阶段 1 冻结）
 - **目标赛道与品类**：[如：日常轻奢 18K 彩宝 / 婚庆培育钻 / 新中式古法足金]
