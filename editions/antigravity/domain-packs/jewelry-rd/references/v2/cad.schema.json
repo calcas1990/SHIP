@@ -1,0 +1,253 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "Jewelry CAD audit finding v1",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "rule",
+  "mode",
+  "part",
+  "feature",
+  "rev",
+  "artifact_id",
+  "stage",
+  "profile_id",
+  "status",
+  "reason",
+  "evidence"
+ ],
+ "$defs": {
+  "text": {
+   "type": "string",
+   "pattern": "\\S"
+  },
+  "test": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "metric",
+    "unit",
+    "value",
+    "u",
+    "op",
+    "limit"
+   ],
+   "properties": {
+    "metric": {
+     "$ref": "#/$defs/text"
+    },
+    "unit": {
+     "enum": [
+      "count",
+      "mm",
+      "mm2",
+      "mm3",
+      "g",
+      "deg",
+      "ratio",
+      "Nmm",
+      "byte"
+     ]
+    },
+    "value": {
+     "type": "number"
+    },
+    "u": {
+     "type": "number",
+     "minimum": 0
+    },
+    "op": {
+     "enum": [
+      "EQ",
+      "GE",
+      "GT",
+      "LE",
+      "LT"
+     ]
+    },
+    "limit": {
+     "type": "number"
+    }
+   }
+  }
+ },
+ "properties": {
+  "rule": {
+   "type": "string",
+   "pattern": "^(A(0[1-9]|1[0-7])|H0[1-8])$"
+  },
+  "mode": {
+   "enum": [
+    "AUTO",
+    "HUMAN"
+   ]
+  },
+  "part": {
+   "$ref": "#/$defs/text"
+  },
+  "feature": {
+   "$ref": "#/$defs/text"
+  },
+  "rev": {
+   "$ref": "#/$defs/text"
+  },
+  "artifact_id": {
+   "$ref": "#/$defs/text"
+  },
+  "stage": {
+   "enum": [
+    "P",
+    "W",
+    "B",
+    "F"
+   ]
+  },
+  "profile_id": {
+   "oneOf": [
+    {
+     "$ref": "#/$defs/text"
+    },
+    {
+     "type": "null"
+    }
+   ]
+  },
+  "status": {
+   "enum": [
+    "PASS",
+    "FAIL",
+    "REVIEW",
+    "BLOCKED",
+    "NA"
+   ]
+  },
+  "reason": {
+   "$ref": "#/$defs/text"
+  },
+  "evidence": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/text"
+   },
+   "uniqueItems": true
+  },
+  "test": {
+   "$ref": "#/$defs/test"
+  },
+  "reviewer": {
+   "$ref": "#/$defs/text"
+  }
+ },
+ "allOf": [
+  {
+   "if": {
+    "properties": {
+     "mode": {
+      "const": "AUTO"
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "rule": {
+      "pattern": "^A"
+     }
+    }
+   },
+   "else": {
+    "properties": {
+     "rule": {
+      "pattern": "^H"
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "status": {
+      "enum": [
+       "PASS",
+       "FAIL",
+       "NA"
+      ]
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "evidence": {
+      "minItems": 1
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "status": {
+      "const": "PASS"
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "profile_id": {
+      "$ref": "#/$defs/text"
+     }
+    }
+   }
+  },
+  {
+   "if": {
+    "properties": {
+     "mode": {
+      "const": "AUTO"
+     },
+     "status": {
+      "enum": [
+       "PASS",
+       "FAIL"
+      ]
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "test"
+    ]
+   }
+  },
+  {
+   "if": {
+    "anyOf": [
+     {
+      "properties": {
+       "status": {
+        "const": "NA"
+       }
+      }
+     },
+     {
+      "properties": {
+       "mode": {
+        "const": "HUMAN"
+       },
+       "status": {
+        "enum": [
+         "PASS",
+         "FAIL"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "then": {
+    "required": [
+     "reviewer"
+    ]
+   }
+  }
+ ]
+}

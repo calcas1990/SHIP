@@ -2,7 +2,9 @@
 
 本领域包与 [SHIP 通用内核](../../skills/ship/SKILL.md) 完全解耦：**仅当用户显式发起珠宝/首饰系列研发、克重 BOM 核算、宝石镶嵌结构设计、Blender 珠宝 3D 起版、系列 VI/包装或珠宝合规推广时按阶段按需挂载**。软件代码仓库、SaaS、App/Web 与硬件固件工程零挂载、零上下文税，且严禁改动 18 阶段软件内核。
 
-## 1. 六阶段流水线与按需加载入口
+## 1. jewelry-rd 2.0.0 与内部六阶段
+
+新任务从 [公共底盘](entry/L0.md) 反查七群、独交卡和授权。新工程入口为 `scripts/jewelry_v2.py`。仅显式兼容委托调用下表旧步骤。项目底稿按已签真源单向投影，存量项目不原位初始化。
 
 | 阶段 | 技能卡入口 | 核心职责与硬门禁 | 配套 L0 脚本 |
 |---|---|---|---|
@@ -45,3 +47,5 @@ python3 -B scripts/jewelry_deck_qa.py --help
 
 - **负向硬隔离**：凡涉及代码仓库、API/数据库、SwiftUI/React 前端、DMG 封装或软件 `16-publish` 的任务，一律不激活本包。
 - **可选下游联动**：本机若已安装 `personal-design-taste`、`jewelry-vi-workflow`（VI 批量出图与双语 PPT）或 `jewelry-tvc-storyboard`（15s/30s 九宫格视频分镜），可在阶段 5/6 获授权后按需联动；未安装时直接按本包内置规范独立闭环。
+
+单系列、整店或首店按需查 references/v2/production.md。工艺、CAD、设计、营销与双版制稿各用独立编号。06 终稿须同源双版复验。

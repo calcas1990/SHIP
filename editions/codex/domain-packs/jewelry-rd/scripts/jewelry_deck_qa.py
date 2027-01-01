@@ -19,6 +19,8 @@ import zipfile
 from pathlib import Path
 
 PACK_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PACK_DIR / "scripts"))
+from v2 import backfill
 GATES_PATH = PACK_DIR / "references/engineering-gates.json"
 PRESETS_PATH = PACK_DIR / "references/ppt-style-presets.json"
 BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
@@ -348,10 +350,450 @@ def _extract_txbody_text(tx_elem: ET.Element) -> str:
     ).strip()
 
 
-def audit_package_members(zf):
+# Only signed, field-limited extracts are eligible. Never infer numbers from prose.
+def chart_allowed(item, deck, audience):
+    from datetime import date
+    return (item.get("permission") == "extract" and item.get("fields") == ["label","values"]
+            and "chart" in item.get("allowedPurposes", []) and deck in item.get("decks", [])
+            and audience in item.get("audiences", []) and item.get("privateOriginal") is False
+            and item.get("revoked") is False and date.fromisoformat(item["expires"]) >= date.today())
+
+
+def chart_data(data):
+    from datetime import date, timedelta
+    from decimal import Decimal
+    topic,rows = data["topic"],data["rows"]
+    units = {"price":["元"],"weight":["克"],"gold":["元/克"],"cost":["元"],"position":["元","%"]}
+    if set(data)!={"topic","rows","units","basis","asOf"} or not data["basis"] or data["units"]!=units[topic]:
+        return None
+    if date.fromisoformat(data["asOf"])!=date.today():
+        raise ValueError("CHART_STALE")
+    low,high = {"gold":(3,12),"cost":(1,7),"position":(3,8)}.get(topic,(5,7))
+    if not low<=len(rows)<=high:
+        return None
+    labels = [r["label"] for r in rows]
+    if len(set(labels))!=len(rows) or len({r["key"] for r in rows})!=len(rows):
+        raise ValueError("CHART_DUPLICATE")
+    count = len(rows[0]["values"])
+    if count not in {"gold":(1,), "cost":(2,), "position":(2,)}.get(topic,(1,2)):
+        return None
+    numbers = []
+    for r in rows:
+        if (set(r)!=({"key","label","values","total"} if topic=="cost" else {"key","label","values"})
+                or not re.fullmatch(r"[一-鿿A-Za-z0-9][一-鿿A-Za-z0-9-]{0,9}",r["label"])
+                or re.search(r"最[佳好高]|第一|绝对|顶级|唯一|国家级|UNKNOWN|TBD",r["label"],re.I)
+                or not r["key"] or len(r["values"])!=count or not isinstance(r["values"],list)
+                or any(not isinstance(v,str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,2})?",v)
+                       for v in r["values"])):
+            return None
+        vals = list(map(Decimal,r["values"]))
+        if topic=="cost":
+            if sum(vals)!=Decimal(r["total"]):
+                raise ValueError("CHART_COST")
+            if min(vals)<=0 or min(vals)*10<sum(vals):
+                return None
+        elif vals[0]<=0 or (topic=="position" and vals[1]>100) or (topic!="position" and vals!=sorted(vals)):
+            return None
+        numbers.append(vals)
+    if topic=="gold":
+        days = list(map(date.fromisoformat,labels))
+        if days[-1]!=date.today() or any(b-a!=timedelta(days=1) for a,b in zip(days,days[1:])):
+            return None
+    if topic=="position":
+        if any(len(set(axis))<2 for axis in zip(*numbers)):
+            return None
+        for i,(x,y) in enumerate(numbers):
+            if any(abs(x-u)*6<max(v[0] for v in numbers) and abs(y-vv)*8<max(v[1] for v in numbers)
+                   for u,vv in numbers[:i]):
+                return None
+    kind = {"gold":"line","cost":"stack","position":"xy"}.get(topic,
+            "column" if len(rows)<=5 and max(map(len,labels))<=6 else "bar")
+    return dict(data,kind=kind,box=[.75,1.78,11.83,4.78],style="swiss",
+                series={"gold":["金价"],"cost":["成本","毛利额"],"position":labels}.get(topic,
+                        ["下限","上限"] if count==2 else ["实测"]))
+
+
+def chart_json(path):
+    def unique(items):
+        if len(dict(items))!=len(items):
+            raise ValueError("CHART_DUPLICATE")
+        return dict(items)
+    return json.loads(path.read_bytes(),object_pairs_hook=unique)
+
+
+def chart_sources(root, scope, deck):
+    if not any(x.get("purpose")=="chart" and deck in x.get("decks",[]) for x in scope["inputs"]):
+        return []
+    audience, = {x["audience"] for x in scope["deliverables"] if x.get("deck")==deck}
+    found = {}
+    for item in scope["inputs"]:
+        if item.get("purpose")!="chart" or deck not in item.get("decks",[]) or item.get("permission")!="extract":
+            continue
+        if item.get("revision")!=scope["revision"] or not item.get("approvedBy") or not item.get("reviewer"):
+            raise ValueError("CHART_REVISION")
+        parent = item
+        seen = set()
+        while True:
+            path = root/parent["path"]
+            if (not chart_allowed(parent,deck,audience) or parent["sha256"] in seen
+                    or path.resolve()!=path or root not in path.parents or path.stat().st_nlink!=1
+                    or hashlib.sha256(path.read_bytes()).hexdigest()!=parent["sha256"]):
+                raise ValueError("CHART_RIGHTS")
+            seen.add(parent["sha256"])
+            if not parent.get("derived"):
+                break
+            parent, = [x for x in scope["inputs"] if x["sha256"]==parent["parentHash"]]
+        data = chart_json(root/item["path"])
+        topic = data["topic"]
+        stage = "02" if topic=="cost" else "01"
+        if deck not in (stage,"06") or stage not in scope["modules"] or topic in found:
+            raise ValueError("CHART_SCOPE")
+        spec = chart_data(data)
+        if spec:
+            gates = [g for g in scope["gates"] if g["stage"]==stage]
+            if not gates or any(g["status"]!="PASS" or g["revision"]!=scope["revision"]
+                    or g["scopeHash"]!=scope["approval"]["scopeHash"] or g["author"]==g["reviewer"]
+                    or item["sha256"] not in g.get("chartHashes",[]) for g in gates):
+                raise ValueError("CHART_EVIDENCE")
+            if topic=="cost" and [r["key"] for r in spec["rows"]]!=scope["skuIds"]:
+                raise ValueError("CHART_SKU")
+            if topic=="cost":
+                import subprocess,sys
+                from decimal import Decimal
+                base=scope["scenarioSources"]["1"]
+                budget=root/base["path"]
+                if budget.resolve()!=budget or root not in budget.parents or hashlib.sha256(budget.read_bytes()).hexdigest()!=base["sha256"]:
+                    raise ValueError("CHART_BOM_SOURCE")
+                run=subprocess.run([sys.executable,"-B",str(PACK_DIR/"scripts/jewelry_weight_bom.py"),
+                                    "--input",str(budget),"--json"],capture_output=True)
+                bom=json.loads(run.stdout,parse_float=Decimal)
+                if run.returncode or not bom["passed"] or bom["bomSourceSha256"]!=base["sha256"]:
+                    raise ValueError("CHART_BOM")
+                for result,row in zip(bom["results"],spec["rows"],strict=True):
+                    actual=result["bom"]
+                    if (row["key"]!=result["skuCode"] or actual["pricingMode"]!="fixed_price"
+                            or Decimal(row["total"])!=actual["retailPrice"]
+                            or Decimal(row["values"][0])!=actual["bomTotal"]):
+                        raise ValueError("CHART_COST_DRIFT")
+            if topic=="gold" and any(g["quotes"]["raw"]["tradeDate"]!=spec["rows"][-1]["label"]
+                    or g["quotes"]["raw"]["sampledOn"]!=data["asOf"]
+                    or str(g["quotes"]["raw"]["value"])!=spec["rows"][-1]["values"][0] for g in gates):
+                raise ValueError("CHART_QUOTE_DRIFT")
+            if topic in ("price","weight"):
+                for gate in gates:
+                    by_id={c["id"]:c[topic] for c in gate["competitors"]}
+                    if by_id!={r["key"]:r["values"] for r in spec["rows"]}:
+                        raise ValueError("CHART_COMPETITOR")
+            found[topic]=dict(spec,deck=deck,source=item["id"],digest=item["sha256"],audience=audience,
+                              revision=scope["revision"])
+    return [found[k] for k in ("price","weight","cost","gold","position") if k in found]
+
+
+def chart_parts(spec):
+    """Deterministic five-part workbook and explicit DrawingML. No workbook metadata."""
+    import io, zipfile
+    from xml.sax.saxutils import escape
+    rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg="http://schemas.openxmlformats.org/package/2006/relationships"
+    sheet="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    drawing="http://schemas.openxmlformats.org/drawingml/2006/"
+    kind, rows = spec["kind"],spec["rows"]
+    xy, stack, line = kind=="xy",kind=="stack",kind=="line"
+    cells = {}
+    def ref(col, start, values, numeric=False):
+        letter=chr(65+col)
+        formula=f"Sheet1!${letter}${start}"
+        if len(values)>1:
+            formula+=f":${letter}${start+len(values)-1}"
+        t="num" if numeric else "str"
+        cache="<c:formatCode>General</c:formatCode>" if numeric else ""
+        cache+=f'<c:ptCount val="{len(values)}"/>'
+        for i,value in enumerate(values):
+            v=escape(value)
+            address=f"{letter}{start+i}"
+            cells[start+i,col]=(f'<c r="{address}" t="n"><v>{v}</v></c>' if numeric else
+                                f'<c r="{address}" t="inlineStr"><is><t>{v}</t></is></c>')
+            cache+=f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>'
+        return f"<c:{t}Ref><c:f>{formula}</c:f><c:{t}Cache>{cache}</c:{t}Cache></c:{t}Ref>"
+
+    def fill(color):
+        return f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
+    def font(size,color="181818"):
+        return (f'<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{size}">{fill(color)}'
+                '<a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/></a:defRPr></a:pPr></a:p></c:txPr>')
+    tag="scatterChart" if xy else "lineChart" if line else "barChart"
+    setup=('<c:scatterStyle val="marker"/>' if xy else '<c:grouping val="standard"/>' if line else
+           f'<c:barDir val="{"bar" if kind=="bar" else "col"}"/><c:grouping val="{"stacked" if stack else "clustered"}"/>')
+    series=""
+    for i,name in enumerate(spec["series"]):
+        col=2*i+1 if xy else i+1
+        color=("0C0C0C","666666")[i%2]
+        series+=f'<c:ser><c:idx val="{i}"/><c:order val="{i}"/><c:tx>{ref(col,1,[name])}</c:tx>'
+        if line or xy:
+            stroke="<a:noFill/>" if xy else fill(color)
+            series+=f'<c:spPr><a:ln w="19050">{stroke}</a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>{fill(color)}<a:ln>{fill(color)}</a:ln></c:spPr></c:marker>'
+        else:
+            body=fill("FFFFFF" if i and not stack else color)
+            series+=f'<c:spPr>{body}<a:ln w="12700">{fill(color)}</a:ln></c:spPr>'
+        if xy:
+            x,y=rows[i]["values"]
+            series+=f'<c:xVal>{ref(col-1,2,[x],True)}</c:xVal><c:yVal>{ref(col,2,[y],True)}</c:yVal>'
+        else:
+            series+=f'<c:cat>{ref(0,2,[r["label"] for r in rows])}</c:cat><c:val>{ref(col,2,[r["values"][i] for r in rows],True)}</c:val>'
+        if line or xy:
+            series+='<c:smooth val="0"/>'
+        series+="</c:ser>"
+    pos="ctr" if stack else "t" if line or xy else "outEnd"
+    labels=(f'<c:dLbls>{font(1100,"FFFFFF" if stack else "181818")}<c:dLblPos val="{pos}"/>'
+            f'<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="{int(xy)}"/></c:dLbls>')
+    gap="" if line or xy else f'<c:gapWidth val="90"/><c:overlap val="{100 if stack else 0}"/>'
+    axes=""
+    for i in range(2):
+        axis="valAx" if i or xy else "catAx"
+        side=("lb" if kind=="bar" else "bl")[i]
+        scale='<c:min val="0"/>' if axis=="valAx" else ""
+        axes+=(f'<c:{axis}><c:axId val="{i+1}"/><c:scaling><c:orientation val="minMax"/>{scale}</c:scaling>'
+               f'<c:delete val="0"/><c:axPos val="{side}"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/>'
+               f'<c:tickLblPos val="nextTo"/><c:spPr><a:ln w="6350">{fill("666666")}</a:ln></c:spPr>'
+               f'{font(1050)}<c:crossAx val="{2-i}"/><c:crosses val="autoZero"/></c:{axis}>')
+    legend="" if xy or len(spec["series"])==1 else f'<c:legend><c:legendPos val="b"/><c:overlay val="0"/>{font(1100)}</c:legend>'
+    xml=(f'<c:chartSpace xmlns:c="{drawing}chart" xmlns:a="{drawing}main" xmlns:r="{rel}"><c:chart><c:autoTitleDeleted val="1"/>'
+         f'<c:plotArea><c:layout/><c:{tag}>{setup}<c:varyColors val="0"/>{series}{labels}{gap}<c:axId val="1"/><c:axId val="2"/></c:{tag}>'
+         f'{axes}</c:plotArea>{legend}<c:plotVisOnly val="1"/></c:chart><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>'
+         '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>')
+    body="".join(f'<row r="{i}">'+''.join(cells[k] for k in sorted(cells) if k[0]==i)+'</row>' for i in sorted({k[0] for k in cells}))
+    stream=io.BytesIO()
+    with zipfile.ZipFile(stream,"w") as book:
+        def put(path,text):
+            book.writestr(zipfile.ZipInfo(path),text.encode())
+        put("[Content_Types].xml",'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
+        for path,role,target in (("_rels/.rels","officeDocument","xl/workbook.xml"),("xl/_rels/workbook.xml.rels","worksheet","worksheets/sheet1.xml")):
+            put(path,f'<Relationships xmlns="{pkg}"><Relationship Id="rId1" Type="{rel}/{role}" Target="{target}"/></Relationships>')
+        put("xl/workbook.xml",f'<workbook xmlns="{sheet}" xmlns:r="{rel}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>')
+        put("xl/worksheets/sheet1.xml",f'<worksheet xmlns="{sheet}"><sheetData>{body}</sheetData></worksheet>')
+    return xml.encode(), stream.getvalue()
+
+
+def check_chart_parts(spec,xml,book):
+    # Positive byte allowlist includes references, caches, workbook headers and ZIP trailer.
+    expected,workbook=chart_parts(spec)
+    header=b"<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n"
+    if xml not in (expected,header+expected) or book!=workbook or len(book)>262144:
+        raise ValueError("CHART_PAYLOAD")
+
+
+def verify_editorial_charts(z, plan, root, pages, audience):
+    """Only a locked, independently rebuilt 06 edition can use the M09 shape grammar."""
+    from v2 import editorial
+    if ("edition" not in plan and not any("editorial" in page for _,page in pages)
+            and not (plan["deckType"]=="master-proposal" and (root/editorial.TRUTH).exists())):
+        return {}
+    def require(ok):
+        if not ok:
+            raise ValueError("CHART_BINDING")
+    brief=root/"COLLECTION_BRIEF.md"
+    require(plan["deckType"]=="master-proposal" and plan["sourceBrief"]==str(brief)
+            and plan["mode"] in ("draft","final") and "edition" in plan)
+    # A review draft cannot claim a final signature. Check its real inputs and
+    # embedded pictures too; backfill.recheck alone deliberately skips draft slots.
+    backfill.recheck(plan,project=root,audience=audience)
+    inventory,files=backfill.contract(root,"06",plan["sourceSkuOrder"],audience=audience)
+    require(inventory==plan["backfill"] and all(
+        plan["inputHashes"].get(str(f))==hashlib.sha256(f.read_bytes()).hexdigest() for f in [brief,*files]))
+    # Recompile both editions from live truth, claims, tokens and chart evidence,
+    # then match the binding, exact slide list, canvas, fonts, ink and geometry.
+    editorial.verify_plan(plan,root,z)
+    slots={item["asset"]:item for item in inventory["slots"]}
+    placed=set()
+    for n,slide in enumerate(plan["slides"],1):
+        for index,ref in enumerate(slide["imageRefs"]):
+            slot=slots[ref["sourceId"]]
+            require(ref==backfill.ref(root,slot) and slot["asset"] not in placed)
+            placed.add(slot["asset"])
+            require(plan["assetHashes"].get(ref["path"])==slot["sha256"])
+            backfill.verify_page(z,n,index,slot)
+    require(placed==slots.keys())
+    spacing={}
+    for n,page in pages:
+        require(page["editorial"]["master"]=="M09")
+        doc=ET.fromstring(z.read(f"ppt/slides/slide{n}.xml"))
+        require(len(doc.findall("p:cSld",NS))==len(doc.findall(".//p:spTree",NS))==1)
+        tree=doc.find("p:cSld/p:spTree",NS)
+        require([node.tag for node in tree]==[backfill.P+t for t in ("nvGrpSpPr","grpSpPr","sp","graphicFrame")])
+        title=tree[2]
+        require(not len(tree[1]) and len(doc.findall(".//p:sp",NS))==1
+                and title.find("p:nvSpPr/p:cNvSpPr",NS).get("txBox")=="1"
+                and [t.text for t in doc.findall(".//a:t",NS)]==[page["title"]])
+        body=title.find("p:txBody/a:bodyPr",NS)
+        require(body.attrib==dict(wrap="square",lIns="0",rIns="0",tIns="0",bIns="0",anchor="t"))
+        require([node.tag for node in title.find("p:spPr",NS)]==
+                [backfill.A+t for t in ("xfrm","prstGeom","noFill")])
+        tx=title.find("p:txBody",NS)
+        require([el.tag for el in tx.iter()]==[backfill.P+"txBody"]+[backfill.A+t for t in
+                ("bodyPr","noAutofit","lstStyle","p","pPr","lnSpc","spcPts","spcBef","spcPts","spcAft","spcPts",
+                 "r","rPr","solidFill","srgbClr","latin","ea","t")])
+        box=page["editorial"]["boxes"][0]
+        style=editorial.tokens()["typography"]["styles"][box["style"]]
+        xf=title.find("p:spPr/a:xfrm",NS)
+        require([el.tag for el in xf]==[backfill.A+"off",backfill.A+"ext"]
+                and [int(xf[k].get(a)) for k,a in ((0,"x"),(0,"y"),(1,"cx"),(1,"cy"))]
+                    ==[v*6350 for v in box["box"]])
+        require([e.tag for e in title]==[backfill.P+t for t in ("nvSpPr","spPr","txBody")]
+                and title.find("p:spPr/a:prstGeom",NS).get("prst")=="rect"
+                and tx.find("a:p/a:r/a:t",NS).text==box["text"])
+        paragraph=tx.find("a:p/a:pPr",NS)
+        require(style["pt"]*style["lineRatio"]==style["linePt"] and box["box"][3]==style["linePt"]*2
+                and paragraph.attrib=={"algn":"l"} and not body.find("a:noAutofit",NS).attrib
+                and [node.tag for node in paragraph]==[backfill.A+k for k in ("lnSpc","spcBef","spcAft")]
+                and all(not node.attrib and len(node)==1 and node[0].tag==backfill.A+"spcPts"
+                        and node[0].attrib=={"val":str(value)}
+                        for node,value in zip(paragraph,(style["linePt"]*100,0,0)))
+                and tx.find(".//a:rPr",NS).attrib==dict(sz=str(style["pt"]*100),b="0",spc="0"))
+        color=title.find("p:txBody/a:p/a:r/a:rPr/a:solidFill/a:srgbClr",NS)
+        require(not len(color) and not any(e.tag.startswith(backfill.A+"alpha") for e in doc.iter()))
+        require(not any(doc.findall(".//"+tag,NS) for tag in
+                        ("p:cxnSp","p:contentPart","p:timing","a:blip","a:fld","a:br","a:hyperlink")))
+        # Only this verified page has a single, zero-inset title. Use its actual
+        # OOXML line spacing, after matching it to the recompiled layout above.
+        spacing[f"ppt/slides/slide{n}.xml"]=int(paragraph[0][0].get("val"))/(style["pt"]*100)
+    return spacing
+
+
+def audit_charts(z, plan_path, project=None, audience=None, *, title_spacing=None):
+    from pathlib import PurePosixPath
+    ns=dict(a="http://schemas.openxmlformats.org/drawingml/2006/main",
+            p="http://schemas.openxmlformats.org/presentationml/2006/main",
+            c="http://schemas.openxmlformats.org/drawingml/2006/chart",
+            r="http://schemas.openxmlformats.org/officeDocument/2006/relationships")
+    def require(ok):
+        if not ok:
+            raise ValueError("CHART_BINDING")
+    def rid(node):
+        return node.attrib["{"+ns["r"]+"}id"]
+    def read(path):
+        raw=z.read(path)
+        require(b"<!" not in raw and b"\x00" not in raw)
+        return ET.fromstring(raw)
+    names=z.namelist()
+    plan=chart_json(plan_path) if plan_path else {}
+    pages=[(i,x) for i,x in enumerate(plan.get("slides",[]),1) if "chartSpec" in x]
+    members={n for n in names if n.lower().startswith(("ppt/charts/","ppt/embeddings/"))}
+    if not members and not pages:
+        return set()
+    require(pages and len(names)==len(set(n.casefold() for n in names)) and len(names)<=10000
+            and sum(i.file_size for i in z.infolist())<=500000000)
+    for info in z.infolist():
+        require(info.file_size<=100000000 and not info.extra and not info.comment and not info.flag_bits&1
+                and info.filename==str(PurePosixPath(info.filename)) and not re.search(r"[%\\:]|^/|\.\.",info.filename))
+    root=plan_path.resolve().parents[1]
+    require(project is None or project==root)
+    control=root/"_archive_and_scripts/control/project-scope.json"
+    require(control.resolve()==control and plan["inputHashes"][str(control)]==hashlib.sha256(control.read_bytes()).hexdigest())
+    scope=chart_json(control)
+    gate=subprocess.run([sys.executable,"-B",str(PACK_DIR/"scripts/jewelry_gate_check.py"),
+                         "--scope-root",str(root),"--json"],capture_output=True)
+    require(gate.returncode==0 and json.loads(gate.stdout)["passed"])
+    require(plan["previewLockGate"].get("lockFileName","style-preview.lock.json")=="style-preview.lock.json")
+    lock=chart_json(plan_path.parent/"style-preview.lock.json")
+    from datetime import date
+    require(date.fromisoformat(lock["approvedDate"])<=date.today())
+    if plan["mode"]=="final":
+        require(not lock.get("synthetic") and not lock["approvedBy"].startswith("TEST-"))
+    deck={"master-proposal":"06","market-research":"01","product-planning":"02"}[plan["deckType"]]
+    specs=chart_sources(root,scope,deck)
+    require(len(pages)==len(specs))
+    for spec in specs:
+        item,=[x for x in scope["inputs"] if x["id"]==spec["source"]]
+        require(plan["inputHashes"][str(root/item["path"])]==spec["digest"]
+                and (audience is None or spec["audience"]==audience))
+    result=subprocess.run([sys.executable,"-B",str(PACK_DIR/"scripts/jewelry_pptx_build.py"),
+                           "--plan",str(plan_path),"--verify-lock-only","--json"],capture_output=True)
+    require(result.returncode==0 and json.loads(result.stdout)["passed"])
+    try:
+        editorial_charts=verify_editorial_charts(z,plan,root,pages,audience)
+    except (ValueError,KeyError,IndexError,AttributeError,TypeError,ArithmeticError,OSError) as exc:
+        raise ValueError("CHART_BINDING") from exc
+    ct=read("[Content_Types].xml")
+    types={x.get("PartName",x.get("Extension")):x.get("ContentType") for x in ct}
+    require(len(types)==len(ct) and types["xlsx"]=="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    def rels(path):
+        nodes=read(path)
+        links={x.attrib["Id"]:(x.attrib["Type"],x.attrib["Target"]) for x in nodes}
+        require(len(links)==len(nodes) and all(set(x.attrib)=={"Id","Type","Target"} for x in nodes))
+        return links
+    order=read("ppt/presentation.xml").findall("p:sldIdLst/p:sldId",ns)
+    links=rels("ppt/_rels/presentation.xml.rels")
+    require(len(order)==len(plan["slides"]) and all(links[rid(x)]==(ns["r"]+"/slide",f"slides/slide{i}.xml")
+                                                 for i,x in enumerate(order,1)))
+    allowed=set()
+    used=set()
+    edges=set()
+    for n,(i,page) in enumerate(pages,1):
+        spec=page["chartSpec"]
+        require(page["title"]=={"price":"竞品价格（元）","weight":"竞品克重（克）","cost":"成本与毛利额（元）",
+                                 "gold":"金价走势（元/克）","position":"单价（元）与客群渗透率（%）"}[spec["topic"]])
+        require(spec in specs and spec["topic"] not in used and page["slideNo"]==i and page["layoutType"]=="native_chart")
+        used.add(spec["topic"])
+        slide=read(f"ppt/slides/slide{i}.xml")
+        require(page["title"] in [x.text for x in slide.findall(".//a:t",ns)])
+        require(not any(e.get("hidden") in ("1","true") or e.get("show")=="0" for e in slide.iter()))
+        frame,=slide.findall(".//p:graphicFrame",ns)
+        data=frame.find("a:graphic/a:graphicData",ns)
+        require(len(data)==1 and data.get("uri")==ns["c"] and data[0].tag=="{"+ns["c"]+"}chart")
+        xfrm=frame.find("p:xfrm",ns)
+        require(not xfrm.attrib and [int(xfrm[k].attrib[v]) for k,v in ((0,"x"),(0,"y"),(1,"cx"),(1,"cy"))]
+                ==[int(v*914400) for v in spec["box"]])
+        require(not slide.findall(".//p:pic",ns) and not slide.findall(".//p:grpSp",ns))
+        if not editorial_charts:
+            require(len(slide.findall(".//p:sp",ns))==3)
+        for shape in slide.findall(".//p:sp",ns):
+            off=shape.find("p:spPr/a:xfrm/a:off",ns)
+            ext=shape.find("p:spPr/a:xfrm/a:ext",ns)
+            require(int(off.get("y"))>=6.56*914400 or int(off.get("y"))+int(ext.get("cy"))<=1.78*914400)
+        chart=f"ppt/charts/chart{n}.xml"
+        book=f"ppt/embeddings/Microsoft_Excel_Sheet{n}.xlsx"
+        cr=f"ppt/charts/_rels/chart{n}.xml.rels"
+        sr=f"ppt/slides/_rels/slide{i}.xml.rels"
+        require(rels(sr)[rid(data[0])]==(ns["r"]+"/chart","../charts/chart%d.xml"%n))
+        require(rels(cr)=={"rId1":(ns["r"]+"/package","../embeddings/Microsoft_Excel_Sheet%d.xlsx"%n)})
+        require(types["/"+chart]=="application/vnd.openxmlformats-officedocument.drawingml.chart+xml" and "/"+book not in types)
+        edges.update(((sr,rid(data[0])),(cr,"rId1")))
+        check_chart_parts(spec,z.read(chart),z.read(book))
+        allowed.update((chart,book,cr))
+    require(allowed==members)
+    # Reject trailing data and local-header gaps, including hidden extra records.
+    import struct
+    fp=z.fp
+    fp.seek(-22,2)
+    require(fp.read(4)==b"PK\x05\x06" and not z.comment)
+    offset=0
+    for info in sorted(z.infolist(),key=lambda x:x.header_offset):
+        require(info.header_offset==offset and not info.flag_bits&8 and info.compress_type in (0,8))
+        fp.seek(offset)
+        head=fp.read(30)
+        size,extra=struct.unpack_from("<HH",head,26)
+        require(not extra and fp.read(size)==info.filename.encode() and head[:4]==b"PK\x03\x04"
+                and struct.unpack_from("<III",head,14)==(info.CRC,info.compress_size,info.file_size))
+        offset=fp.tell()+info.compress_size
+    require(offset==z.start_dir)
+    for name in names:
+        if name.endswith(".rels"):
+            for link in read(name):
+                if re.search(r"charts/|embeddings/|\.xlsx",link.get("Target",""),re.I) or link.get("Type","").endswith(("/package","/chart")):
+                    require((name,link.get("Id")) in edges)
+        if name.startswith("ppt/slides/slide") and name.endswith(".xml"):
+            require(len(read(name).findall(".//c:chart",ns))==int(any(name==f"ppt/slides/slide{i}.xml" for i,_ in pages)))
+    if title_spacing is not None:
+        title_spacing.update(editorial_charts)
+    return {n for n in allowed if n.endswith(".xlsx")}
+
+
+def audit_package_members(zf, plan_path=None):
     seen = set()
     if len(zf.infolist()) > 10000 or sum(x.file_size for x in zf.infolist()) > 500000000:
         raise ValueError("PACKAGE_SIZE")
+    title_spacing={}
+    approved_books=audit_charts(zf,plan_path,title_spacing=title_spacing)
     for item in zf.infolist():
         name = item.filename
         if name in seen or name.startswith("/") or ".." in name.split("/") or chr(92) in name:
@@ -359,6 +801,8 @@ def audit_package_members(zf):
         seen.add(name)
         if item.comment or zf.comment or name.startswith(("customXml/","ppt/comments/","ppt/tags/","ppt/oleObjects/")):
             raise ValueError("PRIVATE_METADATA")
+        if name in approved_books:
+            continue
         if item.flag_bits & 1 or item.file_size > 100000000 or name.startswith(("ppt/embeddings/","ppt/activeX/")):
             raise ValueError("NESTED_MEDIA")
         raw = zf.read(item)
@@ -388,6 +832,7 @@ def audit_package_members(zf):
                 raise ValueError("PRIVATE_PRESENTATION_DATA")
         if name.endswith(".xml") and (b' show="0"' in raw or b"/Users/" in raw or b"_archive_and_scripts/control/" in raw):
             raise ValueError("PRIVATE_PRESENTATION_DATA")
+    return title_spacing
 
 
 def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str = "auto") -> dict:
@@ -436,7 +881,11 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
     allowed_hex: set[str] | None = None
     if plan and isinstance(plan.get("style", {}).get("palette"), dict):
         palette = plan["style"]["palette"]
-        if plan["style"].get("layoutStyle", {}).get("presentation") == "swiss":
+        if "edition" in plan:
+            from v2.editorial import palette as editorial_palette
+            name=plan.get("slides",[{}])[0].get("editorial",{}).get("skin")
+            palette=editorial_palette(name) if name in ("ivory","obsidian","gallery") else {}
+        elif plan["style"].get("layoutStyle", {}).get("presentation") == "swiss":
             palette = presets["presets"][0]["palette"]
         allowed_hex = {v.lstrip("#").upper() for v in palette.values()} | {"FFFFFF", "000000"}
 
@@ -469,8 +918,19 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
     with zf:
         names = set(zf.namelist())
         try:
-            audit_package_members(zf)
-        except (ValueError,ET.ParseError,zipfile.BadZipFile,RuntimeError) as exc:
+            title_spacing = audit_package_members(zf,plan_path)
+            if plan and (plan.get("mode")=="final" or plan.get("buildState") or plan.get("sourceBrief") or plan.get("backfill")):
+                try:
+                    backfill.recheck(plan,zf)
+                    if plan.get("mode")=="final":
+                        from jewelry_pptx_build import verify_preview_lock
+                        lock=verify_preview_lock(plan,plan_path)
+                        if not lock["passed"]:
+                            raise ValueError(str(lock["errors"]))
+                        verified_checks.append("XDECK-01")
+                except (KeyError,ValueError,OSError,TypeError,AttributeError,ArithmeticError,IndexError) as exc:
+                    errors.append("[XDECK-01] "+str(exc))
+        except (ValueError,ET.ParseError,zipfile.BadZipFile,RuntimeError,KeyError,OSError,TypeError,AttributeError,IndexError,ArithmeticError) as exc:
             errors.append(f"[PACKAGE_POLICY] {exc}")
             return _make_l1_result(errors,warnings,0,copy_context,{},[],["l1_ooxml_static_qa"],pptx_sha256=pptx_sha256,deck_type=deck_type,plan_path=plan_path,plan_sha256=plan_sha256,plan_content_sha256=plan_content_sha256)
 
@@ -567,6 +1027,13 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                 except ET.ParseError as exc:
                     errors.append(f"[SLIDE_RELS_XML_INVALID] 第 {s_idx} 页关系 XML 解析失败：{exc}")
 
+            if s_idx<=len(plan_slides) and plan_slides[s_idx-1].get("chartSpec"):
+                for row in plan_slides[s_idx-1]["chartSpec"]["rows"]:
+                    issues,cautions=_scan_slide_compliance(row["label"],s_idx,gates,"public_copy","图表")
+                    errors.extend(issues)
+                    warnings.extend(cautions)
+            elif root.findall(".//{http://schemas.openxmlformats.org/drawingml/2006/chart}chart"):
+                errors.append("[CHART_UNPLANNED]")
             # Collect full slide text (shapes + native tables) for context resolution
             slide_texts: list[str] = []
             for sp in root.findall(".//p:sp", NS):
@@ -633,7 +1100,10 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                         if ((plan or {}).get("style",{}).get("layoutStyle",{}).get("presentation") == "swiss"
                                 and (x_pt < .73*72 or y_pt < .63*72 or x_pt+w_pt > 12.603*72 or y_pt+h_pt > 6.97*72)):
                             errors.append(f"[SAFE_MARGIN_VIOLATION] 第 {s_idx} 页文字越界")
-                        est_h = estimate_text_height_pt(full_text, w_pt, max_font_pt)
+                        if s_name in title_spacing:
+                            est_h = estimate_text_height_pt(full_text, w_pt, max_font_pt, title_spacing[s_name])
+                        else:
+                            est_h = estimate_text_height_pt(full_text, w_pt, max_font_pt)
                         if h_pt > 0 and est_h > h_pt * slack:
                             errors.append(
                                 f"[TEXT_OVERFLOW_RISK] 第 {s_idx} 页文本框估算高 {round(est_h, 1)}pt 超过框高 {round(h_pt, 1)}pt"
@@ -755,7 +1225,10 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                     if x < .73 or y < .63 or x+w > 12.603 or y+h > 6.97:
                         valid = False
                         if (plan_path and s_idx <= len(plan_slides)
-                                and plan_slides[s_idx-1].get("layoutType") == "full_bleed_hero"
+                                and (expected.get("layoutType")=="full_bleed_hero" or
+                                     (expected.get("layoutType")=="editorial_M03" and "XDECK-01" in verified_checks
+                                      and "edition" in plan and expected["editorial"]["master"]=="M03"
+                                      and (int(off.get("x")),int(off.get("y")),int(ext.get("cx")),int(ext.get("cy")))==(0,0,12192000,6858000)))
                                 and len(root.findall(".//p:pic", NS)) == 1
                                 and rid in image_ids and re.fullmatch(r"ppt/media/[^/]+",target)
                                 and not pic.find("p:spPr/a:xfrm",NS).attrib):
@@ -1045,8 +1518,9 @@ def main() -> int:
     overall_passed = bool(l1["passed"] and l2_ok)
     if args.require_visual_render and vstat != "RENDERED":
         overall_passed = False
-    delivery_ready = bool(overall_passed and vstat == "RENDERED" and plan_path and json.loads(plan_path.read_text()).get("buildState") == "FINAL_APPROVED")
+    delivery_ready = bool(overall_passed and vstat == "RENDERED" and plan_path and "XDECK-01" in verified and json.loads(plan_path.read_text()).get("buildState") == "FINAL_APPROVED")
 
+    paired=bool(plan_path and plan_path.is_file() and "edition" in json.loads(plan_path.read_text()))
     report = {
         "schemaVersion": "1.0.0",
         "docType": "jewelry-deck-qa-report",
@@ -1055,7 +1529,8 @@ def main() -> int:
         **l2,
         "passed": overall_passed,
         "degraded": degraded,
-        "deliveryReady": delivery_ready,
+        "deliveryReady": delivery_ready and not paired,
+        **({"editionReady":delivery_ready,"requiresPair":True} if paired else {}),
         "verifiedChecks": verified,
         "skippedChecks": skipped,
     }

@@ -2,6 +2,12 @@
 
 All notable changes to **SHIP** are documented in this file.
 
+## jewelry-rd 2.0.0 · 2027-01-01 (local candidate)
+
+- The optional pack adds 8 entry points (L0 and A–G), 60 work cards and 596 unique counterexamples. L3 covers store identity, imagery, craft, CAD, design, marketing and layout.
+- Poster-style XDeck produces short and full editions of deck 06 from one source. Each has its own review and sign-off. The coordinator owns the record. Visual, modeling and promotion roles return changes and evidence for the same revision.
+- SHIP stays at 1.0.0 under MIT. For rollback, check current hashes and restore the matching pack, entry points and role backups together after approval. Stop on drift.
+
 ## [1.0.0] - 2026-12-29
 
 ### Added

@@ -393,13 +393,28 @@ def eval_oss_multihost_contract(ctx: EvalContext) -> str:
     return "4 类宿主模板目录与 ship_export_oss.py 黑盒入口就绪"
 
 
+def jewelry_contract(meta, directory):
+    """旧版保留原元数据门槛。2.0 另验精确八入口、卡全集与旧工具完整性。"""
+    if not (directory/"scripts/jewelry_v2.py").exists():
+        return meta.get("version") == "1.0.0" and "dispatcher" not in meta
+    entries = ["entry/"+s+".md" for s in ("L0", *"ABCDEFG")]
+    ids = {f"{g}{i:02d}" for g,n in zip("ABCDEFG",(10,7,6,12,8,7,10)) for i in range(1,n+1)}
+    registry = json.loads((directory/"references/v2/index.json").read_text(encoding="utf-8"))
+    return (meta.get("version") == "2.0.0" and meta.get("entrypoints") == entries
+            and meta.get("dispatcher") == "scripts/jewelry_v2.py" and set(registry) == ids
+            and all((directory/v).is_file() for v in entries)
+            and all((directory/"cards"/(k+".md")).is_file() for k in ids)
+            and len(set(meta["companionTools"])) == 8
+            and all((directory/t).is_file() for t in meta["companionTools"]))
+
+
 def eval_jwl_pack_and_isolation(ctx: EvalContext) -> str:
     jwl_dir = ctx.packs_dir / "jewelry-rd"
     pack_json = jwl_dir / "pack.json"
     if not pack_json.is_file():
         raise AssertionError("缺少 domain-packs/jewelry-rd/pack.json")
     meta = json.loads(pack_json.read_text(encoding="utf-8"))
-    if meta.get("name") != "jewelry-rd" or meta.get("version") != "1.0.0" or len(meta.get("appliesToStages", [])) != 6:
+    if meta.get("name") != "jewelry-rd" or not jewelry_contract(meta, jwl_dir) or len(meta.get("appliesToStages", [])) != 6:
         raise AssertionError(f"jewelry-rd pack.json 元数据异常: {meta}")
     expected_decks = [
         "market-research",
@@ -1226,6 +1241,85 @@ def _make_duplicate_plte_png(width: int, height: int) -> bytes:
     )
 
 
+def _visual_fixture(project, skus, rivals, revision=1, project_id="TEST-demo", inputs=None, source=None, staged=()):
+    """Synthetic pictures for legacy final planning and signed-delivery simulations only."""
+    import hashlib, struct, zlib
+    sha=lambda b:hashlib.sha256(b).hexdigest()
+    limits=dict(width=96,height=72,minEdge="2",minIdentityPixels=2304,displayWidthEmu=1100000,displayHeightEmu=800000)
+    spec={f"{i:02d}":dict(thumb=limits,scene=limits) for i in range(1,7)}
+    manifest=dict(version="visual/1",revision=revision,projectId=project_id,owner="TEST-model",
+                  reviewer="TEST-reader",audience="internal",spec=spec,objects=[],assets=[])
+    def pattern(seed,subject):
+        def pixel(x,y):
+            code=subject if 16<=x<80 and 18<=y<54 else seed
+            return bytes(((x*3+code*11)%256,(y*5+code*2)%256,(x+y*7)%256))
+        raw=b"".join(b"\0"+b"".join(pixel(x,y) for x in range(96)) for y in range(72))
+        return (b"\x89PNG\r\n\x1a\n"+_png_pack_chunk(b"IHDR",struct.pack(">IIBBBBB",96,72,8,2,0,0,0))
+                +_png_pack_chunk(b"IDAT",zlib.compress(raw))+_png_pack_chunk(b"IEND",b""))
+    groups=[("product",skus,["02","03","04","05","06"],"T05"),("competitor",rivals,["01"],"T01")]
+    groups.extend((kind,[label],sorted({book,"06"}),tier) for kind,label,book,tier,_ in staged)
+    paths={label:path for _,label,_,_,path in staged}
+    for kind,subjects,books,tier in groups:
+        for subject in subjects:
+            sample=len(manifest["objects"])+1
+            obj=dict(kind=kind,object=subject,revision=revision,stage="render" if kind=="product" else "research",
+                     books=books,limits=spec["01"],slots={},owner="TEST-author")
+            manifest["objects"].append(obj)
+            for role in (["source","thumb"] if kind=="competitor" else ["source","thumb","scene"]):
+                aid="fixture-"+str(len(manifest["assets"])+1)
+                rel=paths[subject] if role=="source" and subject in paths else "visual-test/"+aid+".png"
+                if kind=="product" and role=="source" and (project/"03-design"/subject/"hero_3a.png").is_file():
+                    rel="03-design/"+subject+"/hero_3a.png"
+                raw=pattern(len(manifest["assets"])+20,sample)
+                if source and kind=="product" and role=="source":
+                    raw=source
+                (project/rel).parent.mkdir(exist_ok=True)
+                (project/rel).write_bytes(raw)
+                key=sha(raw)
+                asset=dict(kind=kind,object=subject,projectId=project_id,id=aid,revision=revision,path=rel,sha256=key,books=books,
+                           role=role,tier=tier,owner="TEST-author",reviewer="TEST-reader",permission="internal",audiences=["internal","presentation"],
+                           expires="2099-01-01",revoked=False,privateOriginal=False,actions=["read","display","adapt"])
+                if role=="source":
+                    obj["sourceHash"]=key
+                else:
+                    asset["feature"]=dict(landmark="TEST object detail",sourceBox=[16,18,64,36],targetBox=[16,18,64,36])
+                    asset["parentHash"]=obj["sourceHash"]
+                    obj["slots"][role]=key
+                    if inputs is not None:
+                        inputs.append(dict(asset,subject=subject,sourceId=aid,purpose="backfill",approvedBy="TEST-review",
+                                           decks=books,visualKind=kind))
+                manifest["assets"].append(asset)
+    raw=json.dumps(manifest,ensure_ascii=False,sort_keys=True).encode()
+    (project/"visual-inventory.json").write_bytes(raw)
+    return manifest,sha(raw)
+
+
+def _visual_slide(ref,slide,images):
+    """Single-page synthetic gallery with independently addressed media for the six-book receipt regression."""
+    import zipfile
+    _write_synthetic_pptx(ref,slide)
+    if not images:
+        return
+    with zipfile.ZipFile(ref) as z:
+        parts={k:z.read(k) for k in z.namelist()}
+    links=[]
+    pics=[]
+    for i,image in enumerate(images):
+        rid="rId"+str(i+1)
+        name="image"+str(i+1)+".png"
+        links.append(f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/{name}"/>')
+        parts["ppt/media/"+name]=image
+        pics.append(f'<p:pic><p:nvPicPr><p:cNvPr id="{3+i}" name="{name}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>'
+                    f'<p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+                    f'<p:spPr><a:xfrm><a:off x="{900000+i*2020000}" y="4200000"/><a:ext cx="1800000" cy="1350000"/></a:xfrm>'
+                    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>')
+    parts["ppt/slides/slide1.xml"]=slide.replace('<p:sld ', '<p:sld xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ').replace('</p:spTree>',"".join(pics)+'</p:spTree>').encode()
+    parts["ppt/slides/_rels/slide1.xml.rels"]=('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+''.join(links)+'</Relationships>').encode()
+    with zipfile.ZipFile(ref,"w") as z:
+        for k,v in parts.items():
+            z.writestr(k,v)
+
+
 def _write_synthetic_pptx(dest: Path, slide_xml: str, png_bytes: bytes | None = None) -> None:
     import zipfile
 
@@ -1547,6 +1641,13 @@ def eval_jwl_ppt_outline_and_preview_gate(ctx: EvalContext) -> str:
     _write_stage_md("05-vi-packaging/05-vi-packaging.md", "| 终端陈列 | display_t07.png | T07 | 平柜 |\n| 礼盒实景 | box_t07.png | T07 | 包装 |")
     _write_stage_md("06-marketing/06-marketing-promotion.md", "| 佩戴实景 | wear_t06.png | T06 | 过审佩戴 |\n| 轨道定帧 | frame_t10.png | T10 | 成片定帧 |")
 
+    if (jwl_dir/"scripts/v2/backfill.py").is_file():
+        staged=[("prop","终端陈列","05","T07","05-vi-packaging/display_t07.png"),
+                ("vi","礼盒实景","05","T07","05-vi-packaging/box_t07.png"),
+                ("photo","佩戴实景","06","T06","06-marketing/wear_t06.png"),
+                ("photo","轨道定帧","06","T10","06-marketing/frame_t10.png")]
+        _,visual_hash=_visual_fixture(pb_proj,["SKU-ER-001","SKU-ER-002"],["品牌"+c for c in "甲乙丙丁戊"],staged=staged)
+        pb_brief.write_text(pb_brief.read_text(encoding="utf-8").replace("\n\n","\nvisualHash="+visual_hash+"\n\n",1),encoding="utf-8")
     # 1. Stage 01 market-research --mode final succeeds WITHOUT ring dims or BOM
     r_m01_ok = run_py(plan_cli, "--brief", str(pb_brief), "--deck-type", "market-research", "--mode", "final", "--json", cwd=ctx.sandbox)
     if r_m01_ok.returncode != 0:
@@ -2568,7 +2669,7 @@ def eval_jwl_decision_checkpoints_contract(ctx: EvalContext) -> str:
         raise AssertionError("07-deck-composer/SKILL.md 缺少与 Step 2 样张锁版的零重复衔接说明")
 
     meta = json.loads((jwl_dir / "pack.json").read_text(encoding="utf-8"))
-    if meta.get("version") != "1.0.0" or len(meta.get("appliesToStages", [])) != 6:
+    if not jewelry_contract(meta, jwl_dir) or len(meta.get("appliesToStages", [])) != 6:
         raise AssertionError(f"pack.json 版本或主阶段元数据异常: {meta}")
     ref_docs = set(meta.get("referenceDocs", []))
     for req_ref in (
@@ -2606,7 +2707,7 @@ def eval_jwl_layout_34_and_tiered_wall(ctx: EvalContext) -> str:
             raise AssertionError(f"project-layout.md 缺少关键规范锚点: {anchor}")
 
     meta = json.loads((jwl_dir / "pack.json").read_text(encoding="utf-8"))
-    if meta.get("version") != "1.0.0" or len(meta.get("appliesToStages", [])) != 6:
+    if not jewelry_contract(meta, jwl_dir) or len(meta.get("appliesToStages", [])) != 6:
         raise AssertionError(f"pack.json 版本或 6 阶段主干异常: {meta}")
     if "references/project-layout.md" not in set(meta.get("referenceDocs", [])):
         raise AssertionError("pack.json referenceDocs 未登记 references/project-layout.md")
@@ -3643,7 +3744,7 @@ def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
     if r_mm.returncode == 0 or "DELTA_SKU_MISMATCH" not in r_mm.stdout or "DELTA_BUDGET_CAP_RELAXED" not in r_mm.stdout:
         raise AssertionError(f"SKU 错配或放宽预算上限未被拦截: {r_mm.stdout}")
 
-    # 4. Budget slimming <70% (<6650B) & pack.json 1.0.0 lock
+    # 4. Budget slimming <70% (<6650B) & pack.json version contract
     pl_raw = (jwl_dir / "references/project-layout.md").read_bytes()
     dc_raw = (jwl_dir / "references/decision-checkpoints.md").read_bytes()
     if len(pl_raw) >= 6650 or len(pl_raw.decode("utf-8").splitlines()) > 130:
@@ -3651,7 +3752,7 @@ def eval_jwl_template_conflict_weight_and_budget(ctx: EvalContext) -> str:
     if len(dc_raw) >= 6650 or len(dc_raw.decode("utf-8").splitlines()) > 62:
         raise AssertionError(f"decision-checkpoints.md 未压回 <70% (<6650B) 或 >62 行: {len(dc_raw)}B")
     meta = json.loads((jwl_dir / "pack.json").read_text(encoding="utf-8"))
-    if meta.get("version") != "1.0.0" or len(meta.get("appliesToStages", [])) != 6:
+    if not jewelry_contract(meta, jwl_dir) or len(meta.get("appliesToStages", [])) != 6:
         raise AssertionError(f"pack.json 版本或 6 阶段主干被意外改动: {meta}")
 
     return f"1A空模板与冲突表拦截、减重放行开关红线校验、project-layout({len(pl_raw)}B)与decision-checkpoints({len(dc_raw)}B)<70%全通过"
@@ -4413,7 +4514,8 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     (real_deliv / "DELIVERABLES/03-给品牌与宣发包/brand-and-copy.md").write_text("# 品牌VI与合规宣发文案\n本系列采用 Au750 实测克重透明披露并支持复检。\n", encoding="utf-8")
     (real_deliv / "DELIVERABLES/04-视觉与视频资产包/01_hero_final.png").write_bytes(tiny_png)
 
-    def _write_deck_plan_and_qa(deck_root: Path, deck_id: str, ppt_fname: str, slide_cnt: int = 1, mode: str = "final", qa_degraded: bool = False, include_sha: bool = True) -> None:
+    # Preserve the old unbound, self-reported plan/QA pair only as an adversarial input.
+    def _write_unbound_pair(deck_root: Path, deck_id: str, ppt_fname: str) -> None:
         ddir = deck_root / deck_id
         ddir.mkdir(parents=True, exist_ok=True)
         plan_p = ddir / "deck-plan.json"
@@ -4421,10 +4523,10 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
             "docType": "jewelry-deck-plan",
             "deckType": deck_id,
             "filename": ppt_fname,
-            "mode": mode,
+            "mode": "final",
             "passed": True,
-            "slideCount": slide_cnt,
-            "slides": [{"slideNo": i,"layoutType":"cover"} for i in range(1, slide_cnt + 1)],
+            "slideCount": 1,
+            "slides": [{"slideNo": 1, "layoutType": "cover"}],
         }, ensure_ascii=False), encoding="utf-8")
         ppt_on_disk = deck_root.parent / "DELIVERABLES/01-全套汇报PPT" / ppt_fname
         qa_payload: dict = {
@@ -4434,12 +4536,11 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
             "planSha256": hashlib.sha256(plan_p.read_bytes()).hexdigest(),
             "passed": True,
             "errorCount": 0,
-            "slideCount": slide_cnt,
-            "degraded": qa_degraded,
-            "visualQaStatus": "DEGRADED_STATIC_ONLY" if qa_degraded else "RENDERED",
+            "slideCount": 1,
+            "degraded": False,
+            "visualQaStatus": "RENDERED",
+            "pptxSha256": hashlib.sha256(ppt_on_disk.read_bytes()).hexdigest(),
         }
-        if include_sha and ppt_on_disk.is_file():
-            qa_payload["pptxSha256"] = hashlib.sha256(ppt_on_disk.read_bytes()).hexdigest()
         (ddir / "qa-report.json").write_text(json.dumps(qa_payload, ensure_ascii=False), encoding="utf-8")
 
     # Anti-tautology (C item + P0-R06): empty 3-tag shell, empty <p:pic/> and empty <a:tbl/> PPTX MUST be rejected
@@ -4498,7 +4599,107 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         raise AssertionError(f"1A 缺失 PPT 规划与 QA 报告未被阻断: {r_no_pq.stdout}")
 
     for did, fname in six_formal_pairs:
-        _write_deck_plan_and_qa(real_deliv / "07-deck", did, fname, slide_cnt=1, mode="final", qa_degraded=False)
+        _write_unbound_pair(real_deliv / "07-deck", did, fname)
+    unbound = run_py(media_cli, "--project-root", str(real_deliv), "--inspect-inventory", "--json", cwd=ctx.sandbox)
+    blocked = json.loads(unbound.stdout)
+    inventory = blocked["checks"]["deliverables"]
+    bad_trace = inventory["pptTrace"]
+    errors = blocked["errors"]
+    if (unbound.returncode != 1 or blocked["passed"] is not False or blocked["deliveryReady"] is not False
+            or not blocked["checks"]["hygiene"]["passed"] or inventory["pptSetMatched"] != "six-decks"
+            or set(bad_trace) != set(six_formal_names) or len(errors) != len(six_formal_names)):
+        raise AssertionError(f"缺上游旧六册未在完整库存路径被拒收: {unbound.stdout}")
+    for fname, row in bad_trace.items():
+        if (not row["planMatched"] or not row["qaMatched"] or row["pptxSha256"] != row["qaPptxSha256"]
+                or row["liveL1QaPassed"] is not False or not any(
+                    e.startswith("[DELIVERABLE_PPTX_QA_LIVE_FAILED]") and fname in e
+                    and e.endswith("[XDECK-01] 终稿缺上游原件或发布状态") for e in errors)):
+            raise AssertionError(f"{fname} 应仅由实时 L1 拒收缺件终稿: {unbound.stdout}")
+
+    import runpy
+    from datetime import date
+    build = runpy.run_path(str(jwl_dir / "scripts/jewelry_pptx_build.py"))
+    backfill = build["backfill"]
+    import jewelry_deck_plan as planner
+    qa_cli_15 = jwl_dir / "scripts/jewelry_deck_qa.py"
+
+    def _prepare_inventory(project, skus):
+        rivals = [f"TEST-{i}" for i in range(1, 6)]
+        _, digest = _visual_fixture(project, skus, rivals, project_id="COL-2026-F")
+        brief = project / "COLLECTION_BRIEF.md"
+        with brief.open("a", encoding="utf-8") as out:
+            out.write(f"\nvisualHash={digest}\n\n## 合成竞品\n| 品牌 | 成色与克重 | 主石 | 零售价 | 差异化 |\n|---|---|---|---|---|\n")
+            for i, label in enumerate(rivals, 1):
+                out.write(f"| {label} | Au750 {i}g | 无 | {1000*i} | 戒臂宽度 {i}mm |\n")
+
+    def _inventory_qa(project, deck_id, filename, *, degraded=False, omit_hash=False):
+        deck = project / "07-deck" / deck_id
+        ppt = project / "DELIVERABLES/01-全套汇报PPT" / filename
+        result = run_py(qa_cli_15, "--pptx", str(ppt), "--plan", str(deck / "deck-plan.json"), "--json",
+                        cwd=ctx.sandbox, env_extra={"JEWELRY_FORCE_NO_SOFFICE": "1"} if degraded else None)
+        report = json.loads(result.stdout)
+        if (result.returncode or not report["passed"] or "XDECK-01" not in report["verifiedChecks"]
+                or report["deliveryReady"] or (degraded and report["visualQaStatus"] != "DEGRADED_STATIC_ONLY")):
+            raise AssertionError(f"合成库存稿未通过实时静态复验: {result.stdout}")
+        if omit_hash:
+            del report["pptxSha256"]
+        (deck / "qa-report.json").write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+
+    def _replace_in_pptx(ppt, member, old, new):
+        # Only change the requested XML text. A title swap must not silently drop the image chain.
+        with zipfile.ZipFile(ppt) as archive:
+            parts = {n: archive.read(n) for n in archive.namelist()}
+        if parts[member].count(old) != 1:
+            raise AssertionError(f"合成稿替换位置不唯一: {member}")
+        parts[member] = parts[member].replace(old, new)
+        with zipfile.ZipFile(ppt, "w") as archive:
+            for name, data in parts.items():
+                archive.writestr(name, data)
+
+    def _inventory_decks(project, pairs, skus):
+        brief = project / "COLLECTION_BRIEF.md"
+        for deck_id, filename in pairs:
+            deck = project / "07-deck" / deck_id
+            deck.mkdir(parents=True, exist_ok=True)
+            ppt = project / "DELIVERABLES/01-全套汇报PPT" / filename
+            book = backfill.BOOKS[deck_id]
+            manifest, files = backfill.contract(project, book, skus)
+            slots = manifest["slots"]
+            expected = {("competitor", f"TEST-{i}", "thumb") for i in range(1, 6)} if book == "01" else {
+                ("product", sku, role) for sku in skus for role in ("thumb", "scene")}
+            if {(s["kind"], s["object"], s["role"]) for s in slots} != expected or len(slots) != len(expected):
+                raise AssertionError(f"库存稿 {book} 实际图槽不符: {slots}")
+            refs = [backfill.ref(project, s) for s in slots]
+            _visual_slide(ppt, _real_slide_xml(filename), [Path(r["path"]).read_bytes() for r in refs])
+            # Give the one-slide OOXML fixture a real 16:9 canvas for visibility and bounds checks.
+            _replace_in_pptx(ppt, "ppt/presentation.xml", b"</p:presentation>",
+                             b'<p:sldSz cx="12192000" cy="6858000"/></p:presentation>')
+
+            # Inventory is final-mode proposal material. It carries no commercial release authority.
+            inputs = {str(p): build["sha256_file"](p) for p in [brief, *files]}
+            slide = dict(slideNo=1, layoutType="cover", title=filename, kicker=book, imageRefs=refs)
+            plan = dict(docType="jewelry-deck-plan", deckType=deck_id, filename=filename, mode="final",
+                        buildState="FORMAL_PROPOSAL", sourceBrief=str(brief), sourceSkuOrder=skus,
+                        slideCount=1, slides=[slide], inputHashes=inputs, backfill=manifest,
+                        assetHashes={r["path"]: inputs[r["path"]] for r in refs})
+            preview = deck / "style-preview.html"
+            preview.write_text(planner.render_style_preview_html(plan), encoding="utf-8")
+            plan["previewLockGate"] = dict(previewHtmlSha256=build["sha256_file"](preview))
+            lock = dict(approved=True, approvedBy="TEST-preview", approvedDate=date.today().isoformat(),
+                        planInputsSha256=hashlib.sha256(json.dumps(inputs, sort_keys=True, ensure_ascii=False).encode()).hexdigest(),
+                        planContentSha256=build["compute_plan_content_sha256"](plan), **plan["previewLockGate"])
+            (deck / "style-preview.lock.json").write_text(json.dumps(lock), encoding="utf-8")
+            plan_path = deck / "deck-plan.json"
+            verified = build["verify_preview_lock"](plan, plan_path)
+            if not verified["passed"]:
+                raise AssertionError(verified["errors"])
+            plan["passed"] = verified["passed"]
+            plan_path.write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+            _inventory_qa(project, deck_id, filename)
+
+    inventory_skus = ["SKU-RG-001"]
+    _prepare_inventory(real_deliv, inventory_skus)
+    _inventory_decks(real_deliv, six_formal_pairs, inventory_skus)
 
     r_fok = run_py(media_cli, "--project-root", str(real_deliv), "--inspect-inventory", "--json", cwd=ctx.sandbox)
     if r_fok.returncode != 0:
@@ -4507,20 +4708,24 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     if unauth.returncode != 1 or "LEGACY_FULL_REVIEW_REQUIRED" not in unauth.stdout:
         raise AssertionError("合成清单不得冒充正式签收")
     fok_j = json.loads(r_fok.stdout)
+    live = fok_j["checks"]["deliverables"]["pptTrace"]
+    if set(live) != set(six_formal_names) or not all(row["liveL1QaPassed"] is True for row in live.values()):
+        raise AssertionError(f"合成六册须逐册实时复验: {live}")
     if fok_j.get("checks", {}).get("deliverables", {}).get("pptSetMatched") != "six-decks" or fok_j.get("deliveryReady") is not False:
         raise AssertionError(f"6 份正式交付包状态字段异常: {fok_j}")
 
     # Patch C (P0-N02): missing pptxSha256, swapped same-name/same-slide PPTX, and duplicate conflicting QA MUST block
-    _write_deck_plan_and_qa(real_deliv / "07-deck", "market-research", six_formal_names[0], slide_cnt=1, mode="final", include_sha=False)
+    _inventory_qa(real_deliv, *six_formal_pairs[0], omit_hash=True)
     r_qa_nosha = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
     if r_qa_nosha.returncode == 0 or "DELIVERABLE_PPTX_QA_HASH_MISSING" not in r_qa_nosha.stdout:
         raise AssertionError(f"P0-N02 缺失 pptxSha256 的 QA 报告未被阻断: {r_qa_nosha.stdout}")
-    _write_deck_plan_and_qa(real_deliv / "07-deck", "market-research", six_formal_names[0], slide_cnt=1, mode="final")
+    _inventory_qa(real_deliv, *six_formal_pairs[0])
 
-    orig_ppt0 = (real_deliv / "DELIVERABLES/01-全套汇报PPT" / six_formal_names[0]).read_bytes()
-    _write_synthetic_pptx(real_deliv / "DELIVERABLES/01-全套汇报PPT" / six_formal_names[0], _real_slide_xml("同名同页数偷换稿件"))
+    ppt0_path = real_deliv / "DELIVERABLES/01-全套汇报PPT" / six_formal_names[0]
+    orig_ppt0 = ppt0_path.read_bytes()
+    _replace_in_pptx(ppt0_path, "ppt/slides/slide1.xml", six_formal_names[0].encode(), "同名同页数偷换稿件".encode())
     r_qa_swap = run_py(media_cli, "--project-root", str(real_deliv), "--formal-deliverables", "--json", cwd=ctx.sandbox)
-    (real_deliv / "DELIVERABLES/01-全套汇报PPT" / six_formal_names[0]).write_bytes(orig_ppt0)
+    ppt0_path.write_bytes(orig_ppt0)
     if r_qa_swap.returncode == 0 or "DELIVERABLE_PPTX_QA_HASH_MISMATCH" not in r_qa_swap.stdout:
         raise AssertionError(f"P0-N02 同名同页数换稿沿用旧 QA 未被阻断: {r_qa_swap.stdout}")
 
@@ -4536,12 +4741,10 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
 
     # Patch D & Patch E (P0-N02): live L1 static QA blocks (a) swapped bad PPTX ("[UNKNOWN] 全网第一") with synchronized forged pptxSha256 & passed=true,
     # and (b) real failed QA report tampered to passed=true, errorCount=0 while keeping its real failure errors[]
-    qa_cli_15 = jwl_dir / "scripts/jewelry_deck_qa.py"
-    ppt0_path = real_deliv / "DELIVERABLES/01-全套汇报PPT" / six_formal_names[0]
     plan0_path = real_deliv / "07-deck/market-research/deck-plan.json"
     qa0_path = real_deliv / "07-deck/market-research/qa-report.json"
     orig_qa0_txt = qa0_path.read_text(encoding="utf-8")
-    _write_synthetic_pptx(ppt0_path, _real_slide_xml("[UNKNOWN] 全网第一"))
+    _replace_in_pptx(ppt0_path, "ppt/slides/slide1.xml", six_formal_names[0].encode(), "[UNKNOWN] 全网第一".encode())
     r_real_fail_qa = run_py(qa_cli_15, "--pptx", str(ppt0_path), "--plan", str(plan0_path), "--json", cwd=ctx.sandbox)
     real_fail_qa = json.loads(r_real_fail_qa.stdout)
     if (
@@ -4642,14 +4845,14 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         raise AssertionError(f"Patch D (P0-N08) 预算与起版单双源零售价漂移未被交叉对账拦截: {r_bb_drift.stdout}")
 
     # Decision 1A degraded QA: L1 passed (errorCount=0) with degraded=true -> exit 0, degraded=true, deliveryReady=false
-    _write_deck_plan_and_qa(real_deliv / "07-deck", "market-research", six_formal_names[0], slide_cnt=1, mode="final", qa_degraded=True)
+    _inventory_qa(real_deliv, *six_formal_pairs[0], degraded=True)
     r_qa_deg = run_py(media_cli, "--project-root", str(real_deliv), "--inspect-inventory", "--json", cwd=ctx.sandbox)
     if r_qa_deg.returncode != 0:
         raise AssertionError(f"1A 降级 QA 未返 exit 0: {r_qa_deg.stdout}")
     qad_j = json.loads(r_qa_deg.stdout)
     if qad_j.get("degraded") is not True or qad_j.get("deliveryReady") is not False or "DELIVERABLE_PPTX_QA_DEGRADED_WARN" not in r_qa_deg.stdout:
         raise AssertionError(f"1A 降级 QA 未正确透传 degraded/deliveryReady/告警: {qad_j}")
-    _write_deck_plan_and_qa(real_deliv / "07-deck", "market-research", six_formal_names[0], slide_cnt=1, mode="final", qa_degraded=False)
+    _inventory_qa(real_deliv, *six_formal_pairs[0])
 
     # P0-R06 & P0-R11 negatives: 12-byte truncated PNG, zero-area STL, SKU-01 vs SKU-010 collision, standalone --formal-deliverables hygiene (.tmp & symlink)
     trunc_png_path = real_deliv / "DELIVERABLES/04-视觉与视频资产包/01_hero_final.png"
@@ -4686,9 +4889,9 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     for rel in ("DELIVERABLES/01-全套汇报PPT", "DELIVERABLES/02-给工厂起版包/SKU-010", "DELIVERABLES/03-给品牌与宣发包", "DELIVERABLES/04-视觉与视频资产包"):
         (sku_coll_proj / rel).mkdir(parents=True, exist_ok=True)
     (sku_coll_proj / "COLLECTION_BRIEF.md").write_text("## 4. SKU 矩阵\n| SKU-01 | 戒指 |\n| SKU-010 | 吊坠 |\n", encoding="utf-8")
-    for did, fname in six_formal_pairs:
-        _write_synthetic_pptx(sku_coll_proj / "DELIVERABLES/01-全套汇报PPT" / fname, _real_slide_xml(fname))
-        _write_deck_plan_and_qa(sku_coll_proj / "07-deck", did, fname, slide_cnt=1, mode="final")
+    collision_skus = ["SKU-01", "SKU-010"]
+    _prepare_inventory(sku_coll_proj, collision_skus)
+    _inventory_decks(sku_coll_proj, six_formal_pairs, collision_skus)
     tp_010 = json.loads(json.dumps(tp_real))
     tp_010["skuCode"] = "SKU-010"
     (sku_coll_proj / "DELIVERABLES/02-给工厂起版包/SKU-010/FACTORY_TECH_PACK.json").write_text(json.dumps(tp_010), encoding="utf-8")
@@ -4712,9 +4915,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         ("vi-packaging-marketing", "03-包装与推广方案.pptx"),
         ("master-proposal", "04-系列研发总方案.pptx"),
     )
-    for did, fname in legacy_pairs:
-        _write_synthetic_pptx(real_deliv / "DELIVERABLES/01-全套汇报PPT" / fname, _real_slide_xml(fname))
-        _write_deck_plan_and_qa(real_deliv / "07-deck", did, fname, slide_cnt=1, mode="final")
+    _inventory_decks(real_deliv, legacy_pairs, inventory_skus)
     r_leg_ok = run_py(media_cli, "--project-root", str(real_deliv), "--inspect-inventory", "--json", cwd=ctx.sandbox)
     if r_leg_ok.returncode != 0 or "LEGACY_DECK_SET_WARN" not in r_leg_ok.stdout:
         raise AssertionError(f"完整旧 4 份套件未按 3A 兼容放行并输出 LEGACY_DECK_SET_WARN: {r_leg_ok.stdout}")
@@ -4992,9 +5193,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         p_old.unlink()
     if (real_deliv / "07-deck").is_dir():
         shutil.rmtree(real_deliv / "07-deck")
-    for did, fname in six_formal_pairs:
-        _write_synthetic_pptx(real_deliv / "DELIVERABLES/01-全套汇报PPT" / fname, _real_slide_xml(fname))
-        _write_deck_plan_and_qa(real_deliv / "07-deck", did, fname, slide_cnt=1, mode="final")
+    _inventory_decks(real_deliv, six_formal_pairs, inventory_skus)
     orig_img = real_deliv / "04-3d-cad/SKU-RG-001/studio_renders/01_hero_3q.png"
     orig_img.parent.mkdir(parents=True, exist_ok=True)
     orig_img.write_bytes(tiny_png)
@@ -5182,6 +5381,12 @@ def exercise_signed_deliveries(ctx, root, scripts, pairs, slide_xml, tp, stl, pn
     brand = "03-给品牌与宣发包/"
     standard = ctx.sandbox/"test-reference"
     standard.mkdir()
+    if (scripts/"v2/backfill.py").is_file():
+        # Use a non-flat protected detail as the signed 3A source in the simulated delivery.
+        prototype=standard/"visual-seed"
+        prototype.mkdir()
+        seed,_=_visual_fixture(prototype,[sku],[])
+        png=(prototype/seed["assets"][0]["path"]).read_bytes()
     test_id = "SYNTHETIC-CONTRACT-ONLY"
     tools = runpy.run_path(str(scripts/"jewelry_deck_qa.py"))["find_visual_tools"]()
     missing = [name for name in ("soffice", "pdftoppm") if not tools[name]]
@@ -5243,6 +5448,11 @@ def exercise_signed_deliveries(ctx, root, scripts, pairs, slide_xml, tp, stl, pn
         if "05" in modules:
             pkg="05-vi-packaging/packaging/packaging-spec.json"
             controlled[pkg]=put(project/pkg,enc(dict(revision=rev,packagingCost=95,dimensions=[20,30,40])))
+        visual_data=None
+        if "07" in modules and (scripts/"v2/backfill.py").is_file():
+            scope["inputs"]=list(inputs)  # Keep the equivalent-input negative cases separate from pictures.
+            visual_data,scope["visualHash"]=_visual_fixture(project,[sku] if full else [],[str(j) for j in range(5)],
+                                                            rev,test_id,scope["inputs"],png)
         digest=obj(scope)
         brief=("# COLLECTION_BRIEF · SYNTHETIC\n> 状态：`"+("LOCKED-S6" if full else "DRAFT")+"`\nscopeHash="+digest+
                "\n## 4. SKU 矩阵\n| "+sku+" | 主推戒指 | Au750-YG |\n").encode()
@@ -5263,6 +5473,9 @@ def exercise_signed_deliveries(ctx, root, scripts, pairs, slide_xml, tp, stl, pn
                 row["search"].update(screenshot=proof,screenshotSha256=proof_hash)
             if m=="01":
                 row["competitors"]=[dict(id=str(i),alloy="Au",weight=1,stone="无",price=1,channel="TEST",date=day,image=proof,imageSha256=proof_hash) for i in range(5)]
+                if visual_data:
+                    for entry,asset in zip(row["competitors"],[a for a in visual_data["assets"] if a["kind"]=="competitor" and a["role"]=="source"],strict=True):
+                        entry.update(image=asset["path"],imageSha256=asset["sha256"])
             if m=="02":
                 row.update(moq=1,breakEven=2,reuse="yes",schedule="day",scenarios=scenario,retailPolicy="linked",retailDeltaPerRawUnit=10.6,basePrice=480,
                     sizes=[dict(sizeMm=10,unit="件",grossG=10,polishLoss=.1,castLoss=.1,netG=9,inputG=11,craftCost=1,retailFee=2)],
@@ -5305,13 +5518,20 @@ def exercise_signed_deliveries(ctx, root, scripts, pairs, slide_xml, tp, stl, pn
             else:
                 add("限范围/样本.md",b"TEST scoped contract only","copy",outputs[0]["id"])
         else:
+            if visual_data:
+                put(project/gate["CONTROL"],enc(scope))
             for i,(kind,filename) in enumerate(pairs if full else pairs[:1],1):
                 title = filename if full else "部分交付 "+"、".join(modules)+" · 排除 "+"、".join(excluded)
                 if not full:
                     filename="范围-01.pptx"
                 deck=project/"07-deck"/kind
                 reference=ref/filename
-                _write_synthetic_pptx(reference,slide_xml(title))
+                refs,visual_files=[],[]
+                if visual_data:
+                    api=build["backfill"]
+                    visual,visual_files=api.contract(project,f"{i:02d}")
+                    refs=[api.ref(project,r) for r in visual["slots"]]
+                _visual_slide(reference,slide_xml(title),[Path(r["path"]).read_bytes() for r in refs])
                 with zipfile.ZipFile(reference) as z:
                     parts=[(n,z.read(n)) for n in z.namelist()]
                 with zipfile.ZipFile(reference,"w") as z:
@@ -5325,6 +5545,21 @@ def exercise_signed_deliveries(ctx, root, scripts, pairs, slide_xml, tp, stl, pn
                     slides=[dict(slideNo=1,layoutType="cover",title=title)],inputHashes=inputs_hash,assetHashes={},
                     buildState="FINAL_APPROVED" if full else "FORMAL_PROPOSAL",finalApproval=dict(verified=full,approvedBy="TEST-approval"),
                     previewLockGate=dict(previewHtmlSha256=html))
+                if visual_data:
+                    inputs_hash.update({str(f):sha(f.read_bytes()) for f in visual_files})
+                    plan.update(sourceBrief=str(project/"COLLECTION_BRIEF.md"),backfill=visual,
+                                assetHashes={r["path"]:sha(Path(r["path"]).read_bytes()) for r in refs})
+                    plan["slides"][0]["imageRefs"]=refs
+                    if full:
+                        import jewelry_deck_plan as planner
+                        content=planner.compute_pre_approval_content_sha256(plan,plan["assetHashes"])
+                        upstream=sha(json.dumps(inputs_hash,sort_keys=True,ensure_ascii=False).encode())
+                        ticket=dict(approved=True,approvedDate=day,approvedBy="TEST-approval",collectionId=test_id,revision=rev,
+                                    deckType=kind,preApprovalContentSha256=content,upstreamEvidenceSha256=upstream)
+                        file=deck/"simulation-approval.json"
+                        inputs_hash[str(file)]=put(file,enc(ticket))
+                        plan.update(preApprovalContentSha256=content,upstreamEvidenceSha256=upstream,
+                                    finalApproval=dict(ticket,verified=True,path=str(file)))
                 lock=dict(approved=True,approvedBy="TEST-preview",approvedDate=day,previewHtmlSha256=html,
                      planInputsSha256=sha(json.dumps(inputs_hash,sort_keys=True,ensure_ascii=False).encode()),planContentSha256=build["compute_plan_content_sha256"](plan))
                 put(deck/"style-preview.lock.json",enc(lock))
@@ -5587,7 +5822,87 @@ def eval_jwl_batch(ctx):
     return "合成夹具，非批准 " + ", ".join(seen)
 
 
+def chart_fixture(topic):
+    from datetime import date, timedelta
+    day = date.today()
+    rows = []
+    for i in range(5):
+        values = {"price":[100+i*20,140+i*20],"weight":[2+i],"gold":[700+i*10],
+                  "cost":[60+i,40-i],"position":[100+i*20,20+i*10]}[topic]
+        label = str(day-timedelta(days=4-i)) if topic=="gold" else "款"+str(i+1)
+        rows.append(dict(key=str(i), label=label, values=list(map(str,values))))
+        if topic=="cost":
+            rows[-1]["total"]="100"
+    return dict(topic=topic,rows=rows,asOf=str(day),basis="同渠道足金",
+                units={"price":["元"],"weight":["克"],"gold":["元/克"],
+                       "cost":["元"],"position":["元","%"]}[topic])
+
+
+def eval_jwl_chart(ctx):
+    import runpy, copy
+    scripts = ctx.packs_dir/"jewelry-rd/scripts"
+    def api(name):
+        return runpy.run_path(str(scripts/("jewelry_"+name+".py")))
+    p,b,q,d = map(api, ("deck_plan","pptx_build","deck_qa","media_audit"))
+    n = int(ctx.sandbox.name[-2:])
+    topic = {28:"price",29:"gold",30:"cost",31:"position"}.get(n,"price")
+    data = chart_fixture(topic)
+    spec = p["chart_data"](data)
+    assert spec["kind"] == {"gold":"line","cost":"stack","position":"xy"}.get(topic,"column")
+    if n<=31:
+        if n==28:
+            data["rows"][0]["values"].pop()
+        elif n==29:
+            data["rows"]=data["rows"][-2:]
+        elif n==30:
+            data["units"]=["%"]
+        else:
+            data["rows"][0]["values"][1]="青年"
+        assert p["chart_data"](data) is None
+        return "合成数据选型和拒画"
+    page = dict(slideNo=1,layoutType="native_chart",chartSpec=spec)
+    plan = dict(slides=[page],style={})
+    if n==32:
+        digest = b["compute_plan_content_sha256"](plan)
+        assert digest==p["compute_plan_content_sha256"](plan)
+        spec["units"]=["克"]
+        assert digest!=b["compute_plan_content_sha256"](plan)
+    elif n==36:
+        pages=p["_chunk_table_slides"](dict(table=dict(headers=["SKU"],rows=[[str(i)] for i in range(17)]),title="款"))
+        assert [len(x["table"]["rows"]) for x in pages]==[7,7,3]
+        layout=b["compute_slide_layout_spec"](page,{}, {})
+        chart=next(x for x in layout["primitives"] if x["kind"]=="chart")
+        chart["left"]=-1
+        assert b["validate_layout_primitives"](layout)
+    elif n==35:
+        from datetime import date
+        right=dict(audiences=["presentation"],allowedPurposes=["chart"],permission="extract",revoked=False,
+                   privateOriginal=False,expires=str(date.today()),decks=["01"],fields=["label","values"])
+        assert p["chart_allowed"](right,"01","presentation")
+        for field,value in (("revoked",True),("permission","display"),("privateOriginal",True),("fields",["key"])):
+            assert not p["chart_allowed"](dict(right,**{field:value}),"01","presentation")
+    else:
+        for name in ("price","weight","gold","cost","position"):
+            data=chart_fixture(name)
+            if name=="weight":
+                data["rows"][0]["label"]="较长的款式名称"
+            spec=p["chart_data"](data)
+            xml,book=b["chart_parts"](spec)
+            for audit in (q,d):
+                audit["check_chart_parts"](spec,xml,book)
+                bad = (xml, book+b"hidden") if n==33 else (xml.replace(b"$A$",b"$Z$"),book)
+                if n==37:
+                    bad=(xml.replace(b'rId1',b'rId8'),book)
+                try:
+                    audit["check_chart_parts"](spec,*bad)
+                except ValueError:
+                    continue
+                raise AssertionError("图表篡改漏检")
+    return "合成结构与反例通过，真实渲染另验"
+
+
 HANDLERS = {
+    "eval_jwl_chart": eval_jwl_chart,
     "eval_jwl_batch": eval_jwl_batch,
     "eval_route_conflicts": eval_route_conflicts,
     "eval_route_reversible_fast": eval_route_reversible_fast,

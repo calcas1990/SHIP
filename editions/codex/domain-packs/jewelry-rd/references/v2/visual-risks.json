@@ -1,0 +1,532 @@
+{
+  "VI-01": {
+    "id": "VI-01",
+    "domain": "VI01",
+    "trigger": "missingMark",
+    "source": "VI01:648",
+    "applicable": "01",
+    "reject": "印记缺厂家代号，装饰图挤占法定内容",
+    "rework": "开模前审字段，成品复核并隔离不符批",
+    "inspect": "商品、工厂复查。开模前审字段"
+  },
+  "VI-02": {
+    "id": "VI-02",
+    "domain": "VI01",
+    "trigger": "damagedMark",
+    "source": "VI01:649",
+    "applicable": "01",
+    "reject": "小标缩坏、钢印反向、抛光后消失",
+    "rework": "首件走完整工序，清点读向和内孔，拒绝只看电脑放大图",
+    "inspect": "设计、品控复查。首件走完整工序"
+  },
+  "VI-03": {
+    "id": "VI-03",
+    "domain": "VI01",
+    "trigger": "goldShift",
+    "source": "VI01:650",
+    "applicable": "01,02,05,13",
+    "reject": "同名金色在箔、喷漆、电镀和屏幕上各不相同",
+    "rework": "采购前分别封样，多角度看，同立面锁批次",
+    "inspect": "品牌、采购复查。采购前分别封样"
+  },
+  "VI-04": {
+    "id": "VI-04",
+    "domain": "VI01",
+    "trigger": "fontLicense",
+    "source": "VI01:651",
+    "applicable": "01,11,12,15",
+    "reject": "字体只获个人许可，开业前全套换字",
+    "rework": "设计定稿前列使用场景和席位，留合法替代",
+    "inspect": "品牌复查。设计定稿前列使用场景和席位"
+  },
+  "VI-05": {
+    "id": "VI-05",
+    "domain": "VI01",
+    "trigger": "fasciaLimit",
+    "source": "VI01:652",
+    "applicable": "02",
+    "reject": "商场限高或不能外挑，门头做完装不上",
+    "rework": "先批结构、亮度和边界，再加工，留电源检修位",
+    "inspect": "工程复查。先批结构、亮度和边界"
+  },
+  "VI-06": {
+    "id": "VI-06",
+    "domain": "VI01",
+    "trigger": "movePath",
+    "source": "VI01:653",
+    "applicable": "05",
+    "reject": "样柜能用，整柜进不了货梯或转角",
+    "rework": "开料前核包装外廓、货梯和路径，定分段及拼缝",
+    "inspect": "柜厂、工程复查。开料前核包装外廓、货梯和路径"
+  },
+  "VI-07": {
+    "id": "VI-07",
+    "domain": "VI01",
+    "trigger": "wireConflict",
+    "source": "VI01:654",
+    "applicable": "04,05,09",
+    "reject": "地插错位、柜脚压线，开业前重开地面",
+    "rework": "封地前按最终柜号放线，拍照量距，电工与柜厂会签",
+    "inspect": "机电复查。封地前按最终柜号放线"
+  },
+  "VI-08": {
+    "id": "VI-08",
+    "domain": "VI01",
+    "trigger": "castGreen",
+    "source": "VI01:655",
+    "applicable": "04,07",
+    "reject": "裸灯下好看，合柜黄金发青",
+    "rework": "采购灯前加玻璃、衬板、旁柜灯逐项排查，换光谱或底色",
+    "inspect": "照明、商品复查。采购灯前加玻璃、衬板、旁柜灯逐项排查"
+  },
+  "VI-09": {
+    "id": "VI-09",
+    "domain": "VI01",
+    "trigger": "glare",
+    "source": "VI01:656",
+    "applicable": "03,04,05",
+    "reject": "顶灯映在玻璃正中，顾客只看见自己",
+    "rework": "按真实观察点改入射方向和遮光，最后才升级玻璃",
+    "inspect": "照明复查。按真实观察点改入射方向和遮光"
+  },
+  "VI-10": {
+    "id": "VI-10",
+    "domain": "VI01",
+    "trigger": "batchShift",
+    "source": "VI01:657",
+    "applicable": "04",
+    "reject": "光源型号相同但分批补货偏色、调暗闪烁",
+    "rework": "收货核批号与驱动，分档复测并留备件",
+    "inspect": "照明、采购复查。收货核批号与驱动"
+  },
+  "VI-11": {
+    "id": "VI-11",
+    "domain": "VI01",
+    "trigger": "clearance",
+    "source": "VI01:658",
+    "applicable": "05,07",
+    "reject": "只按柜外尺寸做底盘，锁框和灯槽吃掉净空",
+    "rework": "首件量最窄处及抽出路径，满货试开合",
+    "inspect": "柜厂、道具厂复查。首件量最窄处及抽出路径"
+  },
+  "VI-12": {
+    "id": "VI-12",
+    "domain": "VI01",
+    "trigger": "transfer",
+    "source": "VI01:659",
+    "applicable": "07,08",
+    "reject": "长绒托掉纤卡爪、染料沾白珠",
+    "rework": "批产前爪样、干湿擦、对照试片测试，疑似材料停用",
+    "inspect": "道具厂复查。批产前爪样、干湿擦、对照试片测试"
+  },
+  "VI-13": {
+    "id": "VI-13",
+    "domain": "VI01",
+    "trigger": "forceFit",
+    "source": "VI01:660",
+    "applicable": "07,14",
+    "reject": "通用手镯枕撑开空心镯，链条被强折",
+    "rework": "按圈口与自然弧度换芯，不能强塞或靠弹力硬撑",
+    "inspect": "陈列复查。按圈口与自然弧度换芯"
+  },
+  "VI-14": {
+    "id": "VI-14",
+    "domain": "VI01",
+    "trigger": "feeBasis",
+    "source": "VI01:661",
+    "applicable": "09,11",
+    "reject": "按件与按克说明不清，换购时才知费用",
+    "rework": "成交前给试算单，留条款版本",
+    "inspect": "运营复查。成交前给试算单"
+  },
+  "VI-15": {
+    "id": "VI-15",
+    "domain": "VI01",
+    "trigger": "scaleRecord",
+    "source": "VI01:662",
+    "applicable": "09",
+    "reject": "贸易结算秤未经规定检定，品牌垫又影响稳定",
+    "rework": "开业前验器号和有效记录，软垫移到旁边",
+    "inspect": "店长复查。开业前验器号和有效记录"
+  },
+  "VI-16": {
+    "id": "VI-16",
+    "domain": "VI01",
+    "trigger": "priceVersion",
+    "source": "VI01:663",
+    "applicable": "09,11,12",
+    "reject": "变价只改大盘，平板、柜卡、结算价不同",
+    "rework": "同一生效版本联调，按件、按克和活动各测一单",
+    "inspect": "收银复查。同一生效版本联调"
+  },
+  "VI-17": {
+    "id": "VI-17",
+    "domain": "VI01",
+    "trigger": "garment",
+    "source": "VI01:664",
+    "applicable": "10",
+    "reject": "袖扣刮台、手套打滑、胸针落盘",
+    "rework": "试装时带盘取货并洗样，删外露硬件，配合手尺码",
+    "inspect": "店长、制服厂复查。试装时带盘取货并洗样"
+  },
+  "VI-18": {
+    "id": "VI-18",
+    "domain": "VI01",
+    "trigger": "snag",
+    "source": "VI01:665",
+    "applicable": "13,14",
+    "reject": "盒盖顶爪、耳针顶底、链子在运输中打结",
+    "rework": "最难款试闭盒，用等重替身做运输验证，修芯后再批量",
+    "inspect": "包材厂复查。最难款试闭盒"
+  },
+  "VI-19": {
+    "id": "VI-19",
+    "domain": "VI01",
+    "trigger": "bagFit",
+    "source": "VI01:666",
+    "applicable": "13,15",
+    "reject": "纸袋装得下盒，证书却必须折；绳扣磨花盒面",
+    "rework": "全套连票据试装试提，改袋深或扣件保护",
+    "inspect": "采购复查。全套连票据试装试提"
+  },
+  "VI-20": {
+    "id": "VI-20",
+    "domain": "VI01",
+    "trigger": "tarnish",
+    "source": "VI01:667",
+    "applicable": "07,15",
+    "reject": "含硫材料致银件变色，赠送清洁布误用于敏感表面",
+    "rework": "核材料和养护分流，留对照样跟踪",
+    "inspect": "商品、采购复查。核材料和养护分流"
+  },
+  "VI-21": {
+    "id": "VI-21",
+    "domain": "VI01",
+    "trigger": "expiredScreen",
+    "source": "VI01:668",
+    "applicable": "12,17",
+    "reject": "屏幕比例不合、过期活动继续播、扫码链在代理手里",
+    "rework": "原机循环和断网测试，品牌账号接管，设撤下人",
+    "inspect": "数字运营复查。原机循环和断网测试"
+  },
+  "VI-22": {
+    "id": "VI-22",
+    "domain": "VI01",
+    "trigger": "teaConflict",
+    "source": "VI01:669",
+    "applicable": "16",
+    "reject": "茶水泼到货盘、定制瓶贴盖掉必要标签",
+    "rework": "接待与货盘分区，审原瓶和纸套实样",
+    "inspect": "店长复查。接待与货盘分区"
+  },
+  "VI-23": {
+    "id": "VI-23",
+    "domain": "VI01",
+    "trigger": "overstock",
+    "source": "VI01:670",
+    "applicable": "13,16,17",
+    "reject": "大量订婚庆盒、生日礼和带年份红包，现金压仓",
+    "rework": "看订单和领取率，预约制、通用壳及小批改版",
+    "inspect": "采购复查。看订单和领取率"
+  },
+  "VI-24": {
+    "id": "VI-24",
+    "domain": "VI01",
+    "trigger": "doubleCharge",
+    "source": "VI01:671",
+    "applicable": "*",
+    "reject": "低报价漏夜施、税、安装和二搬，厂商重复收灯费",
+    "rework": "发统一工程量表，逐项确认包含关系及变更单价",
+    "inspect": "项目负责人复查。发统一工程量表"
+  },
+  "VI-25": {
+    "id": "VI-25",
+    "domain": "VI01",
+    "trigger": "missingSource",
+    "source": "VI01:672",
+    "applicable": "*",
+    "reject": "只有渲染图和成品 PDF，补单被迫重画",
+    "rework": "首款前约定源文件清单，尾款前异机打开和模拟改版",
+    "inspect": "品牌、采购复查。首款前约定源文件清单"
+  },
+  "VI-26": {
+    "id": "VI-26",
+    "domain": "VI01",
+    "trigger": "blockedPath",
+    "source": "VI01:673",
+    "applicable": "02,04,09,12,17",
+    "reject": "临时展架挡通道、换陈遮提示、镜面泄露支付画面",
+    "rework": "每次改陈后再让陌生人走一遍，现场撤除障碍",
+    "inspect": "工程、运营复查。每次改陈后再让陌生人走一遍"
+  },
+  "VIS-01": {
+    "id": "VIS-01",
+    "domain": "VI02",
+    "trigger": "greenCast",
+    "source": "VI02:321",
+    "applicable": "F01–F05",
+    "reject": "黄金暗部泛绿，亮部尚正常",
+    "rework": "遮掉绿墙、绿衣、灰绿底，单开中性主光拍对照，再核白平衡",
+    "inspect": "金面恢复对应样品的暖暗调，灰卡与白钻无连带偏色"
+  },
+  "VIS-02": {
+    "id": "VIS-02",
+    "domain": "VI02",
+    "trigger": "plasticGold",
+    "source": "VI02:322",
+    "applicable": "F01–F05",
+    "reject": "荧光塑料黄，整圈只有黄和白两色",
+    "rework": "降低染色反射，查红绿通道裁切，拉开长屏与暗卡的反射层次",
+    "inspect": "亮带、本色、暗折边顺曲面连续过渡"
+  },
+  "VIS-03": {
+    "id": "VIS-03",
+    "domain": "VI02",
+    "trigger": "waxSkin",
+    "source": "VI02:323",
+    "applicable": "F01–F05",
+    "reject": "AI 网红蜡像脸，手背像橡皮",
+    "rework": "关闭全局皮肤平滑，恢复耳廓、甲缘、绒毛、指褶与接触影",
+    "inspect": "100% 下同焦平面有真实纹理，没有重复毛孔贴片"
+  },
+  "VIS-04": {
+    "id": "VIS-04",
+    "domain": "VI02",
+    "trigger": "propFirst",
+    "source": "VI02:324",
+    "applicable": "F01–F05",
+    "reject": "布景、石脉或真花先于珠宝被看到",
+    "rework": "关掉道具层比较，撤最醒目的一件，再算占幅",
+    "inspect": "总占幅不超 20%，高反差不超 5%，缩图先见主件"
+  },
+  "VIS-05": {
+    "id": "VIS-05",
+    "domain": "VI02",
+    "trigger": "blownDetail",
+    "source": "VI02:325",
+    "applicable": "F01–F05",
+    "reject": "爪尖、花丝或釉边连片死白",
+    "rework": "查原片单通道过曝，降低热点或转屏，原始数据已丢就重拍",
+    "inspect": "放大可沿关键纹样走完，不靠手绘补回"
+  },
+  "VIS-06": {
+    "id": "VIS-06",
+    "domain": "VI02",
+    "trigger": "stiffHand",
+    "source": "VI02:326",
+    "applicable": "F01–F05",
+    "reject": "五指等距张开，折腕、僵硬鸡爪手",
+    "rework": "托肘，松握后展开，指尖按先后落下，转前臂调角度",
+    "inspect": "关节方向自然、指腹不泛白，戒面仍朝镜头"
+  },
+  "VIS-07": {
+    "id": "VIS-07",
+    "domain": "VI02",
+    "trigger": "oversize",
+    "source": "VI02:327",
+    "applicable": "F01–F05",
+    "reject": "戒面、耳坠或坠身被放得过大",
+    "rework": "对同角度实戴，查手是否前伸、产品层是否独立放大",
+    "inspect": "参照比例吻合，戒面不侵入邻指，耳坠与颈侧关系真实"
+  },
+  "VIS-08": {
+    "id": "VIS-08",
+    "domain": "VI02",
+    "trigger": "undersize",
+    "source": "VI02:328",
+    "applicable": "F01–F05",
+    "reject": "细链缩成发丝，主石明显偏小",
+    "rework": "查单位换算、二次缩放与景别，改近景或提高有效像素",
+    "inspect": "同一尺度参照下尺寸吻合，缩图仍能辨别主轮廓"
+  },
+  "VIS-09": {
+    "id": "VIS-09",
+    "domain": "VI02",
+    "trigger": "fakeFire",
+    "source": "VI02:329",
+    "applicable": "F01–F05",
+    "reject": "四角星芒、满钻等亮、彩虹贴片",
+    "rework": "删除星芒与复制闪点，关点光后逐步找真实亮面",
+    "inspect": "相邻刻面有明暗差，火彩局部出现且不遮爪"
+  },
+  "VIS-10": {
+    "id": "VIS-10",
+    "domain": "VI02",
+    "trigger": "distractingCloth",
+    "source": "VI02:330",
+    "applicable": "F01–F05",
+    "reject": "碎花、粗罗纹、亮扣与戒指争视线",
+    "rework": "换素面细织物，退袖、移开纽扣和有强反光的褶峰",
+    "inspect": "转为灰度后产品比衣料纹样更易辨认"
+  },
+  "VIS-11": {
+    "id": "VIS-11",
+    "domain": "VI02",
+    "trigger": "overloaded",
+    "source": "VI02:331",
+    "applicable": "F01–F05",
+    "reject": "叠戴满屏同宽同亮，没有主次",
+    "rework": "从单件起逐件加回，改用一宽一细、空指或长短差",
+    "inspect": "一眼能指出主件，每件真实轮廓可分"
+  },
+  "VIS-12": {
+    "id": "VIS-12",
+    "domain": "VI02",
+    "trigger": "chalkGold",
+    "source": "VI02:332",
+    "applicable": "F01–F05",
+    "reject": "古法金像灰泥，或砂面变粗砂纸",
+    "rework": "核对工艺近照，调整掠光方向与强度，降低过高的粗糙度和锐化量",
+    "inspect": "远看有暖金体积，近看砂面、花丝与亮边各有区别"
+  },
+  "VIS-13": {
+    "id": "VIS-13",
+    "domain": "VI02",
+    "trigger": "floatingEar",
+    "source": "VI02:333",
+    "applicable": "F01–F05",
+    "reject": "耳饰悬浮、无耳洞支点或穿过颈部",
+    "rework": "对照耳针、耳夹与耳圈实物结构，重排前后遮挡与下垂方向",
+    "inspect": "受力点可信，耳垂未被夸张拉长，末端不穿模"
+  },
+  "VIS-14": {
+    "id": "VIS-14",
+    "domain": "VI02",
+    "trigger": "hairCover",
+    "source": "VI02:334",
+    "applicable": "F01–F05",
+    "reject": "发丝割断耳坠或暗发吃掉链条",
+    "rework": "收起主件侧头发，保留远侧轻碎发，必要时加窄轮廓光",
+    "inspect": "在目标尺寸从挂点到末端可连续追踪"
+  },
+  "VIS-15": {
+    "id": "VIS-15",
+    "domain": "VI02",
+    "trigger": "deadGem",
+    "source": "VI02:335",
+    "applicable": "F01–F05",
+    "reject": "彩宝发黑、全透或像内置灯泡",
+    "rework": "比较中性正光与背侧补光，核吸收、法线、光线反弹及曝光",
+    "inspect": "体色、分带和切面与实样相符，边缘没有自发光晕"
+  },
+  "VIS-16": {
+    "id": "VIS-16",
+    "domain": "VI02",
+    "trigger": "lostFocus",
+    "source": "VI02:336",
+    "applicable": "F01–F05",
+    "reject": "眼睛锐利，主戒、耳坠末端或远侧镶爪虚焦",
+    "rework": "改焦平面、收小光圈，静物补移焦帧，真人停稳重拍",
+    "inspect": "承诺展示的主件全部通过 1∶1 检查"
+  },
+  "VIS-17": {
+    "id": "VIS-17",
+    "domain": "VI02",
+    "trigger": "clip",
+    "source": "VI02:337",
+    "applicable": "F01–F05",
+    "reject": "套系被裁断，横图转竖图切掉主坠",
+    "rework": "重套每个比例安全框，空间不足就另取竖版",
+    "inspect": "四边、字区和中缝均未侵入关键结构"
+  },
+  "VIS-18": {
+    "id": "VIS-18",
+    "domain": "VI02",
+    "trigger": "symbolPile",
+    "source": "VI02:338",
+    "applicable": "F01–F05",
+    "reject": "影楼式符号堆满，背景讲完了全部故事",
+    "rework": "只留一个局部符号，减色、降对比、扩大连续空区",
+    "inspect": "盲看先说出珠宝，再说出主题"
+  },
+  "VIS-19": {
+    "id": "VIS-19",
+    "domain": "VI02",
+    "trigger": "mutation",
+    "source": "VI02:339",
+    "applicable": "F01–F05",
+    "reject": "自动生成增减镶爪、填死镂空或换链节",
+    "rework": "与授权多角度原图逐区叠对，恢复锁定产品层或重做模型",
+    "inspect": "石数、爪数、纹样、连接与朝向逐项一致"
+  },
+  "VIS-20": {
+    "id": "VIS-20",
+    "domain": "VI02",
+    "trigger": "float",
+    "source": "VI02:340",
+    "applicable": "F01–F05",
+    "reject": "软链悬空，硬镯贴成软带，胸针浮在衣外",
+    "rework": "重建承重点、重力线、链段前后和局部面料压力",
+    "inspect": "每个接触处都有合理遮挡、间隙或接触影"
+  },
+  "VIS-21": {
+    "id": "VIS-21",
+    "domain": "VI02",
+    "trigger": "plasticSurface",
+    "source": "VI02:341",
+    "applicable": "F01–F05",
+    "reject": "珍珠像白塑料，玉像绿玻璃，珐琅像滴胶",
+    "rework": "按样品拆分表面反射、内部透感和底层颜色，撤统一高光滤镜",
+    "inspect": "珠有光源像，玉有真实厚薄差，釉边与金胎可分"
+  },
+  "VIS-22": {
+    "id": "VIS-22",
+    "domain": "VI02",
+    "trigger": "competing",
+    "source": "VI02:342",
+    "applicable": "F01–F05",
+    "reject": "套系中脸、耳、项链、戒指同时抢眼",
+    "rework": "重新指定主件，调整副件角度、眼神光与手的位置",
+    "inspect": "缩图能明确说出主角，其他货品的数量和颜色未被改写"
+  },
+  "VIS-23": {
+    "id": "VIS-23",
+    "domain": "VI02",
+    "trigger": "outline",
+    "source": "VI02:343",
+    "applicable": "F01–F05",
+    "reject": "黑金边像描线，戒孔倒映机位和杂物",
+    "rework": "清理反射环境，退黑卡、换灰卡、用白条收边",
+    "inspect": "暗带随曲面宽窄变化，内圈仍有层次"
+  },
+  "VIS-24": {
+    "id": "VIS-24",
+    "domain": "VI02",
+    "trigger": "banding",
+    "source": "VI02:344",
+    "applicable": "F01–F05",
+    "reject": "光晕像圆盘，暗角像黑框，背景出现条带",
+    "rework": "扩大光区、偏移亮心、关闭暗角，回高位深母版重做渐变",
+    "inspect": "导出后在目标屏和 100% 下均无硬圈或明显分层"
+  },
+  "VIS-25": {
+    "id": "VIS-25",
+    "domain": "VI02",
+    "trigger": "doubleShadow",
+    "source": "VI02:345",
+    "applicable": "F01–F05",
+    "reject": "倒影像第二件商品，地面出现两套硬影",
+    "rework": "降低反射面亮度，移走第二硬光，按真实反射面重建倒影",
+    "inspect": "数量无歧义，接地点与投影方向一致"
+  },
+  "VIS-26": {
+    "id": "VIS-26",
+    "domain": "VI02",
+    "trigger": "stackGhost",
+    "source": "VI02:346",
+    "applicable": "F01–F05",
+    "reject": "堆栈后细爪分叉、链孔糊边或双轮廓",
+    "rework": "对齐原帧，检查清晰区重叠与主体移动，局部取回真实帧",
+    "inspect": "轮廓单一，透明区无错位，镶口数量未变"
+  },
+  "XDECK-01": {
+    "id": "XDECK-01",
+    "domain": "XDeck",
+    "trigger": "missingBackfill",
+    "source": "XDeck:图槽回填",
+    "applicable": "01–06",
+    "reject": "有涉图对象却只有表格、占位、无权、错版或画面未上页",
+    "rework": "回原对象重取已授权缩略图和适用场景图，重新计划、签锁、构建、L1/L2 和交付复验",
+    "inspect": "按真实清单、签据、规格和页面关系回读，缺一项退回"
+  }
+}

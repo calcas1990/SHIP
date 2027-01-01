@@ -32,6 +32,8 @@ import zlib
 from pathlib import Path
 
 PACK_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PACK_DIR / "scripts"))
+from v2 import backfill
 PRESETS_PATH = PACK_DIR / "references/ppt-style-presets.json"
 BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
 BOM_SCRIPT = PACK_DIR / "scripts/jewelry_weight_bom.py"
@@ -2458,6 +2460,145 @@ def reconcile_competitors(brief, summary):
     return first or second
 
 
+# Only signed, field-limited extracts are eligible. Never infer numbers from prose.
+def chart_allowed(item, deck, audience):
+    from datetime import date
+    return (item.get("permission") == "extract" and item.get("fields") == ["label","values"]
+            and "chart" in item.get("allowedPurposes", []) and deck in item.get("decks", [])
+            and audience in item.get("audiences", []) and item.get("privateOriginal") is False
+            and item.get("revoked") is False and date.fromisoformat(item["expires"]) >= date.today())
+
+
+def chart_data(data):
+    from datetime import date, timedelta
+    from decimal import Decimal
+    topic,rows = data["topic"],data["rows"]
+    units = {"price":["元"],"weight":["克"],"gold":["元/克"],"cost":["元"],"position":["元","%"]}
+    if set(data)!={"topic","rows","units","basis","asOf"} or not data["basis"] or data["units"]!=units[topic]:
+        return None
+    if date.fromisoformat(data["asOf"])!=date.today():
+        raise ValueError("CHART_STALE")
+    low,high = {"gold":(3,12),"cost":(1,7),"position":(3,8)}.get(topic,(5,7))
+    if not low<=len(rows)<=high:
+        return None
+    labels = [r["label"] for r in rows]
+    if len(set(labels))!=len(rows) or len({r["key"] for r in rows})!=len(rows):
+        raise ValueError("CHART_DUPLICATE")
+    count = len(rows[0]["values"])
+    if count not in {"gold":(1,), "cost":(2,), "position":(2,)}.get(topic,(1,2)):
+        return None
+    numbers = []
+    for r in rows:
+        if (set(r)!=({"key","label","values","total"} if topic=="cost" else {"key","label","values"})
+                or not re.fullmatch(r"[一-鿿A-Za-z0-9][一-鿿A-Za-z0-9-]{0,9}",r["label"])
+                or re.search(r"最[佳好高]|第一|绝对|顶级|唯一|国家级|UNKNOWN|TBD",r["label"],re.I)
+                or not r["key"] or len(r["values"])!=count or not isinstance(r["values"],list)
+                or any(not isinstance(v,str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,2})?",v)
+                       for v in r["values"])):
+            return None
+        vals = list(map(Decimal,r["values"]))
+        if topic=="cost":
+            if sum(vals)!=Decimal(r["total"]):
+                raise ValueError("CHART_COST")
+            if min(vals)<=0 or min(vals)*10<sum(vals):
+                return None
+        elif vals[0]<=0 or (topic=="position" and vals[1]>100) or (topic!="position" and vals!=sorted(vals)):
+            return None
+        numbers.append(vals)
+    if topic=="gold":
+        days = list(map(date.fromisoformat,labels))
+        if days[-1]!=date.today() or any(b-a!=timedelta(days=1) for a,b in zip(days,days[1:])):
+            return None
+    if topic=="position":
+        if any(len(set(axis))<2 for axis in zip(*numbers)):
+            return None
+        for i,(x,y) in enumerate(numbers):
+            if any(abs(x-u)*6<max(v[0] for v in numbers) and abs(y-vv)*8<max(v[1] for v in numbers)
+                   for u,vv in numbers[:i]):
+                return None
+    kind = {"gold":"line","cost":"stack","position":"xy"}.get(topic,
+            "column" if len(rows)<=5 and max(map(len,labels))<=6 else "bar")
+    return dict(data,kind=kind,box=[.75,1.78,11.83,4.78],style="swiss",
+                series={"gold":["金价"],"cost":["成本","毛利额"],"position":labels}.get(topic,
+                        ["下限","上限"] if count==2 else ["实测"]))
+
+
+def chart_json(path):
+    def unique(items):
+        if len(dict(items))!=len(items):
+            raise ValueError("CHART_DUPLICATE")
+        return dict(items)
+    return json.loads(path.read_bytes(),object_pairs_hook=unique)
+
+
+def chart_sources(root, scope, deck):
+    if not any(x.get("purpose")=="chart" and deck in x.get("decks",[]) for x in scope["inputs"]):
+        return []
+    audience, = {x["audience"] for x in scope["deliverables"] if x.get("deck")==deck}
+    found = {}
+    for item in scope["inputs"]:
+        if item.get("purpose")!="chart" or deck not in item.get("decks",[]) or item.get("permission")!="extract":
+            continue
+        if item.get("revision")!=scope["revision"] or not item.get("approvedBy") or not item.get("reviewer"):
+            raise ValueError("CHART_REVISION")
+        parent = item
+        seen = set()
+        while True:
+            path = root/parent["path"]
+            if (not chart_allowed(parent,deck,audience) or parent["sha256"] in seen
+                    or path.resolve()!=path or root not in path.parents or path.stat().st_nlink!=1
+                    or hashlib.sha256(path.read_bytes()).hexdigest()!=parent["sha256"]):
+                raise ValueError("CHART_RIGHTS")
+            seen.add(parent["sha256"])
+            if not parent.get("derived"):
+                break
+            parent, = [x for x in scope["inputs"] if x["sha256"]==parent["parentHash"]]
+        data = chart_json(root/item["path"])
+        topic = data["topic"]
+        stage = "02" if topic=="cost" else "01"
+        if deck not in (stage,"06") or stage not in scope["modules"] or topic in found:
+            raise ValueError("CHART_SCOPE")
+        spec = chart_data(data)
+        if spec:
+            gates = [g for g in scope["gates"] if g["stage"]==stage]
+            if not gates or any(g["status"]!="PASS" or g["revision"]!=scope["revision"]
+                    or g["scopeHash"]!=scope["approval"]["scopeHash"] or g["author"]==g["reviewer"]
+                    or item["sha256"] not in g.get("chartHashes",[]) for g in gates):
+                raise ValueError("CHART_EVIDENCE")
+            if topic=="cost" and [r["key"] for r in spec["rows"]]!=scope["skuIds"]:
+                raise ValueError("CHART_SKU")
+            if topic=="cost":
+                import subprocess,sys
+                from decimal import Decimal
+                base=scope["scenarioSources"]["1"]
+                budget=root/base["path"]
+                if budget.resolve()!=budget or root not in budget.parents or hashlib.sha256(budget.read_bytes()).hexdigest()!=base["sha256"]:
+                    raise ValueError("CHART_BOM_SOURCE")
+                run=subprocess.run([sys.executable,"-B",str(PACK_DIR/"scripts/jewelry_weight_bom.py"),
+                                    "--input",str(budget),"--json"],capture_output=True)
+                bom=json.loads(run.stdout,parse_float=Decimal)
+                if run.returncode or not bom["passed"] or bom["bomSourceSha256"]!=base["sha256"]:
+                    raise ValueError("CHART_BOM")
+                for result,row in zip(bom["results"],spec["rows"],strict=True):
+                    actual=result["bom"]
+                    if (row["key"]!=result["skuCode"] or actual["pricingMode"]!="fixed_price"
+                            or Decimal(row["total"])!=actual["retailPrice"]
+                            or Decimal(row["values"][0])!=actual["bomTotal"]):
+                        raise ValueError("CHART_COST_DRIFT")
+            if topic=="gold" and any(g["quotes"]["raw"]["tradeDate"]!=spec["rows"][-1]["label"]
+                    or g["quotes"]["raw"]["sampledOn"]!=data["asOf"]
+                    or str(g["quotes"]["raw"]["value"])!=spec["rows"][-1]["values"][0] for g in gates):
+                raise ValueError("CHART_QUOTE_DRIFT")
+            if topic in ("price","weight"):
+                for gate in gates:
+                    by_id={c["id"]:c[topic] for c in gate["competitors"]}
+                    if by_id!={r["key"]:r["values"] for r in spec["rows"]}:
+                        raise ValueError("CHART_COMPETITOR")
+            found[topic]=dict(spec,deck=deck,source=item["id"],digest=item["sha256"],audience=audience,
+                              revision=scope["revision"])
+    return [found[k] for k in ("price","weight","cost","gold","position") if k in found]
+
+
 def slot_keys(number, scope, variant):
     keys = []
     skus = scope["skuIds"]
@@ -2494,7 +2635,7 @@ def scope_pages(number, scope, root, variant):
     targets = slot_keys(number, scope, variant)
     items = {}
     for item in scope["inputs"]:
-        if number not in item.get("decks",[]):
+        if item.get("purpose") in ("chart","backfill") or number not in item.get("decks",[]):
             continue
         key = (item["subject"], item["role"])
         if key in items or (key not in targets and not item.get("optional")):
@@ -3074,6 +3215,20 @@ def build_slides_for_deck(
                 raw_slides.insert(pos,page)
         except (KeyError,ValueError,TypeError,OSError) as exc:
             missing_facts.append("SLOT_INVALID:"+str(exc))
+        try:
+            for spec in chart_sources(project_root,scope,number):
+                topic=spec["topic"]
+                chapter="05" if topic=="cost" else "02"
+                title={"price":"竞品价格（元）","weight":"竞品克重（克）","cost":"成本与毛利额（元）",
+                       "gold":"金价走势（元/克）","position":"单价（元）与客群渗透率（%）"}[topic]
+                pos=len(raw_slides)-1
+                if number=="06":
+                    pos=max(i for i,r in enumerate(raw_slides) if r.get("chapterCode")==chapter)+1
+                raw_slides.insert(pos,dict(layoutType="native_chart",chartSpec=spec,chapterCode=chapter,
+                    title=title,kicker="DATA / "+spec["asOf"],notesSource="已审核数据",bullets=[],
+                    provenance={"stage":"02" if topic=="cost" else "01"}))
+        except (KeyError,TypeError,ValueError,OSError,ArithmeticError):
+            raise ValueError("CHART_SOURCE_INVALID")
     # Move the original reference before sanitization, numbering and hashing.
     cover = raw_slides[0]
     cover["layoutType"] = "cover_centered"
@@ -3131,7 +3286,7 @@ def build_slides_for_deck(
         # P0-R03: Table & continuation slides are explicitly EXEMPT from anti-consecutive layout rewriting!
         if lt == prev_layout == "macro_gallery_pair":
             lt = "gallery_pair_continued"
-        if not has_table and lt == prev_layout:
+        if not has_table and lt == prev_layout and lt!="native_chart":
             lt = "two_column_cards" if lt != "two_column_cards" else "three_column_pillars"
         prev_layout = lt
 
@@ -3615,10 +3770,12 @@ def _canonical_plan_payload(
             "columnTitles": sl.get("columnTitles"),
             "kpis": sl.get("kpis"),
             "table": sl.get("table"),
+            **({"chartSpec": sl["chartSpec"]} if "chartSpec" in sl else {}),
             "checkStatus": sl.get("checkStatus"),
             "notesSource": sl.get("notesSource"),
             "notesSummary": sl.get("notesSummary"),
             "imageRefs": norm_imgs,
+            **({"editorial":sl["editorial"]} if "editorial" in sl else {}),
         })
     style = plan.get("style") or {}
     meta = plan.get("collectionMeta") or {}
@@ -3636,6 +3793,8 @@ def _canonical_plan_payload(
             "layoutStyle": style.get("layoutStyle"),
         },
         "slides": norm_slides,
+        **({"edition":plan["edition"]} if "edition" in plan else {}),
+        **({"backfill":plan["backfill"]} if "backfill" in plan else {}),
     }
     if include_build_state:
         payload["buildState"] = plan.get("buildState")
@@ -3681,6 +3840,8 @@ def render_deck_outline_md(plan: dict) -> str:
             lines.insert(2, str(warning))
     for sl in plan.get("slides", []):
         bullets_txt = "；".join(sl.get("bullets") or []) or "—"
+        if sl.get("chartSpec"):
+            bullets_txt=chart_preview(sl)
         asset_items = []
         for ref in sl.get("imageRefs") or []:
             if ref.get("path"):
@@ -3698,9 +3859,24 @@ def render_deck_outline_md(plan: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def chart_preview(sl):
+    spec=sl["chartSpec"]
+    return " · ".join([sl["title"],spec["kind"],*spec["series"],
+                     *(r["label"]+" "+"/".join(r["values"]) for r in spec["rows"])])
+
+
 def render_style_preview_html(plan: dict) -> str:
     cover = plan["slides"][0]
     e = html.escape
+    charts="".join("<p>"+e(chart_preview(sl))+"</p>" for sl in plan["slides"] if sl.get("chartSpec"))
+    if "edition" in plan:
+        from v2.editorial import tokens
+        skin=tokens()["colors"]["skins"][cover["editorial"]["skin"]]
+        return ("<!doctype html><meta charset=utf-8><style>body{width:1920px;height:1080px;margin:0;"
+                "background:"+skin["base"]+";color:"+skin["ink"]+";font:144px/162px Noto Sans CJK SC}"
+                "main{position:absolute;left:108px;top:312px;width:948px}footer{font-size:24px;margin-left:108px}"
+                "</style><main>"+e(cover["title"])+"</main><footer>"+e(plan["filename"])+" · "+
+                e(str(plan["slideCount"]))+" · "+e(plan["edition"]["content"])+"</footer>"+charts)
     title = e(cover["kicker"].split(" · ")[0])
     meta = [e(str(v)) for v in cover.get("bullets", [])] + ["", ""]
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
@@ -3713,7 +3889,7 @@ def render_style_preview_html(plan: dict) -> str:
     p{{font-size:26px;letter-spacing:0;color:#666}}</style><body>
     <header><span>{meta[0]}</span><span>{meta[1]}</span></header>
     <main><h1>{title}</h1><h2>{e(cover['title'])}</h2><p>{e(cover.get('subtitle',''))}</p></main>
-    <footer><span>COLLECTION</span><span>01</span></footer></body></html>"""
+    <footer><span>COLLECTION</span><span>01</span></footer>{'<section style="padding-top:1080px">'+charts+'</section>' if charts else ''}</body></html>"""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3758,6 +3934,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--as-of-date", default=None, help="可选：离线核验基准日 YYYY-MM-DD（默认今日，防未来签署日期）")
     parser.add_argument("--style-override", default=None, help="可选：人工覆盖一级风格预设 ID")
     parser.add_argument("--hero-review", type=Path, help="单图人工审阅 JSON，需包含 slideNo、role、sha256、background、reviewer、textSafe")
+    parser.add_argument("--edition", choices=("short","full"), help="06 精简或完整版，分别出计划和锁")
     parser.add_argument("--out-dir", type=Path, default=None, help="输出目录（写入 deck-plan.json、deck-outline.md 与 style-preview.html）")
     parser.add_argument("--json", action="store_true", help="将结构化规划结果输出至 stdout")
     return parser
@@ -3851,7 +4028,7 @@ def main() -> int:
                 project_root / "05-vi-packaging/packaging/gate-report.json",
             ],
         )
-        approval_record, approval_path = _load_optional_json(args.approval_record, "07-deck/final-approval.json")
+        approval_record, approval_path = _load_optional_json(args.approval_record, (f"07-deck/{args.edition}/final-approval.json" if args.edition else "07-deck/final-approval.json"))
         sample_auto_rel = f"04-3d-cad/{tp_sku_hint}/sample-return.json" if tp_sku_hint else None
         sample_return, sample_return_path = _load_optional_json(args.sample_return, sample_auto_rel)
     except (FileNotFoundError, ValueError) as exc:
@@ -3979,6 +4156,20 @@ def main() -> int:
     warnings: list[str] = list(style_info.get("warnings") or [])
     if args.mode == "final":
         errors.extend("[FINAL_SLOT] "+x for x in missing_facts if x.startswith(("SLOT_","COMPETITOR_","FAMILY_MAPPING")))
+    visual=None
+    visual_files=[]
+    try:
+        visual,visual_files=backfill.contract(project_root,f"{deck_bp['order']:02d}",source_sku_order,draft=args.mode!="final")
+        for page in backfill.pages(project_root,visual):
+            if canonical_deck=="master-proposal":
+                pos=max(i for i,r in enumerate(slides) if r.get("chapterCode")=="08")+1
+            else:
+                pos=len(slides)-1
+            slides.insert(pos,page)
+        for n,slide in enumerate(slides,1):
+            slide["slideNo"]=n
+    except (KeyError,ValueError,IndexError,TypeError,OSError,AttributeError,ArithmeticError) as exc:
+        (errors if args.mode=="final" else warnings).append("[XDECK-01] "+str(exc))
     cap = deck_bp["suggestedSlideRange"][1]
     if len(slides) > cap:
         delta = "、".join(f"{row['slideNo']} {row['title']}" for row in slides[cap:])
@@ -4120,6 +4311,25 @@ def main() -> int:
         if opt_p is not None and opt_p.is_file():
             upstream_files.append(opt_p)
 
+    upstream_files.extend(visual_files)
+    edition_info={}
+    if args.edition:
+        from v2.editorial import BRIEF,TRUTH,TOKENS,compile_pair,chart_map,palette
+        if canonical_deck!="master-proposal" or args.mode!="final":
+            parser.error("双版只用于 06 终稿")
+        try:
+            version=compile_pair(project_root,visual,source_sku_order,chart_map(project_root))[args.edition]
+            upstream_files.extend([project_root/BRIEF,project_root/TRUTH,TOKENS])
+            slides=version["slides"]
+            style_info["palette"]=palette(slides[0]["editorial"]["skin"])
+            style_info["layoutStyle"]=dict(presentation="swiss",editorial="0.1.0",imageBorderOnLight=False)
+            edition_info=dict(edition=version["binding"],editionReview=version["summary"],
+                              filename="06-"+args.edition+".pptx")
+            errors.extend(_scan_final_visible_fields(slides,meta))
+        except (OSError,ValueError,KeyError,IndexError,TypeError,ArithmeticError) as exc:
+            errors.append("[LAY-07] "+str(exc))
+    elif canonical_deck=="master-proposal" and args.mode=="final" and (project_root/"control/truth.json").exists():
+        errors.append("[06] 两版分别调 --edition short 与 --edition full")
     asset_hashes: dict[str, str] = {}
     for sl in slides:
         for ref in sl.get("imageRefs") or []:
@@ -4135,6 +4345,8 @@ def main() -> int:
         if set(asset_hashes) - approved:
             errors.append("[UNAPPROVED_MEDIA] 不在本册授权清单")
         upstream_files.extend([scope_path,handoff_path])
+        upstream_files.extend(project_root/x["path"] for x in scope["inputs"]
+                              if any(sl.get("chartSpec",{}).get("source")==x["id"] for sl in slides))
     if args.hero_review:
         try:
             review = json.loads(args.hero_review.read_text(encoding="utf-8"))
@@ -4162,6 +4374,8 @@ def main() -> int:
     upstream_evidence_sha = sha256_bytes(json.dumps(upstream_hashes, sort_keys=True, ensure_ascii=False).encode("utf-8"))
 
     pre_plan_stub = {
+        **edition_info,
+        "backfill": visual,
         "deckType": canonical_deck,
         "mode": args.mode,
         "prototypeVariant": args.prototype_variant if canonical_deck == "3d-prototyping" else None,
@@ -4201,9 +4415,12 @@ def main() -> int:
 
     passed = len(errors) == 0
     degraded = args.mode == "draft"
-    delivery_ready = bool(build_state == "FINAL_APPROVED" and passed and (args.mode == "final") and not missing_facts and reconciliation["passed"] and prereq_ok)
+    delivery_ready = bool(build_state == "FINAL_APPROVED" and passed and (args.mode == "final") and not missing_facts
+                          and reconciliation["passed"] and prereq_ok and not (visual or {}).get("slots"))
 
     plan = {
+        **edition_info,
+        "backfill": visual,
         "schemaVersion": "1.0.0",
         "docType": "jewelry-deck-plan",
         "passed": passed,
@@ -4230,7 +4447,7 @@ def main() -> int:
         "requestedDeckType": args.deck_type,
         "reportTitle": deck_bp["zhTitle"],
         "milestoneTrigger": deck_bp["milestoneTrigger"],
-        "milestoneTargetFile": deck_bp["filename"],
+        "milestoneTargetFile": edition_info.get("filename", deck_bp["filename"]),
         "extractionPolicy": {
             "maxActionTitleCjk": MAX_ACTION_TITLE_CJK,
             "maxBulletCjk": MAX_BULLET_CJK,

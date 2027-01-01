@@ -1,0 +1,527 @@
+"""VI 07. Paired 06 projections, measured layout and live OOXML inspection."""
+import json
+import math
+import re
+import unicodedata
+from decimal import Decimal as D
+from xml.etree import ElementTree as ET
+from .common import ROOT,need,count,distinct,digest,number,positive,parse,read,required,now,stamp,safe
+from .backfill import A,P,contract,ref
+from .visual import png
+from .production import findings
+
+TOKENS=ROOT/"references/v2/tokens.json"
+TRUTH="control/truth.json"
+BRIEF="07-deck/editorial.json"
+CORE=(108,144,1704,792)
+ED=("short","full")
+
+
+def tokens():
+    return json.loads(read(TOKENS),parse_float=D)
+
+
+def font_pair(profile):
+    need(profile in ("D","D-macOS"),"LAY-17 等宽数字须指定字族")
+    return ("PingFang SC","Menlo") if profile=="D-macOS" else tuple(tokens()["typography"]["fontSets"]["D"])
+
+
+def chars(text):
+    units=0
+    joined=False
+    regional=False
+    for c in unicodedata.normalize("NFC",text):
+        if c=="\u200d":
+            joined=True
+            continue
+        if c.isspace() or unicodedata.category(c).startswith(("M","C")) or 0x1F3FB<=ord(c)<=0x1F3FF:
+            continue
+        flag=0x1F1E6<=ord(c)<=0x1F1FF
+        if not joined and not (regional and flag):
+            units+=1 if "!"<=c<="~" else 2
+        regional=flag and not regional
+        joined=False
+    return (units+1)//2
+
+
+def linear(v):
+    v=v/255
+    return v/12.92 if v<=0.04045 else ((v+0.055)/1.055)**2.4
+
+
+Y=[linear(i) for i in range(256)]
+
+
+def luminance(rgb):
+    return .2126*Y[rgb[0]]+.7152*Y[rgb[1]]+.0722*Y[rgb[2]]
+
+
+def contrast(fg,bg):
+    lo,hi=sorted(luminance(bytes.fromhex(s.lstrip("#"))) for s in (fg,bg))
+    return (hi+.05)/(lo+.05)
+
+
+def budget(skin,pct,area,accent):
+    palette=tokens()["colors"]["skins"][skin]
+    a,b,c=(number(v) for v in pct)
+    need(a+b+c==100 and ((a,b,c)==(85,15,0) or 80<=a<=85 and 10<=b<=15 and 1<=c<=5),"LAY-19 预算总和、角色或区间")
+    need(count(accent)*20<=count(area) and (c or not accent),"LAY-19 非摄影点缀面积")
+    ratios={k:contrast(palette[k],palette["base"]) for k in ("ink","muted","accent")}
+    need(ratios["ink"]>=4.5 and ratios["muted"]>=4.5 and ratios["accent"]>=3,"LAY-20 对比度")
+    return dict(contrast={k:format(v,".3f") for k,v in ratios.items()},pct=pct,
+                measuredPct=D(accent)*100/area if area else None)
+
+
+def crop(source,box,focus,rois):
+    w,h=map(positive,source)
+    x,y=map(number,focus)
+    need(x<=w and y<=h and rois,"LAY-22 焦点")
+    scale=max(positive(box[0])/w,positive(box[1])/h)
+    sw,sh=number(box[0])/scale,number(box[1])/scale
+    u=min(max(D(0),x-sw/2),w-sw)
+    v=min(max(D(0),y-sh/2),h-sh)
+    for a,b,c,d in rois:
+        need(u<=number(a) and v<=number(b) and number(a)+positive(c)<=u+sw and number(b)+positive(d)<=v+sh,
+             "LAY-22 侵入保护区，改构图")
+    return [u,v,sw,sh]
+
+
+def tiles(box,pad=0):
+    x,y,w,h=box
+    return {(i,j) for i in range(max(0,(x-pad)//12),min(160,(x+w+pad+11)//12))
+            for j in range(max(0,(y-pad)//12),min(90,(y+h+pad+11)//12))}
+
+
+def whitespace(busy):
+    remaining=tiles((0,0,1920,1080))-busy
+    good=set()
+    while remaining:
+        stack=[remaining.pop()]
+        group=set(stack)
+        while stack:
+            x,y=stack.pop()
+            for p in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
+                if p in remaining:
+                    remaining.remove(p)
+                    group.add(p)
+                    stack.append(p)
+        if len(group)>=72:
+            good.update(group)
+    return D(len(good))/14400,D(len(good & tiles(CORE)))/9372
+
+
+def image_busy(raw,box,rois):
+    img=png(raw)
+    x,y,w,h=box
+    need(abs(w*img.height-h*img.width)*100<=w*img.height,"LAY-22 需按目标框重新出图")
+    need(rois,"LAY-14 无主体蒙版，待复核")
+    busy=set()
+    for roi in rois:
+        a,b,c,d=(count(v) for v in roi)
+        need(c*d and a+c<=img.width and b+d<=img.height,"LAY-22 保护范围")
+        u,v=a*w//img.width,b*h//img.height
+        busy.update(tiles((x+u,y+v,math.ceil((a+c)*w/img.width)-u,math.ceil((b+d)*h/img.height)-v)))
+    sums={}
+    for j,row in enumerate(img.iter_rows_rgba()):
+        for i in range(img.width):
+            if row[4*i+3]==0:
+                continue
+            value=luminance(row[i*4:i*4+3])
+            key=((x+i*w//img.width)//12,(y+j*h//img.height)//12)
+            z=sums.setdefault(key,[0,0.,0.])
+            z[0]+=1
+            z[1]+=value
+            z[2]+=value*value
+    busy.update(k for k,(n,s,t) in sums.items() if t/n-(s/n)**2>.04**2)
+    return busy
+
+
+def coverage(box):
+    x,y,w,h=box
+    return D(max(0,min(1812,x+w)-max(108,x))*max(0,min(936,y+h)-max(144,y)))/1349568
+
+
+def pacing(pages,edition):
+    cfg=tokens()
+    rule=cfg["editions"][edition]
+    rhythm=cfg["pacing"]
+    masters={m["id"]:m for m in cfg["masters"]}
+    n=len(pages)
+    need(n and (edition=="full" or 15<=n<=25),"精简版页数")
+    large=biz=run=text=0
+    last=None
+    reviews=[]
+    for i,p in enumerate(pages,1):
+        m=p["master"]
+        k=masters[m]
+        eq=p["chars"]
+        need(eq<=min(k["maxCharEq"][edition],rule["maxCharEq"]),"LAY-15 字量超限")
+        w=number(p["W"])
+        need(w>=k["minWhitespace"],"LAY-13 留白不足")
+        if w>k["targetTop"] or not number(p["W_core"]):
+            reviews.append([i,"LAY-14"])
+        rest=m in rhythm["restIds"] and eq<=rhythm["restMaxCharEq"]
+        need(run<rule["maxDenseRun"] or rest,"LAY-24 到期须停顿")
+        run=run+1 if m in rhythm["denseIds"] or eq>rule["denseAbove"] else 0
+        hero=any(coverage(b)>=rhythm["largeSinglePhotoMainCoverageMin"] for b in p["images"])
+        if hero:
+            need(p.get("view") and (edition!="short" or p["view"]!=last),"连续大图须换景别")
+        last=p.get("view") if hero else None
+        large+=hero
+        biz+=m in rhythm["businessIds"]
+        text=0 if p["images"] or m in rhythm["businessIds"] or m=="M02" else text+1
+        if text>=rule["textOnlyReviewAt"]:
+            reviews.append([i,"LAY-24"])
+    for value,key in ((large,"largePhotoRange"),(biz,"businessRange")):
+        low,high=rule[key]
+        need(low*n<=value<=high*n,"版序比例不合 "+key)
+    need(not run,"末页须收回行动")
+    return dict(pages=n,large=large,business=biz,review=reviews)
+
+
+def reconcile(truth,sku):
+    need(truth["schemaVersion"]=="2.0" and sku,"06 真值与 SKU")
+    ledger={k:{} for k in distinct(sku)}
+    subjects={s["id"]:s for s in truth["subjects"]}
+    need(set(ledger)=={k for k,v in subjects.items() if v["kind"]=="sku"},"06 款数或主体不一致")
+    for f in truth["facts"]:
+        name="weight" if f["field"]=="mass" else f["field"]
+        k=f["subjectId"]
+        if k not in ledger or name not in ("weight","price","cost","engineeringMaturity"):
+            continue
+        need(f["confidence"]=="verified" and (not f["validTo"] or stamp(f["validTo"])>now())
+             and stamp(f["observedAt"])<=now() and name not in ledger[k],"06 重复、未核或过期")
+        need(f["unit"]=={"weight":"g","price":"CNY","cost":"CNY","engineeringMaturity":"1"}[name],"06 单位")
+        ledger[k][name]=f["value"]
+    total=mass=cost=D(0)
+    maturity=[]
+    for k,row in ledger.items():
+        required(row,"weight price cost engineeringMaturity")
+        mass+=positive(row["weight"])
+        total+=positive(row["price"])
+        cost+=number(row["cost"])
+        need(re.fullmatch("ENG-M[1-7]",row["engineeringMaturity"]),"工程成熟度错轴")
+        maturity.append(k+" "+row["engineeringMaturity"])
+    return dict(skuCount=str(len(ledger)),weight=format(mass,"f"),price=format(total,"f"),
+                margin=format((total-cost)*100/total,".2f"),engineeringMaturity="、".join(maturity))
+
+
+def layout_page(row,seq,edition,slots,root,values,chart_map,skin):
+    m=row["master"]
+    required(row,"title chapter basis group")
+    need(re.fullmatch("0[1-9]",row["chapter"]) and row["group"] in list("ABCDEFG"),"决策章节")
+    boxes=[]
+    busy=set()
+    refs=[]
+    text=[]
+    used=set()
+    def expand(value):
+        def inject(match):
+            used.add(match[1])
+            return values[match[1]]
+        need(isinstance(value,str) and value.strip() and not re.search(r"UNKNOWN|NEED_UNLOCK|待补|废稿|占位|内部报价|供应商|/[^/]+/[^/]+/",value),"正文或受众越界")
+        need(value in {v["object"] for v in slots.values()} or not re.search(r"\d",re.sub(r"\{[A-Za-z]+\}","",value)),"数字须由同版事实回填")
+        rendered=re.sub(r"\{([A-Za-z]+)\}",inject,value)
+        text.append(rendered)
+        return rendered
+    def box(kind,b,**kwargs):
+        boxes.append(dict(kind=kind,box=b,**kwargs))
+        busy.update(tiles(b,6 if kind=="textbox" else 0))
+    def label(t,b,style="body"):
+        box("textbox",b,text=expand(t),style=style)
+    photos=row.get("photos",[])
+    frames={"M01":[[1128,144,684,792]],"M03":[[0,0,1920,1080]],"M04":[[108,144,1092,792]],
+            "M06":[[108,144,1128,792]],"M12":[[1404,360,408,480]]}.get(m,[])
+    if m=="M05":
+        need(2<=len(photos)<=4,"M05 并列数量")
+        width=1728//len(photos)
+        frames=[[108+i*width,300,width-24,504] for i in range(len(photos))]
+    need(len(photos)==len(frames) or (not photos and m in ("M01","M12")),"母版图件不符")
+    for p,b in zip(photos,frames):
+        slot=slots[p["asset"]]
+        media=ref(root,slot)
+        iw,ih=media["dimensions"]
+        if m=="M03":
+            need(iw*9==ih*16,"LAY-22 须回上游准备 16:9 母图")
+        scale=min(D(b[2])/iw,D(b[3])/ih)
+        fw,fh=round(iw*scale),round(ih*scale)
+        b=[b[0]+(b[2]-fw)//2,b[1]+(b[3]-fh)//2,fw,fh]
+        raw=read(media["path"])
+        need(digest(raw)==slot["sha256"],"XDECK-01 文件漂移")
+        mask=image_busy(raw,b,p["protect"])
+        if m=="M03":
+            need(not mask & tiles([108,144,840,84],6),"LAY-20 标题压主体或亮斑")
+            ink=luminance(bytes.fromhex(palette(skin)["textPrimary"][1:]))
+            for j,pixels in enumerate(png(raw).iter_rows_rgba()):
+                if 142*ih<=j*1080<=230*ih:
+                    for i in range(106*iw//1920,math.ceil(950*iw/1920)):
+                        rgb=pixels[4*i:4*i+4]
+                        light=luminance(rgb)
+                        need(rgb[3]==255 and (max(ink,light)+.05)/(min(ink,light)+.05)>=4.5,"LAY-20 叠字实图对比不足")
+        busy.update(mask)
+        boxes.append(dict(kind="image_slot",box=b,index=len(refs)))
+        refs.append(media)
+    body=row.get("body",[])
+    title=row["title"]
+    table=chart=None
+    if m=="M01":
+        label(title,[108,312,948,402],"display")
+    elif m=="M02":
+        label(title,[108,348,1704,252],"section")
+    elif m=="M03":
+        label(title,[108,144,840,84],"lead")
+    elif m in ("M04","M06"):
+        u=1224 if m=="M04" else 1260
+        label(title,[u,264,1812-u,150],"lead")
+        need(1<=len(body)<=(2 if edition=="short" else 3),"标注数量")
+        label("　".join(body),[u,432,1812-u,432])
+    else:
+        label(title,[108,144,1704,108] if m=="M09" else [108,144,1704,132],"section")
+        if m=="M07":
+            t=row["table"]
+            h=list(map(expand,t["headers"]))
+            rs=[list(map(expand,a)) for a in t["rows"]]
+            need(1<=len(rs)<=(5 if edition=="short" else 9) and 1<=len(h)<=(5 if edition=="short" else 6)
+                 and all(len(a)==len(h) for a in rs),"LAY-16 表格规格")
+            for col in zip(*rs):
+                need(len({len(a.partition(".")[2]) for a in col if re.fullmatch(r"\d+(?:\.\d+)?",a)})<=1,"LAY-17 小数对齐")
+            table=dict(headers=h,rows=rs)
+            box("table",[108,324,1704,540])
+        elif m=="M09":
+            chart=chart_map[row["chart"]]
+            need(len(chart["series"])<=(2 if edition=="short" else 3),"LAY-18 系列超限")
+            text.extend(str(v) for a in chart["rows"] for v in [a["label"],*a["values"]])
+            box("chart",[round(a*144) for a in chart["box"]])
+        elif m=="M10":
+            need(len(body)==4,"四象限")
+            for i,t in enumerate(body):
+                label(t,[108+(i%2)*864,324+i//2*300,840,264])
+        elif m=="M11":
+            need(1<=len(body)<=(5 if edition=="short" else 6),"时间轴")
+            for i,t in enumerate(body):
+                label(t,[108,312+i*102,1704,96])
+        elif m=="M08":
+            need(1<=len(body)<=3,"KPI 数量")
+            for i,t in enumerate(body):
+                label(t,[108,312+i*192,1704,168],"lead")
+        elif m=="M12":
+            need(len(body)==1,"唯一决策")
+            label(body[0],[108,360,1248,504])
+        else:
+            need(m=="M05","未知母版")
+    if m in ("M07","M08","M11"):
+        need(used or (table and all(re.fullmatch("SKU-[A-Za-z0-9_-]+",a[0]) for a in table["rows"])),"商业页无事实")
+    w,core=whitespace(busy)
+    metrics=dict(master=m,chars=chars("".join(text)),W=str(w),W_core=str(core),images=[p["box"] for p in boxes if p["kind"]=="image_slot"],view=row.get("view"))
+    slide=dict(slideNo=seq,kicker=row["basis"],layoutType="native_chart" if chart else "editorial_"+m,chapterCode=row["chapter"],
+               title=text[0],bullets=text[1:],imageRefs=refs,notesSource=row["basis"],notesSummary="",
+               editorial=dict(master=m,skin=skin,boxes=boxes,metrics=metrics,used=sorted(used)))
+    if chart:
+        slide["chartSpec"]=chart
+    if table:
+        slide["table"]=table
+    return slide
+
+
+def compile_pair(root,manifest,order,charts=()):
+    req=parse(read(root/BRIEF))
+    truth=parse(read(root/TRUTH))
+    from .truth import validate
+    validate(truth)
+    required(manifest,"slots revision audience")
+    need(req["truthHash"]==digest(truth) and req["revision"]==manifest["revision"]==truth["revision"] and
+         req["projectId"]==truth["projectId"] and req["tenantId"]==truth["tenantId"],"双版真源漂移")
+    need(not findings(req,root,"layout"),"LAY 退回处理")
+    cfg=tokens()
+    skin=cfg["colors"]["skins"][req["skin"]]
+    profile=req.get("fontSet","D")
+    font_pair(profile)
+    need(contrast(skin["ink"],skin["base"])>=4.5 and contrast(skin["accent"],skin["base"])>=3,"LAY-20 对比度")
+    budget(req["skin"],req.get("colorBudget",[85,10,5]),0,0)
+    slots={s["asset"]:s for s in manifest["slots"]}
+    need(slots and set(slots)==set(req["assets"]) and len(slots)==len(manifest["slots"]),"双版素材清单")
+    need(all(s["object"] in order for s in slots.values() if s["kind"]=="product"),"06 主体与图槽不一致")
+    need({(s["object"],s["role"]) for s in slots.values() if s["kind"]=="product"}==
+         {(k,r) for k in order for r in ("thumb","scene")},"XDECK-01 逐款同版缩略图和场景图")
+    stats=reconcile(truth,order)
+    need(stats==req["figures"],"06 交叉反算不一致")
+    bundle=dict(truthHash=digest(truth),inputs=digest(req),media=digest(manifest),tokens=digest(read(TOKENS)),
+                facts=digest(stats),scope=truth["scopeHash"],audience=manifest["audience"])
+    versions={}
+    if req.get("external"):
+        from .backfill import INDEX
+        target=required(req,"externalAudience")["externalAudience"]
+        need(target not in ("internal","内部"),"必须声明实际外发受众")
+        inventory=parse(read(root/INDEX))
+        need(all(target in a["audiences"] and "distribute" in a["actions"] and
+                 a["permission"] not in ("internal","private") and not a["privateOriginal"]
+                 for a in inventory["assets"] if "06" in a["books"]),"外发图件含内部或不可分发的父链")
+    for key in ED:
+        rows=req[key]
+        need(rows[0]["master"]=="M01" and rows[-1]["master"]=="M12","首尾母版")
+        if key=="full":
+            need(set(r["group"] for r in rows)==set("ABCDEFG") and set(r["chapter"] for r in rows)=={f"0{i}" for i in range(1,10)},"完整版 A–G 和决策依据缺失")
+        need(all(re.fullmatch("[A-Za-z0-9_-]+",r["basis"]) and r["basis"] in req["claims"] and
+                 manifest["audience"] in req["claims"][r["basis"]]["audiences"] and
+                 req["claims"][r["basis"]]["content"]==digest(r) for r in rows),"未授权观点或外发越界")
+        slides=[layout_page(r,n,key,slots,root,stats,charts,req["skin"]) for n,r in enumerate(rows,1)]
+        for slide in slides:
+            slide["editorial"]["fontSet"]=profile
+        need([a[0] for sl in slides for a in sl.get("table",{}).get("rows",[]) if a[0].startswith("SKU-")]==list(order),
+             "06 表格须保留逐款顺序")
+        need(set(distinct(a["sourceId"] for s in slides for a in s["imageRefs"]))==set(slots),"XDECK-01 双版缺图或重用")
+        used=set(k for s in slides for k in s["editorial"]["used"])
+        need(used==stats.keys() if key=="full" else used and used<=stats.keys(),"款数、克重、价格、毛利与成熟度")
+        need(set(distinct(s["chartSpec"]["topic"] for s in slides if "chartSpec" in s))==set(charts),
+             "已核图表须原生入册，不能删图或改用截图")
+        if key=="short" and req.get("external"):
+            need("margin" not in used and all(s.get("chartSpec",{}).get("topic")!="cost" for s in slides)
+                 and all(req["externalAudience"] in req["claims"][s["notesSource"]]["audiences"] for s in slides),
+                 "精简版外发越权")
+        if manifest["audience"] not in ("internal","内部"):
+            need("margin" not in used and not charts,"外发不得含内部数据")
+        versions[key]=dict(slides=slides,summary=pacing([s["editorial"]["metrics"] for s in slides],key))
+    return {k:dict(v,binding=dict(bundle,edition=k,content=digest(json.dumps(v["slides"],sort_keys=True).encode()))) for k,v in versions.items()}
+
+
+def editorial(x,root):
+    if x.get("operation")=="budget":
+        return budget(x["skin"],x["percent"],x["nonPhotoPixels"],x["accentPixels"])
+    if x.get("operation")=="crop":
+        return dict(window=crop(x["source"],x["box"],x["focus"],x["protect"]))
+    order=x["skuIds"]
+    manifest,_=contract(root,"06",order,audience=x["audience"])
+    return compile_pair(root,manifest,order,chart_map(root))
+
+
+def chart_map(root):
+    from jewelry_deck_plan import chart_sources
+    from jewelry_gate_check import verify_scope
+    if not (root/"_archive_and_scripts/control/project-scope.json").exists():
+        return {}
+    return {s["topic"]:s for s in chart_sources(root,verify_scope(root),"06")}
+
+
+def palette(name):
+    c=tokens()["colors"]["skins"][name]
+    return dict(bg=c["base"],textPrimary=c["ink"],textSecondary=c["muted"],hairline=c["rule"],accent=c["accent"])
+
+
+def primitives(sl):
+    from jewelry_pptx_build import compute_pure_geometry_topology_hash
+    objects=[]
+    styles=tokens()["typography"]["styles"]
+    for row in sl["editorial"]["boxes"]:
+        kind=row["kind"]
+        x,y,w,h=(a/144 for a in row["box"])
+        p=dict(kind=kind,role=kind,left=x,top=y,width=w,height=h)
+        if kind=="textbox":
+            style=styles[row["style"]]
+            p.update(text=row["text"],sizePt=style["pt"],colorKey="textPrimary",align="left",
+                     lineSpacing=float(style["lineRatio"]),tracking=0,role=row["style"])
+        elif kind=="table":
+            p.update(table=sl["table"])
+        elif kind=="chart":
+            p.update(chartSpec=sl["chartSpec"])
+        else:
+            p.update(placement=dict(action="place_image",left=x,top=y,width=w,height=h,
+                                    path=sl["imageRefs"][row["index"]]["path"],crop={}))
+        objects.append(p)
+    fingerprint=compute_pure_geometry_topology_hash(objects)
+    return dict(slideNo=sl["slideNo"],layoutType=sl["layoutType"],rendererBranch=sl["editorial"]["master"],
+                primitiveCount=len(objects),geometryTopologyHash=fingerprint,layoutFingerprint=fingerprint,primitives=objects)
+
+
+def inspect_slide(z,sl):
+    n=sl["slideNo"]
+    page=ET.fromstring(z.read(f"ppt/slides/slide{n}.xml"))
+    need(page.get("show","1") in ("1","true"),"隐藏页")
+    skin=palette(sl["editorial"]["skin"])
+    bg=page.find(P+"cSld/"+P+"bg/"+P+"bgPr/"+A+"solidFill/"+A+"srgbClr")
+    need(bg is not None and bg.get("val")==skin["bg"][1:],"LAY-19 皮肤漂移")
+    tree=list(page.find(P+"cSld/"+P+"spTree"))[2:]
+    boxes=sl["editorial"]["boxes"]
+    need(len(tree)==len(boxes),"LAY-01 额外装饰或删件")
+    fonts=set()
+    tiers=set()
+    styles=tokens()["typography"]["styles"]
+    east,latin=font_pair(sl["editorial"]["fontSet"])
+    for shape,b in zip(tree,boxes):
+        kind=b["kind"]
+        tag={"image_slot":"pic","textbox":"sp","table":"graphicFrame","chart":"graphicFrame"}[kind]
+        need(shape.tag==P+tag and not any(el.tag in (A+"outerShdw",A+"gradFill",A+"scene3d",A+"bevelT",A+"glow") for el in shape.iter()),"LAY-03 伪立体或替换")
+        need(shape.find(".//"+P+"cNvPr").get("hidden","0") in ("0","false"),"隐藏件")
+        xf=shape.find(P+"xfrm") if tag=="graphicFrame" else shape.find(P+"spPr/"+A+"xfrm")
+        need(xf is not None and not xf.attrib,"LAY-22 未授权变换")
+        actual=[int(xf.find(A+k).get(a)) for k,a in (("off","x"),("off","y"),("ext","cx"),("ext","cy"))]
+        expected=([int(v*914400) for v in sl["chartSpec"]["box"]] if kind=="chart"
+                  else [v*6350 for v in b["box"]])
+        need(all(abs(a-v)<=1 for a,v in zip(actual,expected)),"LAY-12 网格漂移")
+        if kind in ("textbox","table"):
+            for run in shape.iter(A+"rPr"):
+                need(all([e.get("typeface") for e in run.findall(A+k)]==[name]
+                         for k,name in (("ea",east),("latin",latin))),"LAY-17 等宽字族漂移")
+        if kind=="textbox":
+            need("".join(e.text or "" for e in shape.iter(A+"t"))==b["text"],"LAY-15 可见文字漂移")
+            style=styles[b["style"]]
+            tiers.add(style["tier"])
+            runs=list(shape.iter(A+"rPr"))
+            need(len(runs)==1 and int(runs[0].get("sz","0"))==style["pt"]*100,"LAY-05 字号")
+            fill=runs[0].find(A+"solidFill/"+A+"srgbClr")
+            need(fill is not None and fill.get("val")==skin["textPrimary"][1:],"LAY-20 文字颜色或对比")
+            need(all(p.get("algn")=="l" for p in shape.iter(A+"pPr")),"LAY-09 非左齐")
+            fonts.update(e.get("typeface") for k in ("latin","ea") for e in runs[0].iter(A+k))
+        elif kind=="table":
+            t=sl["table"]
+            need([e.text for e in shape.iter(A+"t")]==[v for row in [t["headers"],*t["rows"]] for v in row],"LAY-16 非原生或改表")
+            for cell in shape.iter(A+"tc"):
+                runs=list(cell.iter(A+"rPr"))
+                need(len(runs)==1 and runs[0].get("sz")=="1800","LAY-16 表格字号")
+                if re.match(r"^[¥￥$+−-]*\d","".join(e.text or "" for e in cell.iter(A+"t")).strip()):
+                    need([p.get("algn") for p in cell.iter(A+"pPr")]==["r"],"LAY-17 数字未靠右")
+            need(all(e.get("w")=="6350" for e in shape.iter(A+"lnB")),"LAY-23 表线")
+    need(len(tiers)<=3 and len(fonts)<=2,"LAY-06/07 字阶或字体家族")
+    need(all(s.get("val") in {v[1:] for v in skin.values()} for s in page.iter(A+"srgbClr")),"LAY-19 非皮肤颜色")
+    # This renderer emits ink only. A newly introduced accent requires a new measured mask.
+    need(not any(s.get("val")==skin["accent"][1:] for s in page.iter(A+"srgbClr")),"LAY-19 未锁点缀像素")
+
+
+def verify_plan(plan,root,z=None):
+    info=plan["edition"]
+    expected=compile_pair(root,plan["backfill"],plan["sourceSkuOrder"],chart_map(root))[info["edition"]]
+    need(plan["filename"]=="06-"+info["edition"]+".pptx","双版文件名")
+    need(info==expected["binding"] and plan["slides"]==expected["slides"],"双版来源、章节或重签失效")
+    need(plan["style"]["layoutStyle"]==dict(presentation="swiss",editorial="0.1.0",imageBorderOnLight=False),"瑞士网格锁")
+    need(plan["style"]["palette"]==palette(plan["slides"][0]["editorial"]["skin"]),"LAY-19 皮肤")
+    for f in (root/BRIEF,root/TRUTH,TOKENS):
+        need(plan["inputHashes"].get(str(f))==digest(read(f)),"双版文件未入锁")
+    if plan["buildState"]=="FINAL_APPROVED":
+        approval=parse(read(plan["finalApproval"]["path"]))
+        review=approval["layoutReview"]
+        need(review["binding"]==digest(info) and review["reviewer"]!=review["author"] and
+             set(review["records"])=={r["key"] for r in tokens()["ruleIndex"]},"缺独立 LAY 审阅或跨版")
+        for check in tokens()["ruleIndex"]:
+            r=review["records"][check["key"]]
+            required(r,"page observation proof")
+            from .common import evidence
+            record=evidence(root,r["proof"],["read","review"],parse(read(root/BRIEF)))
+            need(count(r["page"],1)<=len(plan["slides"]) and r["observation"].encode() in record and
+                 r["observation"] not in ("通过","ok","passed") and count(r["occurrences"])==0,check["id"]+" 退回重签")
+    if z is not None:
+        doc=ET.fromstring(z.read("ppt/presentation.xml"))
+        size=doc.find(P+"sldSz")
+        need((size.get("cx"),size.get("cy"))==("12192000","6858000"),"LAY-12 画布")
+        need(len(doc.find(P+"sldIdLst"))==len(plan["slides"]),"交付页数")
+        for slide in plan["slides"]:
+            inspect_slide(z,slide)
+
+
+def pair(plans):
+    need(len(plans)==2 and {p["edition"]["edition"] for p in plans}==set(ED),"06 缺同源双版")
+    a,b=plans
+    def shared(p):
+        return {k:v for k,v in p["edition"].items() if k not in ("edition","content")}
+    need(shared(a)==shared(b) and a["filename"]!=b["filename"] and a["assetHashes"]==b["assetHashes"]
+         and a["sourceSkuOrder"]==b["sourceSkuOrder"] and a["backfill"]==b["backfill"],"06 真值、素材或口径不一致")
+    need(all(p["buildState"]=="FINAL_APPROVED" and p["mode"]=="final" for p in plans) and
+         a["finalApproval"]["path"]!=b["finalApproval"]["path"],"06 两版独立重签")

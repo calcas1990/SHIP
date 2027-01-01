@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "name": "jewelry-rd",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "kind": "domain-pack",
   "workflowMode": "standalone-domain-pipeline",
   "summary": "SHIP V1.0 可选珠宝全链路研发领域包（市场调研→产品规划→产品设计→Blender MCP 3D预检起版→系列VI与包装→推广宣传）",
@@ -58,5 +58,17 @@
     "jewelry-vi-workflow",
     "jewelry-tvc-storyboard",
     "personal-design-taste"
-  ]
+  ],
+  "entrypoints": [
+    "entry/L0.md",
+    "entry/A.md",
+    "entry/B.md",
+    "entry/C.md",
+    "entry/D.md",
+    "entry/E.md",
+    "entry/F.md",
+    "entry/G.md"
+  ],
+  "dispatcher": "scripts/jewelry_v2.py",
+  "registry": "references/v2/index.json"
 }

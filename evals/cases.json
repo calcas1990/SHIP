@@ -253,6 +253,66 @@
       "domain": "jewelry_rd",
       "title": "嵌套关系",
       "handler": "eval_jwl_batch"
+    },
+    {
+      "id": "EVAL-JWL-28",
+      "domain": "jewelry_rd",
+      "title": "竞品价重",
+      "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-JWL-29",
+      "domain": "jewelry_rd",
+      "title": "金价趋势",
+      "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-JWL-30",
+      "domain": "jewelry_rd",
+      "title": "毛利构成",
+      "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-JWL-31",
+      "domain": "jewelry_rd",
+      "title": "客群散点",
+      "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-JWL-32",
+      "domain": "jewelry_rd",
+      "title": "图表签锁",
+      "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-JWL-33",
+      "domain": "jewelry_rd",
+      "title": "最小工作簿",
+      "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-JWL-34",
+      "domain": "jewelry_rd",
+      "title": "引用和缓存",
+      "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-JWL-35",
+      "domain": "jewelry_rd",
+      "title": "提取权限",
+      "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-JWL-36",
+      "domain": "jewelry_rd",
+      "title": "图页几何",
+      "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-JWL-37",
+      "domain": "jewelry_rd",
+      "title": "图簿关系",
+      "handler": "eval_jwl_chart"
     }
   ]
 }

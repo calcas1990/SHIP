@@ -106,7 +106,8 @@ In `--host codex` mode, `ship_guard.py` strictly speaks Codex's `PreToolUse` / `
 ### Optional Domain Extension Packs
 The core (`skills/ship`) is 100% language- and platform-agnostic; domain packs stay decoupled and never trigger on unrelated tasks:
 - **macOS Native Desktop ([`domain-packs/macos-swift`](domain-packs/macos-swift/README.md))**: Apple desktop engineering guide paired with read-only `scripts/ship_dmg_verify.py` (gracefully skips on non-macOS hosts).
-- **Physical Jewelry R&D ([`domain-packs/jewelry-rd`](domain-packs/jewelry-rd/README.md))**: End-to-end 6-stage jewelry R&D workflow (`01-market-research` through `06-marketing-promotion`) plus cross-stage PPTX deck composition (`07-deck-composer`), Blender 3D pre-production audit & 15s turntable video reel specs, and stdlib L0 deterministic audit scripts (weight/BOM calculator, engineering & compliance gates, high-fidelity media/render audit, and editable deck planning/build/QA). Mount its host entry card explicitly when needed:
+- **[Jewelry R&D 2.0.0](domain-packs/jewelry-rd/entry/L0.md)** offers 8 entry points (L0 and A–G), 60 cards and 596 unique counterexamples. L3 covers store identity, imagery, craft, CAD, design, marketing and layout.
+  Poster-style XDeck builds short and full editions from one source with separate approvals. The coordinator writes the record. Visual, modeling and promotion roles return revision-matched changes and evidence. For rollback, verify hashes and restore the previous pack, entries and roles together after approval. Enable the pack explicitly.
   ```sh
   python3 install.py --host all --install-pack-entry jewelry-rd --lang zh
   ```

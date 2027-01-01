@@ -280,9 +280,40 @@ def install_codex(bundle: Path, home: Path, dry_run: bool, lang: str) -> dict:
     }
 
 
+def render_jewelry_entry(key, pack_dir):
+    labels = dict(L0="珠宝研发范围、交付、套餐及制稿", A="市场与风险", B="商品与经营",
+                  C="母题与审美", D="设计与工程", E="包装与陈列", F="影像", G="宣发与商务")
+    name = "jewelry-rd" if key == "L0" else "jewelry-rd-" + key.lower()
+    base = pack_dir.as_posix()
+    lines = ["---", f"name: {name}", f'description: "仅在珠宝或首饰任务使用。{labels[key]}"', "---", "",
+             f"# {labels[key]}", "", f"加载 {base}/entry/{key}.md。",
+             f"先核 {base}/entry/L0.md 的范围和排除项。",
+             f"路由命令为 python3 -I -B {base}/scripts/jewelry_v2.py route job.json。",
+             "软件、课件和其他领域不触发。只取获选单卡，不连跑前置，不自动发布。"]
+    if key == "L0":
+        lines.extend([
+            "", f"总纲 {base}/README.md。以下旧工具仅作兼容调用，不增加宿主技能。",
+            "负向排除包括软件、非首饰模型、课件、自动发布及越权代办。",
+            "先反查交付物、排除项与同版签据。有争议的范围退回重签。",
+            "七群编号依次为 A 市场、B 商品、C 母题、D 工程、E 陈列、F 影像、G 宣发。",
+            "按需查 references/v2/production.md 的工艺、CAD、设计、营销和 06 双版校验。",
+            "门店 VI-SI、摄影配搭、材质比样及图槽回填仅从现有卡按需读取 references/v2/visual.md。",
+            "旧阶段入口为 skills/01-market-research/SKILL.md 至 skills/07-deck-composer/SKILL.md。",
+            "内部参考为 project-layout.md、ppt-deck-blueprints.json。",
+            "影像按 3d-video-turntable-spec.md 与 high-fidelity-media-lock.md 验件。",
+            "核价和审图用 jewelry_weight_bom.py、blender_jewelry_audit.py。",
+            "转台和媒体验收用 blender_video_reel.py、jewelry_media_audit.py。",
+            "制稿用 jewelry_deck_plan.py、jewelry_pptx_build.py、jewelry_deck_qa.py。",
+            "保留 jewelry_gate_check.py 的独立验收，计算结果不授予生产权。",
+        ])
+    return "\n".join(lines)+"\n"
+
+
 def render_pack_entry_card(pack_name: str, pack_meta: dict, host_pack_dir: Path) -> str:
     """Render a compact <=40-line real SKILL.md entry card pointing to the host's real domain-pack path."""
     p = host_pack_dir.as_posix()
+    if pack_name == "jewelry-rd" and pack_meta.get("version") == "2.0.0":
+        return render_jewelry_entry("L0", host_pack_dir)
     if pack_name == "jewelry-rd":
         lines = [
             "---",
@@ -372,23 +403,24 @@ def install_pack_entry_cards(bundle: Path, host: str, home: Path, pack_entries: 
             ))
 
         for hname, entry_file, host_pack_dir in targets:
-            content = render_pack_entry_card(pname, pack_meta, host_pack_dir)
-            line_count = len(content.splitlines())
-            if line_count > 40:
-                raise ValueError(f"领域包入口卡超过 40 行预算：{pname} ({line_count} 行)")
-            if not dry_run:
-                if entry_file.is_symlink():
-                    entry_file.unlink()
-                entry_file.parent.mkdir(parents=True, exist_ok=True)
-                entry_file.write_text(content, encoding="utf-8")
-            results.append({
-                "host": hname,
-                "pack": pname,
-                "entry_target": str(entry_file),
-                "host_pack_dir": str(host_pack_dir),
-                "lines": line_count,
-                "dry_run": dry_run,
-            })
+            multi = pname == "jewelry-rd" and pack_meta.get("version") == "2.0.0"
+            keys = ("L0", *"ABCDEFG") if multi else ("L0",)
+            if multi and pack_meta.get("entrypoints") != [f"entry/{k}.md" for k in keys]:
+                raise ValueError("珠宝入口清单不符")
+            for key in keys:
+                target = entry_file if key == "L0" else entry_file.parent.parent / (pname+"-"+key.lower()) / "SKILL.md"
+                content = render_jewelry_entry(key,host_pack_dir) if multi else render_pack_entry_card(pname,pack_meta,host_pack_dir)
+                if len(content.splitlines()) > 40 or (multi and len(content.encode()) > 9500):
+                    raise ValueError(f"领域包入口卡超过预算 {pname} {key}")
+                if not dry_run:
+                    if multi and (target.parent.is_symlink() or target.is_symlink() or (target.exists() and target.stat().st_nlink != 1)):
+                        raise ValueError("入口目标含软链")
+                    if not multi and target.is_symlink():
+                        target.unlink()
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    target.write_text(content,encoding="utf-8")
+                results.append({"host":hname,"pack":pname,"entry_target":str(target),
+                                "host_pack_dir":str(host_pack_dir),"lines":len(content.splitlines()),"dry_run":dry_run})
     return results
 
 

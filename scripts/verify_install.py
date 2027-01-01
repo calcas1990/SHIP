@@ -157,7 +157,8 @@ def validate_static_bundle(bundle: Path) -> tuple[list[str], dict]:
             except json.JSONDecodeError as exc:
                 errors.append(f"[DOMAIN_PACK_JSON_INVALID] {dp_dir.name}/pack.json 解析失败：{exc}")
                 continue
-            if dp_meta.get("name") != dp_dir.name or dp_meta.get("version") != "1.0.0" or dp_meta.get("kind") != "domain-pack":
+            expected = "2.0.0" if dp_dir.name == "jewelry-rd" and (dp_dir / "scripts/jewelry_v2.py").is_file() else "1.0.0"
+            if dp_meta.get("name") != dp_dir.name or dp_meta.get("version") != expected or dp_meta.get("kind") != "domain-pack":
                 errors.append(f"[DOMAIN_PACK_META_INVALID] {dp_dir.name}/pack.json 元数据异常")
 
     # 4. Check Antigravity plugin.json & .agents/

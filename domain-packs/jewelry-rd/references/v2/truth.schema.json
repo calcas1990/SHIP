@@ -1,0 +1,405 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Jewelry RD truth index 2.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "tenantId",
+    "projectId",
+    "revision",
+    "previousHash",
+    "scopeRev",
+    "scopeHash",
+    "policyRev",
+    "mode",
+    "writer",
+    "scopeRef",
+    "policyRef",
+    "brandRef",
+    "styleRef",
+    "subjects",
+    "facts",
+    "deliverables",
+    "rightsRef",
+    "claimsRef",
+    "changesRef",
+    "receiptRef"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "2.0"
+    },
+    "tenantId": {
+      "$ref": "#/$defs/id"
+    },
+    "projectId": {
+      "$ref": "#/$defs/id"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "previousHash": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/hash"
+        }
+      ]
+    },
+    "scopeRev": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "scopeHash": {
+      "$ref": "#/$defs/hash"
+    },
+    "policyRev": {
+      "$ref": "#/$defs/id"
+    },
+    "mode": {
+      "enum": [
+        "principal",
+        "enterprise"
+      ]
+    },
+    "writer": {
+      "const": "算算"
+    },
+    "scopeRef": {
+      "$ref": "#/$defs/ref"
+    },
+    "policyRef": {
+      "$ref": "#/$defs/ref"
+    },
+    "brandRef": {
+      "$ref": "#/$defs/ref"
+    },
+    "styleRef": {
+      "$ref": "#/$defs/ref"
+    },
+    "subjects": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/subject"
+      }
+    },
+    "facts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fact"
+      }
+    },
+    "deliverables": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/delivery"
+      }
+    },
+    "rightsRef": {
+      "$ref": "#/$defs/ref"
+    },
+    "claimsRef": {
+      "$ref": "#/$defs/ref"
+    },
+    "changesRef": {
+      "$ref": "#/$defs/ref"
+    },
+    "receiptRef": {
+      "$ref": "#/$defs/id"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "revision": {
+            "const": 1
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "previousHash": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "previousHash": {
+            "$ref": "#/$defs/hash"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "rev",
+        "sha256"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "rev": {
+          "$ref": "#/$defs/id"
+        },
+        "sha256": {
+          "$ref": "#/$defs/hash"
+        }
+      }
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "rev",
+        "identityRef"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "brief",
+            "family",
+            "sku",
+            "variant",
+            "part",
+            "box",
+            "job"
+          ]
+        },
+        "rev": {
+          "$ref": "#/$defs/id"
+        },
+        "identityRef": {
+          "$ref": "#/$defs/ref"
+        }
+      }
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "subjectId",
+        "field",
+        "value",
+        "unit",
+        "basis",
+        "sourceRef",
+        "observedAt",
+        "validTo",
+        "confidence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "subjectId": {
+          "$ref": "#/$defs/id"
+        },
+        "field": {
+          "$ref": "#/$defs/id"
+        },
+        "value": {
+          "type": [
+            "string",
+            "integer",
+            "boolean",
+            "null"
+          ]
+        },
+        "unit": {
+          "$ref": "#/$defs/text"
+        },
+        "basis": {
+          "$ref": "#/$defs/text"
+        },
+        "sourceRef": {
+          "$ref": "#/$defs/ref"
+        },
+        "observedAt": {
+          "$ref": "#/$defs/time"
+        },
+        "validTo": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "confidence": {
+          "enum": [
+            "verified",
+            "estimate",
+            "unknown",
+            "notApplicable"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "confidence": {
+                "enum": [
+                  "unknown",
+                  "notApplicable"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "not": {
+                  "enum": [
+                    null,
+                    ""
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "card",
+        "subjectId",
+        "role",
+        "audience",
+        "channel",
+        "purpose",
+        "specRef",
+        "inputRefs",
+        "artifactRef",
+        "gateRef",
+        "status"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/id"
+        },
+        "card": {
+          "type": "string",
+          "pattern": "^(A0[1-9]|A10|B0[1-7]|C0[1-6]|D0[1-9]|D1[0-2]|E0[1-8]|F0[1-7]|G0[1-9]|G10|XDeck)$"
+        },
+        "subjectId": {
+          "$ref": "#/$defs/id"
+        },
+        "role": {
+          "$ref": "#/$defs/id"
+        },
+        "audience": {
+          "$ref": "#/$defs/id"
+        },
+        "channel": {
+          "$ref": "#/$defs/id"
+        },
+        "purpose": {
+          "$ref": "#/$defs/id"
+        },
+        "specRef": {
+          "$ref": "#/$defs/ref"
+        },
+        "inputRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ref"
+          }
+        },
+        "artifactRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ref"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "gateRef": {
+          "$ref": "#/$defs/ref"
+        },
+        "status": {
+          "enum": [
+            "planned",
+            "review",
+            "blocked",
+            "accepted",
+            "stale"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "review",
+              "accepted"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "inputRefs": {
+            "minItems": 1
+          },
+          "artifactRef": {
+            "$ref": "#/$defs/ref"
+          }
+        }
+      }
+    }
+  }
+}

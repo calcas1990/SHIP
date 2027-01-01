@@ -106,7 +106,8 @@ python3 skills/ship/scripts/ship.py --root . handoff --target codex
 ### 可选领域扩展包
 主内核（`skills/ship`）100% 语言与平台无关，领域包按需解耦挂载，严禁跨领域误触发：
 - **macOS 原生桌面（[`domain-packs/macos-swift`](domain-packs/macos-swift/README.md)）**：Apple 桌面端工程规范与只读体检工具 `scripts/ship_dmg_verify.py`（非 macOS 环境自动优雅跳过）。
-- **实体珠宝全链路研发（[`domain-packs/jewelry-rd`](domain-packs/jewelry-rd/README.md)）**：覆盖 6 阶段珠宝研发（`01-市场调研` 至 `06-推广宣传`）+ 横向汇报 PPT 萃取出片（`07-deck-composer`）、Blender 3D 预检起版与 15 秒转台视频规范，以及纯标准库 L0 确定性审计脚本（克重 BOM 核算、工艺与广告法门禁、高保真视觉与渲染审计、可编辑 PPTX 编排/构建/质检）。需要时按以下命令显式挂载宿主入口卡：
+- **[珠宝研发 jewelry-rd 2.0.0](domain-packs/jewelry-rd/entry/L0.md)** 提供 L0 与 A–G 共 8 个入口、60 张卡、596 条唯一反例。L3 七柱覆盖门店 VI/SI、影像、工艺、CAD、设计、营销和版式。
+  海报级 XDeck 短版与完整版同源、分别签认。总控单写，视觉、建模、宣发只回传同版差异与证据。回退先核摘要，获准后成套恢复旧包、入口与角色配置。按需显式启用。
   ```sh
   python3 install.py --host all --install-pack-entry jewelry-rd --lang zh
   ```

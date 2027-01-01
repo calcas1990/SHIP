@@ -29,6 +29,8 @@ import sys
 from pathlib import Path
 
 PACK_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PACK_DIR / "scripts"))
+from v2 import backfill
 PRESETS_PATH = PACK_DIR / "references/ppt-style-presets.json"
 
 KPI_TOKEN_RE = re.compile(r"(?:[><=±]{0,2}\s*¥?\d[\d,.]*(?:\s*(?:%|g|mm3|mm|颗|款|倍|元|万))?)")
@@ -86,7 +88,10 @@ def detect_runtime_env(plan_path: str = "deck-plan.json", out_path: str = "colle
         else f"python3 -m pip install python-pptx && python3 -B {script_rel} --plan {plan_path} --out {out_path}"
     )
     missing = [name for name, ok in (("python-pptx", has_pptx), ("lxml", has_lxml), ("Pillow", has_pil)) if not ok]
-    ready = bool(has_pptx and has_lxml)
+    for module,attr in (("xlsxwriter","Workbook"),("typing_extensions","Self"),("pptx.chart.data","XyChartData")):
+        if not _real_import(module,attr):
+            missing.append(module)
+    ready = not missing
     return {
         "passed": ready,
         "degraded": not ready,
@@ -172,10 +177,12 @@ def compute_plan_content_sha256(plan: dict, asset_hashes: dict[str, str] | None 
             "columnTitles": sl.get("columnTitles"),
             "kpis": sl.get("kpis"),
             "table": sl.get("table"),
+            **({"chartSpec": sl["chartSpec"]} if "chartSpec" in sl else {}),
             "checkStatus": sl.get("checkStatus"),
             "notesSource": sl.get("notesSource"),
             "notesSummary": sl.get("notesSummary"),
             "imageRefs": norm_imgs,
+            **({"editorial":sl["editorial"]} if "editorial" in sl else {}),
         })
     style = plan.get("style") or {}
     payload = {
@@ -193,6 +200,8 @@ def compute_plan_content_sha256(plan: dict, asset_hashes: dict[str, str] | None 
             "layoutStyle": style.get("layoutStyle"),
         },
         "slides": norm_slides,
+        **({"edition":plan["edition"]} if "edition" in plan else {}),
+        **({"backfill":plan["backfill"]} if "backfill" in plan else {}),
     }
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
@@ -205,6 +214,10 @@ def verify_preview_lock(plan: dict, plan_path: Path, lock_path_arg: Path | None 
     """
     errors: list[str] = []
     warnings: list[str] = []
+    try:
+        backfill.recheck(plan)
+    except (KeyError,ValueError,OSError,TypeError,AttributeError,ArithmeticError,IndexError) as exc:
+        errors.append("[XDECK-01] "+str(exc))
     gate = plan.get("previewLockGate") or {}
     lock_file = (
         lock_path_arg.expanduser().resolve()
@@ -231,7 +244,8 @@ def verify_preview_lock(plan: dict, plan_path: Path, lock_path_arg: Path | None 
 
     adate = str(lock.get("approvedDate") or "").strip()
     try:
-        date.fromisoformat(adate)
+        if date.fromisoformat(adate)>date.today():
+            raise ValueError("未来签署")
     except ValueError:
         errors.append(f"[PREVIEW_LOCK_DATE_INVALID] style-preview.lock.json 缺少合法 ISO approvedDate：{adate!r}")
 
@@ -590,6 +604,9 @@ def compute_pure_geometry_topology_hash(primitives: list[dict]) -> str:
 
 def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_cfg: dict | None = None) -> dict:
     """SSOT-driven DrawingML slide geometry builder with 8 overflow & safe-margin fixes."""
+    if "editorial" in sl:
+        from v2.editorial import primitives
+        return primitives(sl)
     cfg = presets_cfg or load_presets()
     canvas = cfg["canvas"]
     margin = canvas["safeMarginIn"]
@@ -683,7 +700,9 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
         has_table_data = isinstance(sl.get("table"), dict) and bool(
             (sl["table"].get("headers") or []) or (sl["table"].get("rows") or [])
         )
-        if has_table_data:
+        if lt=="native_chart":
+            prims.append(dict(kind="chart",left=.75,top=1.78,width=11.83,height=4.78,chartSpec=sl["chartSpec"]))
+        elif has_table_data:
             # P0-R03: NEVER drop table rendering regardless of adjacent layoutType rewriting
             branch = "comparison_table"
             tbl_data = sl["table"]
@@ -790,6 +809,9 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
 def authorized_hero(sl: dict, style: dict, locked: bool) -> dict | None:
     refs = sl.get("imageRefs") or []
     review = style.get("heroReview") or {}
+    if (locked and style.get("editorial")=="0.1.0" and sl["layoutType"]=="editorial_M03" and
+            sl.get("editorial",{}).get("master")=="M03" and len(refs)==1):
+        return refs[0]
     if not isinstance(review, dict) or not locked or sl["layoutType"] != "full_bleed_hero" or len(refs) != 1:
         return None
     ref = refs[0]
@@ -832,6 +854,11 @@ def validate_layout_primitives(slide_spec: dict, presets_cfg: dict | None = None
         if x < -1e-3 or y < -1e-3 or x + w > cw + 0.01 or y + h > ch + 0.01:
             violations.append(f"[OUT_OF_BOUNDS] S{sno} {role} 越出 16:9 画布: ({x},{y},{w},{h})")
         elif x < min_x or y < min_y or x + w > max_x or y + h > max_y:
+            if (hero and slide_spec.get("layoutType")=="editorial_M03" and p["kind"]=="image_slot"
+                    and p["placement"]==dict(action="place_image",left=0,top=0,width=1920/144,height=7.5,
+                                            path=hero["path"],crop={})
+                    and sum(q["kind"]=="image_slot" for q in slide_spec["primitives"])==1):
+                continue
             if (hero and slide_spec.get("layoutType") == "full_bleed_hero"
                     and sum(q["kind"] == "image_slot" for q in slide_spec["primitives"]) == 1
                     and p == _image_slot("full_bleed_hero", hero, 0, 0, cw, ch, "cover")
@@ -853,6 +880,8 @@ def validate_layout_primitives(slide_spec: dict, presets_cfg: dict | None = None
             est_h = estimate_text_height_pt(joined, w * 72.0, float(p.get("sizePt", 13.0)), 1.40, space_after_pt=6.0)
             if h > 0 and est_h > (h * 72.0) * slack:
                 violations.append(f"[TEXT_OVERFLOW_RISK] S{sno} {role} 列表估算高 {round(est_h,1)}pt > 框高 {round(h*72.0,1)}pt")
+        elif p["kind"] == "chart":
+            tboxes.append((role,(x,y,x+w,y+h)))
         elif p["kind"] == "table":
             tboxes.append((role, (x, y, x + w, y + h)))
             tbl = p.get("table") or {}
@@ -957,7 +986,120 @@ def verify_table_sku_integrity(plan: dict, slide_specs: list[dict]) -> list[str]
     return violations
 
 
-def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
+def chart_parts(spec):
+    """Deterministic five-part workbook and explicit DrawingML. No workbook metadata."""
+    import io, zipfile
+    from xml.sax.saxutils import escape
+    rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg="http://schemas.openxmlformats.org/package/2006/relationships"
+    sheet="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    drawing="http://schemas.openxmlformats.org/drawingml/2006/"
+    kind, rows = spec["kind"],spec["rows"]
+    xy, stack, line = kind=="xy",kind=="stack",kind=="line"
+    cells = {}
+    def ref(col, start, values, numeric=False):
+        letter=chr(65+col)
+        formula=f"Sheet1!${letter}${start}"
+        if len(values)>1:
+            formula+=f":${letter}${start+len(values)-1}"
+        t="num" if numeric else "str"
+        cache="<c:formatCode>General</c:formatCode>" if numeric else ""
+        cache+=f'<c:ptCount val="{len(values)}"/>'
+        for i,value in enumerate(values):
+            v=escape(value)
+            address=f"{letter}{start+i}"
+            cells[start+i,col]=(f'<c r="{address}" t="n"><v>{v}</v></c>' if numeric else
+                                f'<c r="{address}" t="inlineStr"><is><t>{v}</t></is></c>')
+            cache+=f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>'
+        return f"<c:{t}Ref><c:f>{formula}</c:f><c:{t}Cache>{cache}</c:{t}Cache></c:{t}Ref>"
+
+    def fill(color):
+        return f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
+    def font(size,color="181818"):
+        return (f'<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{size}">{fill(color)}'
+                '<a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/></a:defRPr></a:pPr></a:p></c:txPr>')
+    tag="scatterChart" if xy else "lineChart" if line else "barChart"
+    setup=('<c:scatterStyle val="marker"/>' if xy else '<c:grouping val="standard"/>' if line else
+           f'<c:barDir val="{"bar" if kind=="bar" else "col"}"/><c:grouping val="{"stacked" if stack else "clustered"}"/>')
+    series=""
+    for i,name in enumerate(spec["series"]):
+        col=2*i+1 if xy else i+1
+        color=("0C0C0C","666666")[i%2]
+        series+=f'<c:ser><c:idx val="{i}"/><c:order val="{i}"/><c:tx>{ref(col,1,[name])}</c:tx>'
+        if line or xy:
+            stroke="<a:noFill/>" if xy else fill(color)
+            series+=f'<c:spPr><a:ln w="19050">{stroke}</a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>{fill(color)}<a:ln>{fill(color)}</a:ln></c:spPr></c:marker>'
+        else:
+            body=fill("FFFFFF" if i and not stack else color)
+            series+=f'<c:spPr>{body}<a:ln w="12700">{fill(color)}</a:ln></c:spPr>'
+        if xy:
+            x,y=rows[i]["values"]
+            series+=f'<c:xVal>{ref(col-1,2,[x],True)}</c:xVal><c:yVal>{ref(col,2,[y],True)}</c:yVal>'
+        else:
+            series+=f'<c:cat>{ref(0,2,[r["label"] for r in rows])}</c:cat><c:val>{ref(col,2,[r["values"][i] for r in rows],True)}</c:val>'
+        if line or xy:
+            series+='<c:smooth val="0"/>'
+        series+="</c:ser>"
+    pos="ctr" if stack else "t" if line or xy else "outEnd"
+    labels=(f'<c:dLbls>{font(1100,"FFFFFF" if stack else "181818")}<c:dLblPos val="{pos}"/>'
+            f'<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="{int(xy)}"/></c:dLbls>')
+    gap="" if line or xy else f'<c:gapWidth val="90"/><c:overlap val="{100 if stack else 0}"/>'
+    axes=""
+    for i in range(2):
+        axis="valAx" if i or xy else "catAx"
+        side=("lb" if kind=="bar" else "bl")[i]
+        scale='<c:min val="0"/>' if axis=="valAx" else ""
+        axes+=(f'<c:{axis}><c:axId val="{i+1}"/><c:scaling><c:orientation val="minMax"/>{scale}</c:scaling>'
+               f'<c:delete val="0"/><c:axPos val="{side}"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/>'
+               f'<c:tickLblPos val="nextTo"/><c:spPr><a:ln w="6350">{fill("666666")}</a:ln></c:spPr>'
+               f'{font(1050)}<c:crossAx val="{2-i}"/><c:crosses val="autoZero"/></c:{axis}>')
+    legend="" if xy or len(spec["series"])==1 else f'<c:legend><c:legendPos val="b"/><c:overlay val="0"/>{font(1100)}</c:legend>'
+    xml=(f'<c:chartSpace xmlns:c="{drawing}chart" xmlns:a="{drawing}main" xmlns:r="{rel}"><c:chart><c:autoTitleDeleted val="1"/>'
+         f'<c:plotArea><c:layout/><c:{tag}>{setup}<c:varyColors val="0"/>{series}{labels}{gap}<c:axId val="1"/><c:axId val="2"/></c:{tag}>'
+         f'{axes}</c:plotArea>{legend}<c:plotVisOnly val="1"/></c:chart><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>'
+         '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>')
+    body="".join(f'<row r="{i}">'+''.join(cells[k] for k in sorted(cells) if k[0]==i)+'</row>' for i in sorted({k[0] for k in cells}))
+    stream=io.BytesIO()
+    with zipfile.ZipFile(stream,"w") as book:
+        def put(path,text):
+            book.writestr(zipfile.ZipInfo(path),text.encode())
+        put("[Content_Types].xml",'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
+        for path,role,target in (("_rels/.rels","officeDocument","xl/workbook.xml"),("xl/_rels/workbook.xml.rels","worksheet","worksheets/sheet1.xml")):
+            put(path,f'<Relationships xmlns="{pkg}"><Relationship Id="rId1" Type="{rel}/{role}" Target="{target}"/></Relationships>')
+        put("xl/workbook.xml",f'<workbook xmlns="{sheet}" xmlns:r="{rel}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>')
+        put("xl/worksheets/sheet1.xml",f'<worksheet xmlns="{sheet}"><sheetData>{body}</sheetData></worksheet>')
+    return xml.encode(), stream.getvalue()
+
+
+def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict, chart_plan=None) -> dict:
+    if plan.get("mode")=="final":
+        if not chart_plan or json.loads(Path(chart_plan).read_text())!=plan:
+            raise ValueError("XDECK-01 须以当前实件计划构建")
+        backfill.recheck(plan)
+    fixed_titles = {}
+    if "edition" in plan and any("chartSpec" in sl for sl in plan["slides"]):
+        from v2 import editorial
+        if not chart_plan or json.loads(Path(chart_plan).read_text()) != plan:
+            raise ValueError("CHART_BINDING")
+        path = Path(chart_plan).resolve()
+        root = path.parents[1]
+        if (plan["deckType"] != "master-proposal" or plan["sourceBrief"] != str(root/"COLLECTION_BRIEF.md")
+                or not verify_preview_lock(plan, path)["passed"]):
+            raise ValueError("CHART_BINDING")
+        inventory, _ = backfill.contract(root, "06", plan["sourceSkuOrder"])
+        if inventory != plan["backfill"]:
+            raise ValueError("CHART_BINDING")
+        editorial.verify_plan(plan, root)
+        styles = editorial.tokens()["typography"]["styles"]
+        for sl in plan["slides"]:
+            if "chartSpec" in sl:
+                title, chart = sl["editorial"]["boxes"]
+                style = styles[title["style"]]
+                if (sl["editorial"]["master"] != "M09" or title["kind"] != "textbox"
+                        or chart["kind"] != "chart" or style["pt"] * style["lineRatio"] != style["linePt"]
+                        or title["box"][3] != 2 * style["linePt"]):
+                    raise ValueError("CHART_BINDING")
+                fixed_titles[sl["slideNo"]] = style["linePt"]
     from pptx import Presentation  # type: ignore
     from pptx.dml.color import RGBColor  # type: ignore
     from pptx.enum.shapes import MSO_SHAPE  # type: ignore
@@ -985,6 +1127,12 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
             prs.part.package.drop_rel(rel.rId)
     prs.slide_width = Inches(float(canvas["widthIn"]))
     prs.slide_height = Inches(float(canvas["heightIn"]))
+    if "edition" in plan:
+        prs.slide_width=12192000
+        prs.slide_height=6858000
+        from v2.editorial import font_pair
+        zh_title,en_title=font_pair(plan["slides"][0]["editorial"]["fontSet"])
+        zh_body,en_body=zh_title,en_title
     blank_layout = prs.slide_layouts[6]
     align_map = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}
 
@@ -1005,21 +1153,29 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
         rpr.append(latin)
         rpr.append(ea)
 
-    def render_textbox(slide, spec: dict):
+    def render_textbox(slide, spec: dict, fixed_line_pt=None):
         tb = slide.shapes.add_textbox(Inches(spec["left"]), Inches(spec["top"]), Inches(spec["width"]), Inches(spec["height"]))
         tf = tb.text_frame
         tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
         tf.word_wrap = True
         p = tf.paragraphs[0]
         p.alignment = align_map.get(spec.get("align", "left"), PP_ALIGN.LEFT)
-        p.line_spacing = float(spec.get("lineSpacing", 1.38))
+        if fixed_line_pt is None:
+            p.line_spacing = float(spec.get("lineSpacing", 1.38))
+        else:
+            # A percentage is relative to the renderer's font metrics, not the locked point size.
+            from pptx.enum.text import MSO_AUTO_SIZE
+            tf.auto_size = MSO_AUTO_SIZE.NONE
+            tf.vertical_anchor = MSO_ANCHOR.TOP
+            p.line_spacing = Pt(fixed_line_pt)
+            p.space_before = p.space_after = Pt(0)
         run = p.add_run()
         run.text = str(spec.get("text", ""))
         run.font.size = Pt(float(spec["sizePt"]))
         run.font.bold = bool(spec.get("bold", False))
         run.font.color.rgb = rgb(spec["colorKey"])
         run._r.get_or_add_rPr().set("spc", str(round(spec.get("tracking",0)*100)))
-        is_t = spec.get("sizePt") in (20, 24)
+        is_t = "edition" not in plan and spec.get("sizePt") in (20, 24)
         # Impress needs the family fallback for named Medium faces.
         zh = f"{zh_title} Medium;{zh_title}" if is_t else zh_body
         en = f"{en_title} Medium;{en_title}" if is_t else en_body
@@ -1118,7 +1274,7 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
                     line.set("w","6350")
                     fill = OxmlElement("a:solidFill")
                     color = OxmlElement("a:srgbClr")
-                    color.set("val","D9D9D9")
+                    color.set("val",pal["hairline"][1:] if "edition" in plan else "D9D9D9")
                     fill.append(color)
                     line.append(fill)
                 else:
@@ -1129,7 +1285,7 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
             p = cell.text_frame.paragraphs[0]
             r = p.add_run()
             r.text = str(h_txt)
-            r.font.size = Pt(11.0)
+            r.font.size = Pt(18 if "edition" in plan else 11.0)
             r.font.bold = True
             r.font.color.rgb = rgb("textPrimary")
             set_run_dual_font(r, zh_body, en_body)
@@ -1142,7 +1298,7 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
                     p.alignment = PP_ALIGN.RIGHT
                 r = p.add_run()
                 r.text = val_s
-                r.font.size = Pt(11)
+                r.font.size = Pt(18 if "edition" in plan else 11)
                 r.font.color.rgb = rgb("textSecondary")
                 set_run_dual_font(r, zh_body, en_body)
 
@@ -1152,6 +1308,8 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
         bg_fill = slide.background.fill
         bg_fill.solid()
         pal = dict(presets_cfg["presets"][0]["palette"])
+        if "edition" in plan:
+            pal=plan["style"]["palette"]
         if sl["layoutType"] in ("section_divider","full_bleed_hero"):
             pal.update(bg="#0C0C0C", textPrimary="#FFFFFF", textSecondary="#D9D9D9")
         bg_fill.fore_color.rgb = rgb("bg")
@@ -1162,13 +1320,37 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
             if k == "rect":
                 render_rect(slide, p)
             elif k == "textbox":
-                render_textbox(slide, p)
+                render_textbox(slide, p, fixed_titles.get(sl.get("slideNo")))
             elif k == "bullets":
                 render_bullets(slide, p)
             elif k == "image_slot":
                 render_image_slot(slide, p)
+            elif k == "chart":
+                from pptx.chart.data import CategoryChartData, XyChartData
+                from pptx.enum.chart import XL_CHART_TYPE
+                from pptx.oxml import parse_xml
+                spec_data=p["chartSpec"]
+                kind=spec_data["kind"]
+                types={"bar":"BAR_CLUSTERED","column":"COLUMN_CLUSTERED","stack":"COLUMN_STACKED",
+                       "line":"LINE_MARKERS","xy":"XY_SCATTER"}
+                data=XyChartData() if kind=="xy" else CategoryChartData()
+                if kind=="xy":
+                    for r in spec_data["rows"]:
+                        data.add_series(r["label"]).add_data_point(*map(float,r["values"]))
+                else:
+                    data.categories=[r["label"] for r in spec_data["rows"]]
+                    for i,name in enumerate(spec_data["series"]):
+                        data.add_series(name,[float(r["values"][i]) for r in spec_data["rows"]])
+                frame=slide.shapes.add_chart(getattr(XL_CHART_TYPE,types[kind]),
+                          *(Inches(v) for v in spec_data["box"]),data)
+                part=frame.chart.part
+                xml,book=chart_parts(spec_data)
+                part.chart_workbook.update_from_xlsx_blob(book)
+                part._element=parse_xml(xml)
             elif k == "table":
                 render_table(slide, p)
+            else:
+                raise ValueError("UNKNOWN_PRIMITIVE")
 
         notes = slide.notes_slide.notes_text_frame
         base_note = f"Source: {sl.get('notesSource', 'COLLECTION_BRIEF.md')} | Layout: {sl['layoutType']} | Slide {sl['slideNo']}/{total}"
@@ -1176,7 +1358,23 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict) -> dict:
         notes.text = f"{base_note}\n{extra_note}" if extra_note else base_note
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    prs.save(str(out_path))
+    if plan.get("mode")=="final" or any("chartSpec" in sl for sl in plan["slides"]):
+        import tempfile, subprocess
+        with tempfile.TemporaryDirectory(dir=out_path.parent) as tmp:
+            candidate=Path(tmp)/out_path.name
+            prs.save(str(candidate))
+            if not chart_plan:
+                raise ValueError("CHART_PLAN_REQUIRED")
+            result=subprocess.run([sys.executable,"-B",str(PACK_DIR/"scripts/jewelry_deck_qa.py"),
+                                   "--plan",str(chart_plan),"--pptx",str(candidate),"--json"],capture_output=True)
+            if result.returncode or not json.loads(result.stdout)["passed"]:
+                if "edition" in plan and result.stdout:
+                    problems=json.loads(result.stdout).get("errors",[])
+                    raise ValueError("XDECK-01 双版嵌入复验失败 "+str(problems[:3]))
+                raise ValueError("CHART_PREFLIGHT_FAILED" if any("chartSpec" in sl for sl in plan["slides"]) else "XDECK-01 嵌入复验失败")
+            candidate.replace(out_path)
+    else:
+        prs.save(str(out_path))
     return {
         "passed": True,
         "status": "BUILT",
@@ -1285,7 +1483,7 @@ def main() -> int:
         slide_specs = []
         all_violations: list[str] = []
         locked = False
-        if any(sl["layoutType"] == "full_bleed_hero" for sl in plan["slides"]) and not args.skip_preview_lock:
+        if any(sl["layoutType"] in ("full_bleed_hero","editorial_M03") for sl in plan["slides"]) and not args.skip_preview_lock:
             locked = verify_preview_lock(plan, plan_path, args.preview_lock)["passed"]
         fallback_cnt = 0
         for sl in plan.get("slides", []):
@@ -1363,7 +1561,7 @@ def main() -> int:
     lock_verified = False
     if plan["style"].get("layoutStyle",{}).get("presentation") != "swiss":
         errors.append("[PREVIEW_LOCK_STYLE_DRIFT] 请重新规划并签锁")
-    if args.skip_preview_lock and plan.get("mode") == "final":
+    if args.skip_preview_lock and (plan.get("mode") == "final" or any("chartSpec" in x for x in plan["slides"])):
         errors.append("[PREVIEW_LOCK_MISSING] 正式版不可跳过锁版")
     if args.skip_preview_lock:
         skipped_checks.append("preview_lock_sha256")
@@ -1442,10 +1640,15 @@ def main() -> int:
         return 3
 
     out_path = args.out.expanduser().resolve()
-    res = build_native_pptx(plan, out_path, presets_cfg)
+    try:
+        res = build_native_pptx(plan, out_path, presets_cfg, plan_path)
+    except ValueError as exc:
+        print(json.dumps(dict(passed=False,deliveryReady=False,errors=[str(exc)]),ensure_ascii=False))
+        return 1
     verified_checks.append("native_pptx_render")
     degraded = bool(args.skip_preview_lock or res.get("whitespaceFrameCount", 0) > 0 or plan.get("mode") == "draft")
-    delivery_ready = bool(plan.get("buildState") == "FINAL_APPROVED" and res["passed"] and not degraded and lock_verified and plan.get("mode") == "final")
+    delivery_ready = bool(plan.get("buildState") == "FINAL_APPROVED" and res["passed"] and not degraded and lock_verified
+                          and plan.get("mode") == "final" and not (plan.get("backfill") or {}).get("slots"))
     out_rep = {
         **res,
         "degraded": degraded,
