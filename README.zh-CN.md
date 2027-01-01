@@ -1,128 +1,100 @@
-# SHIP `1.0.0` — AI 软件研发与交付总控体系
+# SHIP · AI 软件研发与交付体系
 
 [English](README.md) | 简体中文
 
-**SHIP `1.0.0`** 让 AI 编程助手像一支有章法的研发团队：对新手默认说大白话、用带推荐的单选题带跑；对极客提供零 Token 消耗的确定性安全护栏、真实退出码门禁与干净单向发版。
+**SHIP 内核 1.0.0** 帮你把一句需求变成可验收的软件。先约定怎样算做完，再把范围明确的任务交给 AI 助手。交付前，你可以对照验收项查看代码差异、测试结果和证据，再决定是否发布。
 
----
+**[jewelry-rd 2.0.0](domain-packs/jewelry-rd/entry/L0.md)** 是独立迭代的可选领域包，覆盖珠宝研发、门店陈列和上市物料。只做软件项目时，无须启用珠宝入口。
 
-## 30 秒速选卡（3 种打开方式）
+## 快速上手
 
-| 方式 | 适合谁 | 立刻开用 / 一键安装 |
+**先在网页里理清需求。** 把[云端总控](commander/COMMANDER.zh-CN.md)粘贴到 ChatGPT、Gemini 或 Claude，试着说「我想做一个离线 PNG 压缩工具，保留原图。每次只问我一个问题。」选定方案后，把任务卡交给本地助手执行，再带回结果核验。
+
+**直接在本地开发。** 可选 Antigravity、Codex 或两端一起装。升级前先备份原安装和钩子配置。首次安装可执行以下命令。
+
+```sh
+git clone https://github.com/calcas1990/SHIP.git
+cd SHIP
+python3 install.py --host all
+```
+
+只装一端时，把 `all` 换成 `antigravity` 或 `codex`。加上 `--dry-run` 可预览改动。两端都提供研究、构建、审计三个子代理，以及会话和工具钩子。Codex 会合并已有钩子。其他接入方式见 [Claude Code](integrations/claude-code/README.md) 和 [Gemini CLI 等开放技能宿主](integrations/open-skill/README.md)。
+
+## 软件项目怎么跑
+
+把目标告诉 `$ship`，总控按工作量和风险选档。也可以从 [18 个阶段](skill-library/README.md)中单独调用一项，例如用 `$ship audit` 对照验收清单审查当前差异。
+
+| 档位 | 需求示例 | 执行与验收 |
 |---|---|---|
-| **1. 云端总控版（零安装）** | 零基础小白，在 **Gemini / ChatGPT / Claude** 网页版当“产品军师” | 打开 [`commander/COMMANDER.zh-CN.md`](commander/COMMANDER.zh-CN.md) → 复制粘贴或设为 Gem / Project 指令 |
-| **2. Antigravity 满血原生版** | Antigravity 用户（3 子代理 + 生命周期 Hooks + `cwd` 智能护栏） | `git clone https://github.com/calcas1990/SHIP.git && cd SHIP && python3 install.py --host antigravity` |
-| **3. Codex 满血原生版** | Codex 用户（原生技能 + 3 个 `.toml` 子代理 + 安全合并 `hooks.json`） | `git clone https://github.com/calcas1990/SHIP.git && cd SHIP && python3 install.py --host codex` |
+| Fast | 对齐设置页的导出按钮 | 在一两个文件内做可撤销的修改，针对问题验证 |
+| Standard | 增加 CSV 导出，保留原报表 | 明确回归用例，安排独立只读审计 |
+| Deep | 从零做一个 CSV 转 SQLite 的命令行工具 | 隔离验证原型，构建、测试，准备干净的发布快照 |
 
-**一条命令双宿主满血全装**（自动保留你现有的其他 Codex Hooks 与本地 `local-profile.json`）：
+涉及数据结构、权限变更、删除数据或发布时，流程会升级并要求独立复核。对外发布仍须明确授权。
 
-```sh
-git clone https://github.com/calcas1990/SHIP.git && cd SHIP && python3 install.py --host all
-```
+- **保护其他项目。** 参考 [local-profile.example.json](local-profile.example.json)，在 `.ship-local-profile.json` 中填写 `protectedExternalDirs`。守卫识别当前工作区，拦截对其他受保护项目的写入。
+- **续接与换端。** 启用钩子后，输入「继续 SHIP」可从 `.ship/PROGRESS.md` 接续。在已有项目状态的仓库根目录运行 `python3 skills/ship/scripts/ship.py --root . handoff --target codex`，即可生成含范围、证据和测试命令的交接包，最多 1,536 字节。
+- **停止重复试错。** 连续两次出现同一错误特征时，看门狗会叫停重试，换方案后再继续。
+- **开发原生 Mac 应用。** 可选的 [macOS Swift 包](domain-packs/macos-swift/README.md) 提供开发指引和 DMG 只读检查。
 
-**也可以直接复制一句话让你的 AI 自己装好：**
+内核 1.0.0 的本地模拟基准中，Fast、Standard、Deep 分别耗时 0.69、1.85、24.79 秒，12 项反向检查全部按预期拦截。用时仅代表这组测试场景。
 
-> `帮我把 https://github.com/calcas1990/SHIP.git 克隆到 /tmp/SHIP，运行 python3 install.py --host all（务必保留我原有的 Codex hooks），验证安装成功后清理 /tmp/SHIP。`
+## 珠宝研发 · jewelry-rd 2.0.0
 
-其他宿主？查看 [`integrations/claude-code`](integrations/claude-code/README.md)（Claude Code）与 [`integrations/open-skill`](integrations/open-skill/README.md)（Gemini CLI / 开放 `SKILL.md` 工具）。
+### 先确定这次要交什么
 
----
+[Gate 0](domain-packs/jewelry-rd/scripts/v2/router.py) 区分三种项目模式，分别是单系列新品研发、整店货盘与陈列、首店视觉与空间识别（VI/SI）。**L0** 先核对象、受众、用途和排除项。例如只要一张佩戴图，文案和其他依赖项须另行确认才会执行。
 
-## 7 种典型场景实战话术与示意
+可在领域包根目录新建 `job.json`，写入 `{"task":"D04"}`，再从该目录运行 `python3 -I -B scripts/jewelry_v2.py route job.json` 预览选卡结果。选卡不授予生产或外发权限。
 
-### 1. 小白双脑模式从零做软件
-把 [`commander/COMMANDER.zh-CN.md`](commander/COMMANDER.zh-CN.md) 贴进网页版 AI，直接说：
+**8 个入口**由 L0 和 A–G 七群组成。先从 [60 张卡](domain-packs/jewelry-rd/cards)中选取 L1 单卡。命中风险时，再查 L2 作业步骤及 L3 返工指引。全包收录 **596 条去重反例**。
 
-> `我想做一个离线小工具，拖入 PNG 图片就能自动压缩。用大白话带我做。`
+| 群组 | 适合交付的内容 |
+|---|---|
+| [A · 市场与风险](domain-packs/jewelry-rd/entry/A.md) | 市场样本、消费决策、专利与报价证据 |
+| [B · 商品与经营](domain-packs/jewelry-rd/entry/B.md) | 商品定位、货盘角色、成本与贡献 |
+| [C · 母题与审美](domain-packs/jewelry-rd/entry/C.md) | 母题、比例、表面工艺与签板依据 |
+| [D · 设计与工程](domain-packs/jewelry-rd/entry/D.md) | 设计图、白模核查、起版与返样 |
+| [E · 包装与陈列](domain-packs/jewelry-rd/entry/E.md) | 包装实配、货托、柜台与橱窗 |
+| [F · 影像](domain-packs/jewelry-rd/entry/F.md) | 静物、佩戴、终端画面与商业片 |
+| [G · 宣发与商务](domain-packs/jewelry-rd/entry/G.md) | 主张核验、渠道文案、导购话术与提案 |
 
-它会给你**4 站进度 + 1 道带推荐的单选题 + 一键复制派工卡**：
+### L3 七柱能力矩阵
 
-```text
-第 1 站：定目标 → 第 2 站：拍方案 → 第 3 站：本地造软件 → 第 4 站：验收交付
+七柱是跨群使用的专业规范，编号与汇报册号相互独立。具体输入见[视觉工单](domain-packs/jewelry-rd/references/v2/visual.md)和[生产接口](domain-packs/jewelry-rd/references/v2/production.md)。
 
-明白啦！你想做一个完全离线、拖进去就能压缩 PNG 的桌面小工具。
-先确认一个最关键的决定：
-1. (推荐) 不覆盖原图，在原文件旁边生成“-min.png”新文件
-2. 弹窗确认后直接覆盖原图
+| 专业方向 | 任务 | 核查要点 |
+|---|---|---|
+| 01 · 门店 VI/SI | `storeVI` | 全套 54 镜，可选首店十镜 |
+| 02 · 光影配搭 | `studio`、`swatch` | 机位、材质光感、佩戴搭配与比例 |
+| 03 · 黄金工艺 | `craft03` | 工序、壁厚、克重与批次损耗 |
+| 04 · CAD 建模审计 | `cad04` | 分件几何、STL、实测值与公差 |
+| 05 · 设计审美 | `design05` | 造型语法、配色占比与草图独立复核 |
+| 06 · GTM 上市推广 | `gtm06` | 渠道适配、宣传口径与对照组净单增量 |
+| 07 · 海报排版 | `layout07` | 字体、网格、裁切与留白 |
 
-[直接复制发给本地 AI 的派工卡] → 原样贴给 Antigravity 或 Codex，跑完把结果贴回来让我帮你验货！
-```
+### XDeck 横跨六册，交付七件
 
-### 2. 一句话全链路开发新软件（Deep 档，自动推导）
-> `启用 $ship 从零开发一个本地 CSV 转 SQLite 的记账 CLI 工具。每次只问我一个关键问题定好验收标准，构建测试全部放进 /tmp，交付前做一次独立盲审。`
+[XDeck](domain-packs/jewelry-rd/skills/07-deck-composer/SKILL.md) 的 **06 总提案**分为 **15–25 页精简版**和**保留九章及 A–G 依据的完整版**。两版共用冻结事实、款号顺序、已核图槽和原生图表，各自锁定预览、质检并独立终签。外发另核权限，外发精简版不得披露毛利或成本图。
 
-### 3. 老项目局部快修 / 改 UI（Fast 档省额度）
-> `启用 $ship 修复设置页导出按钮没对齐的问题。只做最小可撤回改动（1～2 个文件），跑对应测试验证通过即可。`
+**XDECK-01 配图回填**从骨架阶段登记图槽和责任人，终稿用 `backfill` 按上游对象逐槽核对。缺图、低清、授权失效或图片未上页都要退回供稿，重签五锁，重新构建并复跑 L1、L2 和交付复验。06 任一版换图、事实更新或撤权，两版同时失效，须解决问题后共同重建重签。
 
-### 4. 老项目加新功能防改崩旧界面（Standard 档 + 独立盲审）
-> `启用 $ship 给报表页新增 CSV 导出功能。严禁改坏原有界面和逻辑，补上回归测试，完成后开独立只读盲审复核再交给我。`
+### 四岗位如何交接
 
-### 5. 多 AI 跨工具混打接力（Antigravity ↔ Codex `< 1.5 KB` 交接包）
-做到一半想换工具（比如规划完切 Codex 写代码，或切回 Antigravity 盲审），直接生成 8 槽位高密度交接包：
+专业流程留在技能包，岗位只接收必要信息。**总控是唯一可写入正式记录的岗位**。视觉、建模、宣发按同一版次回传修改建议和证据。交接只带任务、版次、允许动作、已签值与单位、证据路径与摘要、禁区、目标槽和失败退回位置，最多 40 行且不超过 1,536 字节。
 
-```sh
-python3 skills/ship/scripts/ship.py --root . handoff --target codex
-```
+[双治理](domain-packs/jewelry-rd/references/v2/truth.schema.json)按模式绑定权限，`owner_light` 对应 `principal`，`enterprise_compliance` 对应 `enterprise`。检查失败后不得降档绕过，计算结果仍须独立签核。
 
-把这一小段贴进新工具即可接力——自带角色、工作树差异、证据摘要、可写白名单、禁区红线、验收编号、验证命令与重试上限，告别人工搬运长聊天记录。
+## 双端安装珠宝入口与回退
 
-### 6. 18 个子技能单点拆用
-查阅 [`skill-library/README.md`](skill-library/README.md)，随时点名单个技能：
-- **竞品与开源查重**：`$ship research 对比最接近的 3 个 Markdown 导出开源方案和许可证风险。`
-- **独立盲审挑错**：`$ship audit 严格对照验收标准审查当前改动，不看实现者自评。`
-- **界面精修**：`$ship polish 优化间距和空状态，不动既有业务逻辑。`
-- **脱敏发版准备**：`$ship publish 在 /tmp 导出干净快照并执行双引擎敏感信息扫描。`
-
-### 7. 对话太长、报错卡死或隔天回来？
-- **秒续进度**：新开对话说一句 `继续 SHIP`，Lifecycle Hook 会自动注入 `.ship/PROGRESS.md`（当前卡在哪一站、上次证据摘要、下一步做什么）。
-- **防空转熔断**：同一个报错指纹连续出现 2 次，看门狗自动返回 `exit_code=2` 停顿止损，阻止 AI 盲改烧额度。
-
----
-
-## 极客架构与配置说明
-
-### 三种形态能力对照表
-
-| 能力维度 | Antigravity 满血版（`editions/antigravity/`） | Codex 满血版（`editions/codex/`） | 云端总控版（`commander/`） |
-|---|---|---|---|
-| **部署方式** | `install.py --host antigravity` | `install.py --host codex` | 网页粘贴 / 上传即用 |
-| **原生插件清单** | 顶层 `plugin.json` + `.agents/` | `.codex-plugin/plugin.json` + `marketplace.json` | 免安装 |
-| **3 个正交子代理** | `agents/ship-{auditor,researcher,builder}.md` | `agents/ship-{auditor,researcher,builder}.toml` | 人工引导切换对话 |
-| **Lifecycle Hooks** | `hooks.json`（`SessionStart`/`PreToolUse`/`Stop`） | `hooks/hooks.json`（`${PLUGIN_ROOT}`，`--host codex`） | 甲方验收 5 条清单 |
-| **大白话自动路由** | 支持（免填 CLI 参数） | 支持（免填 CLI 参数） | 默认启用 |
-| **本地 L0 零依赖脚本** | 内置（`scripts/*.py`） | 内置（`scripts/*.py`） | 交给本地 AI 执行 |
-
-### 三档路由与不可逆单向门自动升档
-- **`Fast` 档（3 步）**：`git revert` 可无损撤回的 1～2 文件微调（`intake -> build|debug|polish -> verify`）；禁止 `new` 与 `release`。
-- **`Standard` 档（7～10 步）**：跨模块迭代 + 单问澄清 + 强制独立只读盲审（明确规定 **`PASS` 0 发现完全合法**）。
-- **`Deep` 档（8～17 步）**：从零立项、`/tmp` PoC 探针、封装、双摘要封板与干净快照外发。
-- **不可逆操作自动升档**：涉及数据库结构迁移（`schema`）、系统权限（`permission`）、删数据（`data-delete`）或公开外发（`publish`）时自动升档并锁定独立盲审。
-
-### L0 护栏与 `local-profile.json`（`cwd` 自动放行）
-复制 [`local-profile.example.json`](local-profile.example.json) 为项目级 `.ship-local-profile.json`（已被 `.gitignore` 排除）或全局 `~/.config/ship/ship-local-profile.json`。你可以放心把本机**所有重要项目**写进 `protectedExternalDirs`：**`ship_guard.py` 会自动放行当前工作区（`cwd`）本身**，同时继续硬拦对其他受保护项目目录的误改。
-
-在 `--host codex` 模式下，严格输出 Codex 协议 JSON（`permissionDecision: "deny"` + exit code `2`），**绝不返回会导致 Codex 报错的 `ask`/`force_ask` 字段**；锁文件改动默认输出清晰 `systemMessage` 告警（也可通过 `envPreferences.codexLockfilePolicy: "deny"` 改为硬阻断）。
-
-### 可选领域扩展包
-主内核（`skills/ship`）100% 语言与平台无关，领域包按需解耦挂载，严禁跨领域误触发：
-- **macOS 原生桌面（[`domain-packs/macos-swift`](domain-packs/macos-swift/README.md)）**：Apple 桌面端工程规范与只读体检工具 `scripts/ship_dmg_verify.py`（非 macOS 环境自动优雅跳过）。
-- **[珠宝研发 jewelry-rd 2.0.0](domain-packs/jewelry-rd/entry/L0.md)** 提供 L0 与 A–G 共 8 个入口、60 张卡、596 条唯一反例。L3 七柱覆盖门店 VI/SI、影像、工艺、CAD、设计、营销和版式。
-  海报级 XDeck 短版与完整版同源、分别签认。总控单写，视觉、建模、宣发只回传同版差异与证据。回退先核摘要，获准后成套恢复旧包、入口与角色配置。按需显式启用。
-  ```sh
-  python3 install.py --host all --install-pack-entry jewelry-rd --lang zh
-  ```
-
-### Phase 05 实测基准亮点（`1.0.0`）
-- `/tmp` 隔离端到端演练：**Fast `0.69s`**（3 步）、**Standard `1.85s`**（不可逆自动升档，7 步）、**Deep `24.79s`**（17 步，含双盲审阻断/0 发现放行、DMG 体检与 `publish` Gitleaks 双扫）。
-- 17 组跨 AI 8 槽位交接包体积：**`1,409–1,476 B`**（严格 `<= 1,536 B`）。
-- 确定性安全门禁：**`12/12`** 负向拦截全绿；**零遥测、零第三方 Python 库依赖、零隐式付费 API 调用**。
-
-### 自检与无损卸载
+变更前备份两端既有领域包、入口、岗位配置和钩子，核验摘要并记录原本不存在的文件。在仓库根目录执行以下命令，可一次安装 SHIP 并为两端各启用八个珠宝入口。
 
 ```sh
-python3 -B scripts/verify_install.py --simulate-dir /tmp/ship-install-check
-python3 -B evals/run_evals.py
-python3 install.py --host all --uninstall   # 仅清理 SHIP 文件与 SHIP Hook 条目，保留原有配置
+python3 install.py --host all --install-pack-entry jewelry-rd --lang zh
 ```
 
-基于 [MIT License](LICENSE) 开源。参考来源与外部可选 CLI 边界见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 [`CHANGELOG.md`](CHANGELOG.md)。
+用 `python3 -B scripts/verify_install.py` 检查发行目录。内核评测可单独运行 `python3 -B evals/run_evals.py`。试装时可在安装命令后加 `--home` 并指定一个全新空目录。
+
+回退前暂停两端，对照清单核验现状和备份摘要，不符即停。获准后成套恢复对应版本，只移除已确认的新增项，两端复验后再启用。`python3 install.py --host all --uninstall` 会卸载内核组件，珠宝入口仍会保留。
+
+[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md) · [更新记录](CHANGELOG.md)
