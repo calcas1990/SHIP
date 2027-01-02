@@ -15,8 +15,8 @@
         "authentication": "NONE"
       },
       "category": "Developer Tools",
-      "version": "1.0.0",
-      "description": "SHIP 1.0.0 full native Codex edition with TOML subagents and PreToolUse/SessionStart/Stop guard hooks."
+      "version": "1.1.0",
+      "description": "SHIP 1.1.0 core (release v2.0.0) full native Codex edition with TOML subagents, Project Lock, and guard hooks."
     }
   ]
 }

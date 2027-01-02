@@ -1,11 +1,13 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "name": "ship",
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "releaseVersion": "2.0.0",
   "license": "MIT",
   "telemetry": "none",
   "coreSkillPath": "skills/ship/SKILL.md",
   "installerPath": "install.py",
+  "releaseManifestPath": "release-manifest.json",
   "commanderPaths": [
     "commander/COMMANDER.md",
     "commander/COMMANDER.zh-CN.md"
@@ -22,6 +24,7 @@
       "requiredFiles": [
         "plugin.json",
         "hooks.json",
+        "release-manifest.json",
         "assets/logo.svg",
         ".agents/skills.json",
         ".agents/hooks.json",
@@ -31,6 +34,8 @@
         "editions/antigravity/plugin.json",
         "editions/antigravity/hooks.json",
         "editions/antigravity/skills/ship/SKILL.md",
+        "editions/antigravity/scripts/ship_policy.py",
+        "editions/antigravity/scripts/ship_lock.py",
         "editions/antigravity/scripts/ship_guard.py",
         "integrations/antigravity/README.md",
         "integrations/antigravity/manifest.json"
@@ -43,6 +48,7 @@
       "requiredFiles": [
         "skills/ship/SKILL.md",
         "skills/ship/agents/openai.yaml",
+        "release-manifest.json",
         "editions/codex/.codex-plugin/plugin.json",
         "editions/codex/.agents/plugins/marketplace.json",
         "editions/codex/hooks/hooks.json",
@@ -50,6 +56,8 @@
         "editions/codex/agents/ship-researcher.toml",
         "editions/codex/agents/ship-builder.toml",
         "editions/codex/skills/ship/SKILL.md",
+        "editions/codex/scripts/ship_policy.py",
+        "editions/codex/scripts/ship_lock.py",
         "editions/codex/scripts/ship_guard.py",
         "integrations/codex/README.md",
         "integrations/codex/AGENTS.snippet.md",

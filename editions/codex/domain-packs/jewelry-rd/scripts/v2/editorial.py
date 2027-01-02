@@ -1,9 +1,14 @@
 """VI 07. Paired 06 projections, measured layout and live OOXML inspection."""
 import json
 import math
+import os
 import re
+import shutil
+import subprocess
+import sys
 import unicodedata
 from decimal import Decimal as D
+from pathlib import Path
 from xml.etree import ElementTree as ET
 from .common import ROOT,need,count,distinct,digest,number,positive,parse,read,required,now,stamp,safe
 from .backfill import A,P,contract,ref
@@ -21,9 +26,144 @@ def tokens():
     return json.loads(read(TOKENS),parse_float=D)
 
 
+def editorial_version():
+    return str(tokens().get("version","1.0.0"))
+
+
+def allowed_font_sets():
+    raw=tokens()["typography"]["fontSets"]
+    out={}
+    for key,spec in raw.items():
+        if isinstance(spec,dict):
+            if spec.get("editorial06Allowed"):
+                out[key]=(spec["ea"],spec["latin"])
+        elif isinstance(spec,(list,tuple)) and len(spec)==2 and key=="D":
+            out[key]=(spec[0],spec[1])
+    return out
+
+
 def font_pair(profile):
-    need(profile in ("D","D-macOS"),"LAY-17 等宽数字须指定字族")
-    return ("PingFang SC","Menlo") if profile=="D-macOS" else tuple(tokens()["typography"]["fontSets"]["D"])
+    allowed=allowed_font_sets()
+    need(profile in allowed,"LAY-17 等宽数字须指定 tokens.json 允许的字族（可选：" + "/".join(sorted(allowed)) + "）")
+    return allowed[profile]
+
+
+def _normalize_font_key(name):
+    return re.sub(r"[\s_-]+","",str(name).strip().lower())
+
+
+def detect_installed_fonts():
+    """Return normalized set of installed font family/file identifiers on current host."""
+    override=os.environ.get("SHIP_INSTALLED_FONTS_OVERRIDE")
+    if override is not None:
+        return {_normalize_font_key(x) for x in override.split(",") if x.strip()}
+    found=set()
+    if shutil.which("fc-list"):
+        try:
+            proc=subprocess.run(["fc-list",":","family"],capture_output=True,text=True,check=False,timeout=5)
+            if proc.returncode==0:
+                for line in proc.stdout.splitlines():
+                    for fam in line.split(","):
+                        k=_normalize_font_key(fam)
+                        if k:
+                            found.add(k)
+        except Exception:
+            pass
+    font_dirs=[]
+    if sys.platform=="darwin":
+        font_dirs=[
+            Path("/System/Library/Fonts"),
+            Path("/System/Library/AssetsV2"),
+            Path("/Library/Fonts"),
+            Path.home()/"Library/Fonts",
+        ]
+    elif sys.platform.startswith("linux"):
+        font_dirs=[Path("/usr/share/fonts"),Path("/usr/local/share/fonts"),Path.home()/".local/share/fonts"]
+    elif sys.platform=="win32":
+        windir=os.environ.get("WINDIR","C:/Windows")
+        font_dirs=[Path(windir)/"Fonts"]
+    for d in font_dirs:
+        if not d.is_dir():
+            continue
+        try:
+            for p in d.rglob("*"):
+                if p.suffix.lower() in (".ttf",".otf",".ttc",".otc"):
+                    found.add(_normalize_font_key(p.stem))
+        except OSError:
+            continue
+    return found
+
+
+def _font_present(font_name,installed_keys):
+    target=_normalize_font_key(font_name)
+    if not target:
+        return False
+    if target in installed_keys:
+        return True
+    # Match common stem aliases (e.g. PingFang.ttc -> pingfang for PingFang SC)
+    short_target=target[:-2] if target.endswith("sc") and len(target)>4 else target
+    return any(target in k or (short_target and len(short_target)>=5 and short_target==k) for k in installed_keys)
+
+
+def check_fonts(profile=None,installed_keys=None):
+    """Probe local host fonts against tokens.json editorial06Allowed fontSets. Never silently substitutes."""
+    allowed=allowed_font_sets()
+    default_set=str(tokens()["typography"].get("defaultSet","D"))
+    requested=profile or default_set
+    installed=installed_keys if installed_keys is not None else detect_installed_fonts()
+    available_sets={}
+    for key,(ea,latin) in allowed.items():
+        ea_ok=_font_present(ea,installed)
+        latin_ok=_font_present(latin,installed)
+        available_sets[key]={
+            "ea":ea,
+            "latin":latin,
+            "eaInstalled":ea_ok,
+            "latinInstalled":latin_ok,
+            "ready":bool(ea_ok and latin_ok),
+        }
+    ready_profiles=sorted(k for k,v in available_sets.items() if v["ready"])
+    if requested not in allowed:
+        return {
+            "passed":False,
+            "requestedProfile":requested,
+            "error":f"LAY-17 字族 {requested} 不在 tokens.json 允许集合（{', '.join(sorted(allowed))}）中",
+            "readyProfiles":ready_profiles,
+            "profiles":available_sets,
+        }
+    req_info=available_sets[requested]
+    missing=[]
+    if not req_info["eaInstalled"]:
+        missing.append(req_info["ea"])
+    if not req_info["latinInstalled"]:
+        missing.append(req_info["latin"])
+    if missing:
+        hint=(
+            f"本机已就绪可选字族：{', '.join(ready_profiles)}"
+            if ready_profiles
+            else "本机未检测到任何就绪的 editorial06Allowed 等宽字族，请先安装 Noto Sans CJK SC 与 JetBrains Mono"
+        )
+        return {
+            "passed":False,
+            "requestedProfile":requested,
+            "missingFonts":missing,
+            "error":f"LAY-17 请求字族 {requested} 在本机缺少字体：{', '.join(missing)}（严禁静默替换字体；{hint}）",
+            "readyProfiles":ready_profiles,
+            "profiles":available_sets,
+        }
+    return {
+        "passed":True,
+        "requestedProfile":requested,
+        "missingFonts":[],
+        "readyProfiles":ready_profiles,
+        "profiles":available_sets,
+    }
+
+
+def require_fonts_installed(profile,installed_keys=None):
+    rep=check_fonts(profile,installed_keys=installed_keys)
+    need(rep["passed"],rep.get("error","LAY-17 字族校验失败"))
+    return rep
 
 
 def chars(text):
@@ -180,7 +320,7 @@ def pacing(pages,edition):
 
 
 def reconcile(truth,sku):
-    need(truth["schemaVersion"]=="2.0" and sku,"06 真值与 SKU")
+    need(truth["schemaVersion"] in ("2.0","2.1") and sku,"06 真值与 SKU")
     ledger={k:{} for k in distinct(sku)}
     subjects={s["id"]:s for s in truth["subjects"]}
     need(set(ledger)=={k for k,v in subjects.items() if v["kind"]=="sku"},"06 款数或主体不一致")
@@ -333,11 +473,12 @@ def compile_pair(root,manifest,order,charts=()):
          req["projectId"]==truth["projectId"] and req["tenantId"]==truth["tenantId"],"双版真源漂移")
     need(not findings(req,root,"layout"),"LAY 退回处理")
     cfg=tokens()
-    skin=cfg["colors"]["skins"][req["skin"]]
-    profile=req.get("fontSet","D")
+    skin_name=req.get("skin",cfg["colors"]["defaultSkin"])
+    skin=cfg["colors"]["skins"][skin_name]
+    profile=req.get("fontSet",cfg["typography"].get("defaultSet","D"))
     font_pair(profile)
     need(contrast(skin["ink"],skin["base"])>=4.5 and contrast(skin["accent"],skin["base"])>=3,"LAY-20 对比度")
-    budget(req["skin"],req.get("colorBudget",[85,10,5]),0,0)
+    budget(skin_name,req.get("colorBudget",[85,10,5]),0,0)
     slots={s["asset"]:s for s in manifest["slots"]}
     need(slots and set(slots)==set(req["assets"]) and len(slots)==len(manifest["slots"]),"双版素材清单")
     need(all(s["object"] in order for s in slots.values() if s["kind"]=="product"),"06 主体与图槽不一致")
@@ -364,7 +505,7 @@ def compile_pair(root,manifest,order,charts=()):
         need(all(re.fullmatch("[A-Za-z0-9_-]+",r["basis"]) and r["basis"] in req["claims"] and
                  manifest["audience"] in req["claims"][r["basis"]]["audiences"] and
                  req["claims"][r["basis"]]["content"]==digest(r) for r in rows),"未授权观点或外发越界")
-        slides=[layout_page(r,n,key,slots,root,stats,charts,req["skin"]) for n,r in enumerate(rows,1)]
+        slides=[layout_page(r,n,key,slots,root,stats,charts,skin_name) for n,r in enumerate(rows,1)]
         for slide in slides:
             slide["editorial"]["fontSet"]=profile
         need([a[0] for sl in slides for a in sl.get("table",{}).get("rows",[]) if a[0].startswith("SKU-")]==list(order),
@@ -386,7 +527,7 @@ def compile_pair(root,manifest,order,charts=()):
 
 def editorial(x,root):
     if x.get("operation")=="budget":
-        return budget(x["skin"],x["percent"],x["nonPhotoPixels"],x["accentPixels"])
+        return budget(x.get("skin",tokens()["colors"]["defaultSkin"]),x["percent"],x["nonPhotoPixels"],x["accentPixels"])
     if x.get("operation")=="crop":
         return dict(window=crop(x["source"],x["box"],x["focus"],x["protect"]))
     order=x["skuIds"]
@@ -481,6 +622,7 @@ def inspect_slide(z,sl):
                     need([p.get("algn") for p in cell.iter(A+"pPr")]==["r"],"LAY-17 数字未靠右")
             need(all(e.get("w")=="6350" for e in shape.iter(A+"lnB")),"LAY-23 表线")
     need(len(tiers)<=3 and len(fonts)<=2,"LAY-06/07 字阶或字体家族")
+    need(all(len(f)==1 and f[0].tag==A+"srgbClr" and not len(f[0]) for f in page.iter(A+"solidFill")),"LAY-19 主题色或颜色变换")
     need(all(s.get("val") in {v[1:] for v in skin.values()} for s in page.iter(A+"srgbClr")),"LAY-19 非皮肤颜色")
     # This renderer emits ink only. A newly introduced accent requires a new measured mask.
     need(not any(s.get("val")==skin["accent"][1:] for s in page.iter(A+"srgbClr")),"LAY-19 未锁点缀像素")
@@ -491,8 +633,9 @@ def verify_plan(plan,root,z=None):
     expected=compile_pair(root,plan["backfill"],plan["sourceSkuOrder"],chart_map(root))[info["edition"]]
     need(plan["filename"]=="06-"+info["edition"]+".pptx","双版文件名")
     need(info==expected["binding"] and plan["slides"]==expected["slides"],"双版来源、章节或重签失效")
-    need(plan["style"]["layoutStyle"]==dict(presentation="swiss",editorial="0.1.0",imageBorderOnLight=False),"瑞士网格锁")
-    need(plan["style"]["palette"]==palette(plan["slides"][0]["editorial"]["skin"]),"LAY-19 皮肤")
+    need(plan["style"]["layoutStyle"]==dict(presentation="swiss",editorial=editorial_version(),imageBorderOnLight=False),"瑞士网格锁")
+    name=plan["slides"][0]["editorial"]["skin"]
+    need(plan["style"].get("pptSkin",name)==name and plan["style"]["palette"]==palette(name),"LAY-19 皮肤")
     for f in (root/BRIEF,root/TRUTH,TOKENS):
         need(plan["inputHashes"].get(str(f))==digest(read(f)),"双版文件未入锁")
     if plan["buildState"]=="FINAL_APPROVED":

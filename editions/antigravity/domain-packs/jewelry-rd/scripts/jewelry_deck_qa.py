@@ -882,11 +882,14 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
     if plan and isinstance(plan.get("style", {}).get("palette"), dict):
         palette = plan["style"]["palette"]
         if "edition" in plan:
-            from v2.editorial import palette as editorial_palette
+            from v2.editorial import palette as editorial_palette,tokens
             name=plan.get("slides",[{}])[0].get("editorial",{}).get("skin")
-            palette=editorial_palette(name) if name in ("ivory","obsidian","gallery") else {}
+            palette=editorial_palette(name) if name in tokens()["colors"]["skins"] else {}
         elif plan["style"].get("layoutStyle", {}).get("presentation") == "swiss":
-            palette = presets["presets"][0]["palette"]
+            from v2.editorial import palette as editorial_palette,tokens
+            palette = editorial_palette(tokens()["colors"]["defaultSkin"])
+        if plan["style"]["palette"]!=palette:
+            errors.append("[PALETTE_DRIFT] 演示色板与制稿单不符")
         allowed_hex = {v.lstrip("#").upper() for v in palette.values()} | {"FFFFFF", "000000"}
 
     try:
@@ -1034,6 +1037,14 @@ def run_l1_static_qa(pptx_path: Path, plan_path: Path | None, copy_context: str 
                     warnings.extend(cautions)
             elif root.findall(".//{http://schemas.openxmlformats.org/drawingml/2006/chart}chart"):
                 errors.append("[CHART_UNPLANNED]")
+            if allowed_hex and s_idx<=len(plan_slides) and plan["style"].get("layoutStyle",{}).get("presentation")=="swiss":
+                dark=plan_slides[s_idx-1].get("layoutType") in ("section_divider","full_bleed_hero")
+                bg=root.find("p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr",NS)
+                expected="000000" if dark else palette.get("bg","")[1:]
+                foreign=any(c.tag.rsplit("}",1)[-1]!="srgbClr" or len(c) or c.get("val") not in allowed_hex
+                            for fill in root.findall(".//a:solidFill",NS) for c in fill)
+                if bg is None or bg.get("val")!=expected or foreign or any(c.get("val") not in allowed_hex for c in root.findall(".//a:srgbClr",NS)):
+                    errors.append(f"[PALETTE_DRIFT] 第 {s_idx} 页画布或元素颜色越界")
             # Collect full slide text (shapes + native tables) for context resolution
             slide_texts: list[str] = []
             for sp in root.findall(".//p:sp", NS):

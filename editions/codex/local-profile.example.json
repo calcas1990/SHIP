@@ -1,9 +1,13 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "frozenPaths": [],
   "protectedExternalDirs": [
     "~/Documents/Projects/Example-Protected-Project"
   ],
+  "privateProjectKeywords": [],
+  "privateProjectIgnoreWords": [],
+  "roleAliases": {},
+  "lockPolicy": "smart",
   "allowExternalRoots": [
     "/tmp",
     "/private/tmp",
@@ -32,6 +36,7 @@
     "tmpPrefix": "/tmp/ship-",
     "requireGitleaksOnPublish": true,
     "blockHomePathLeak": true,
-    "allowPublish": false
+    "allowPublish": false,
+    "lockPolicy": "smart"
   }
 }

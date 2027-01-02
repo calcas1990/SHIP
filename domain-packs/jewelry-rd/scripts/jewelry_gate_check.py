@@ -495,6 +495,21 @@ def check_stage05_hallmark(
                 errs.append(
                     f"[COMPLIANCE_LABEL_UNFILLED] 阶段 5 挂牌要素「{field}」为未填/否定态（{val_clean or '空'}），禁止带待确认/暂无/TBD 冻结"
                 )
+    reg_path = PACK_DIR / "references/standards-registry.json"
+    if reg_path.is_file():
+        try:
+            reg = json.loads(reg_path.read_text(encoding="utf-8"))
+            by_id = {s["id"]: s for s in reg.get("standards", [])}
+            s28480 = by_id.get("STD-GB-28480-2026", {})
+            s11887 = by_id.get("STD-GB-11887-2026", {})
+            if s28480.get("effectiveDate") or s11887.get("effectiveDate"):
+                warns.append(
+                    f"[GB_SWITCH_ADVISORY] 强制国标换版预警：GB 28480-2026（{s28480.get('effectiveDate')} 实施，无明文实施后旧库存宽限期）、"
+                    f"GB 11887-2026（{s11887.get('effectiveDate')} 实施，实施前合规库存可售至 {s11887.get('legacyStockSellUntil')}）；"
+                    "实施前请勿提前替代 2012 现行版，并按项目上市日调用 standards 复核。"
+                )
+        except Exception:
+            pass
     return errs, warns
 
 
@@ -2258,7 +2273,12 @@ def verify_scope(root, approval_path=None, release=False):
             raise ValueError("CONTROL_ALIAS")
         if object_hash({"brief":_sha256_file_if_exists(root/"COLLECTION_BRIEF.md"),"handoff":_sha256_file_if_exists(root/"HANDOFF.md")}) != approval["recordHash"]:
             raise ValueError("FROZEN_RECORD_DRIFT")
-        if scope.get("frozenBy") != "算算" or scope.get("approval",{}).get("approvedBy") == "算算":
+        roles_path = PACK_DIR / "references/v2/roles.json"
+        roles_cfg = json.loads(roles_path.read_text(encoding="utf-8")) if roles_path.is_file() else {}
+        cw = str(roles_cfg.get("canonicalWriter") or "coordinator")
+        cw_zh = str((roles_cfg.get("roles") or {}).get(cw, {}).get("labelZh") or "总控")
+        valid_writers = {cw, cw_zh}
+        if scope.get("frozenBy") not in valid_writers or scope.get("approval", {}).get("approvedBy") in valid_writers:
             raise ValueError("FREEZE_OWNER")
         if scope["modules"] == MODULES and parse_brief_status(anchors[0]) != ("LOCKED",6):
             raise ValueError("S6_REQUIRED")

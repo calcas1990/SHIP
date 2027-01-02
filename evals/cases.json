@@ -313,6 +313,42 @@
       "domain": "jewelry_rd",
       "title": "图簿关系",
       "handler": "eval_jwl_chart"
+    },
+    {
+      "id": "EVAL-POLICY-01",
+      "domain": "governance_policy",
+      "title": "ship_policy 四态 Fail-Closed、脱敏输出、防英语词误杀与冻结清单单源",
+      "handler": "eval_policy_fail_closed_and_redaction"
+    },
+    {
+      "id": "EVAL-LOCK-01",
+      "domain": "concurrency_lock",
+      "title": "通用 Project Lock 并发互斥、交接、STALE 围栏与只读零阻塞契约",
+      "handler": "eval_project_lock_contracts"
+    },
+    {
+      "id": "EVAL-GENERIC-01",
+      "domain": "universal_mode",
+      "title": "单智能体 --target generic 去厂商硬编码与不可逆禁自审门禁",
+      "handler": "eval_generic_single_agent_contract"
+    },
+    {
+      "id": "EVAL-JWL-STD-01",
+      "domain": "jewelry_rd",
+      "title": "国标单一权威源 standards-registry.json 与 28480/11887 日期边界",
+      "handler": "eval_jwl_standards_registry_ssot"
+    },
+    {
+      "id": "EVAL-JWL-ROLE-01",
+      "domain": "jewelry_rd",
+      "title": "roles.json 通用角色零昵称、migrate-roles 迁移与 tokens.json 字体单源缺字阻断",
+      "handler": "eval_jwl_roles_and_font_ssot"
+    },
+    {
+      "id": "EVAL-DIST-01",
+      "domain": "oss_distribution",
+      "title": "release-manifest.json 版本矩阵与双宿主安装器事务校验契约",
+      "handler": "eval_distribution_manifest_and_installer"
     }
   ]
 }

@@ -5,7 +5,7 @@ description: "SHIP jewelry-rd 阶段 6：珠宝系列发售主叙事、详情页
 
 # 06 · 推广宣传（Marketing & Promotion）
 
-本技能归属 [jewelry-rd 领域包](../../README.md)，承接前 5 阶段冻结的真实产品参数、6 视角棚拍图与包装体系，提交算算冻结 [COLLECTION_BRIEF.md](../../templates/COLLECTION_BRIEF.md) 的 §8。
+本技能归属 [jewelry-rd 领域包](../../README.md)，承接前 5 阶段冻结的真实产品参数、6 视角棚拍图与包装体系，提交总控冻结 [COLLECTION_BRIEF.md](../../templates/COLLECTION_BRIEF.md) 的 §8。
 
 ## 触发边界与防误触发隔离
 - **正向触发**：珠宝系列上新主叙事、电商详情页/画册结构文案、小红书图文与抖音/视频号短视频脚本及 2 周排期、高端珠宝定价心理（整价/锚定/开箱仪式感/真实限量）、中国广告法与材质合规审校。
@@ -33,5 +33,7 @@ description: "SHIP jewelry-rd 阶段 6：珠宝系列发售主叙事、详情页
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 06 --copy 06-marketing-promotion.md --copy-context public_copy`（正式对外文案阻断任何残留 `[NEED_UNLOCK]`）与 `python3 -B scripts/jewelry_media_audit.py --project-root <collection-project-root> --formal-deliverables --brief COLLECTION_BRIEF.md --scan-jobs <collection-project-root> --json`（一键核验目录卫生、四大正式交付包、任务包状态机与 3A/3B 产物）。
 - 正式底稿落盘 `06-marketing/06-marketing-promotion.md`（附固定 5 段汇报摘要），分类资产落盘 `06-marketing/{copy_and_pr,wearing_shots,scene_shots,videos}/`，终稿归集至 `DELIVERABLES/03-给品牌与宣发包/` 与 `DELIVERABLES/04-视觉与视频资产包/`（见 [project-layout.md](../../references/project-layout.md)）。
-- 交摘要由算算刷新 [HANDOFF.md](../../templates/HANDOFF.md)，逐渠道签主张，逐件验图、片与授权，按范围结项。
+- 交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md)，逐渠道签主张，逐件验图、片与授权，按范围结项。
 - S6及包装推广双过可由 [07-deck-composer](../07-deck-composer/SKILL.md) 出05合册 vi-packaging-marketing，全案另出06九章总案。
+
+人物佩戴、手部服饰、现实静物、VI 壁柜立柜平柜、包装盒和手提袋效果图须摄影级 AI 生成，与同款同版 3D 1:1 产品锚层融合。实拍参考、工程底图和内部诊断分开存放。产品展示、转台、拆解与 30 秒广告成片必备克制极简纯音乐或东方器乐 BGM，加动作同步金属与阻尼 Foley。默认关闭旁白，开启另交干净稿和低沉温润语音轨。无声仅限中间件。

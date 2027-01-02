@@ -1,8 +1,9 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "docType": "jewelry-craft-standards-matrix",
-  "lastVerifiedDate": "2026-12-30",
-  "description": "SHIP V1.0 jewelry-rd 循证工艺标准、黄金品类、8大表面工艺(含Blender PBR参考)、3层微镶极限与公开CAD铸造公差矩阵。密度与默认商业门禁分别外键引用 jewelry-materials.json 与 engineering-gates.json，杜绝双真相源漂移。",
+  "lastVerifiedDate": "2027-01-02",
+  "standardsRegistryRef": "references/standards-registry.json",
+  "description": "SHIP jewelry-rd 循证工艺标准、黄金品类、8大表面工艺(含Blender PBR参考)、3层微镶极限与公开CAD铸造公差矩阵。国标清单日期权威真源为 standards-registry.json，密度与默认商业门禁分别外键引用 jewelry-materials.json 与 engineering-gates.json，杜绝双真相源漂移。",
   "verificationLevels": {
     "mandatory_national_standard": "中国强制性国家标准公开核心条款",
     "industry_standard": "中国行业标准（QB/T 等）公开指标",
@@ -16,12 +17,23 @@
       "id": "STD-GB-11887-2012-A1",
       "code": "GB 11887-2012（含第1号修改单）",
       "title": "首饰 贵金属纯度的规定及命名方法",
-      "status": "现行有效（第1号修改单 2015-02-11 批准，2016-05-04 实施）",
-      "source_ref": "国家标准化管理委员会 GB 11887-2012 及第1号修改单公开公告",
+      "status": "现行有效至 2027-10-31（第1号修改单 2015-02-11 批准，2016-05-04 实施；2027-11-01 起由 GB 11887-2026 代替）",
+      "source_ref": "国家标准化管理委员会 GB 11887-2012 及第1号修改单公开公告（详见 standards-registry.json）",
       "verification_level": "mandatory_national_standard",
-      "public_scope_note": "最高纯度统一命名为足金（>=990.0‰），取消千足金/万足金；产品名称仅含纯度+材料+宝石名称+首饰品种；具体999‰含量须按企标在名称之外明示且字号不大于名称",
+      "public_scope_note": "最高纯度统一命名为足金（>=990.0‰），取消千足金/万足金；产品名称仅含纯度+材料+宝石名称+首饰品种；具体999‰含量须按企标在名称之外明示且字号不大于名称；实施前不得提前以 2026 版替代",
       "requires_bench_test": false,
       "applicable_scenarios": ["全品类贵金属命名、钢印与标签合规审校"]
+    },
+    {
+      "id": "STD-GB-11887-2026",
+      "code": "GB 11887-2026",
+      "title": "首饰 贵金属纯度、标识和命名规则",
+      "status": "换版预警（2026-10-30 发布，2027-11-01 实施；2027-11-01 前合规库存可售至 2028-11-01）",
+      "source_ref": "国家标准化管理委员会 2026 年第 45 号公告（详见 standards-registry.json）",
+      "verification_level": "mandatory_national_standard",
+      "public_scope_note": "2027-11-01 正式实施并代替 GB 11887-2012，实施前仅作跨年上市项目的换版预警，不得提前替代现行 2012 版",
+      "requires_bench_test": false,
+      "applicable_scenarios": ["2027-11-01 后上市或跨过渡期贵金属新品标识规划与换版预警"]
     },
     {
       "id": "STD-QBT-5793-2024",
@@ -82,12 +94,23 @@
       "id": "STD-GB-28480-2012",
       "code": "GB 28480-2012",
       "title": "饰品 有害元素限量的规定",
-      "status": "现行强制性国家标准",
-      "source_ref": "国家标准化管理委员会 GB 28480-2012 公开强制性安全要求",
+      "status": "现行强制性国家标准（现行有效至 2027-03-31；2027-04-01 起由 GB 28480-2026 代替）",
+      "source_ref": "国家标准化管理委员会 GB 28480-2012 公开强制性安全要求（详见 standards-registry.json）",
       "verification_level": "mandatory_national_standard",
-      "public_scope_note": "限定饰品中镍释放量及铅、镉、汞、铬等有害元素限量（含电镀/焊料与硬足金产品）",
+      "public_scope_note": "限定饰品中镍释放量及铅、镉、汞、铬等有害元素限量（含电镀/焊料与硬足金产品）；2027-04-01 前不得提前替代",
       "requires_bench_test": false,
       "applicable_scenarios": ["全品类贴肤饰品与电铸/焊接工艺安全底线"]
+    },
+    {
+      "id": "STD-GB-28480-2026",
+      "code": "GB 28480-2026",
+      "title": "首饰安全技术要求",
+      "status": "换版预警（2026-03-31 发布，2027-04-01 实施，发布至实施 12 个月过渡期）",
+      "source_ref": "国家标准化管理委员会 GB 28480-2026 公告（详见 standards-registry.json）",
+      "verification_level": "mandatory_national_standard",
+      "public_scope_note": "2027-04-01 正式实施并代替 GB 28480-2012；官方未公告实施后统一旧库存宽限期（严禁虚构 2028-04-01 库存宽限期），旧批次请按届时监管细则与检测机构确认",
+      "requires_bench_test": false,
+      "applicable_scenarios": ["2027-04-01 后上市首饰有害元素与安全技术要求换版预警"]
     }
   ],
   "goldCategories": [

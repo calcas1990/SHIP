@@ -94,7 +94,8 @@
       "tieBreakerPriority": 2,
       "dimensions": {
         "texture": "paper",
-        "mood": "warm",
+        "mood": "editorial-mono",
+        "contentMood": "warm",
         "typography": "editorial",
         "density": "minimal"
       },
@@ -107,10 +108,10 @@
       "palette": {
         "bg": "#FFFFFF",
         "surface": "#FFFFFF",
-        "textPrimary": "#181818",
-        "textSecondary": "#666666",
-        "accent": "#0C0C0C",
-        "accentAlt": "#181818",
+        "textPrimary": "#000000",
+        "textSecondary": "#555555",
+        "accent": "#222222",
+        "accentAlt": "#000000",
         "hairline": "#D9D9D9"
       },
       "typography": {
@@ -133,7 +134,8 @@
       "tieBreakerPriority": 1,
       "dimensions": {
         "texture": "clean",
-        "mood": "neutral",
+        "mood": "editorial-mono",
+        "contentMood": "neutral",
         "typography": "editorial",
         "density": "minimal"
       },
@@ -146,10 +148,10 @@
       "palette": {
         "bg": "#FFFFFF",
         "surface": "#FFFFFF",
-        "textPrimary": "#181818",
-        "textSecondary": "#666666",
-        "accent": "#0C0C0C",
-        "accentAlt": "#181818",
+        "textPrimary": "#000000",
+        "textSecondary": "#555555",
+        "accent": "#222222",
+        "accentAlt": "#000000",
         "hairline": "#D9D9D9"
       },
       "typography": {
@@ -172,7 +174,8 @@
       "tieBreakerPriority": 3,
       "dimensions": {
         "texture": "clean",
-        "mood": "dark",
+        "mood": "editorial-mono",
+        "contentMood": "dark",
         "typography": "editorial",
         "density": "minimal"
       },
@@ -185,10 +188,10 @@
       "palette": {
         "bg": "#FFFFFF",
         "surface": "#FFFFFF",
-        "textPrimary": "#181818",
-        "textSecondary": "#666666",
-        "accent": "#0C0C0C",
-        "accentAlt": "#181818",
+        "textPrimary": "#000000",
+        "textSecondary": "#555555",
+        "accent": "#222222",
+        "accentAlt": "#000000",
         "hairline": "#D9D9D9"
       },
       "typography": {
@@ -211,7 +214,8 @@
       "tieBreakerPriority": 4,
       "dimensions": {
         "texture": "grid",
-        "mood": "vibrant",
+        "mood": "editorial-mono",
+        "contentMood": "vibrant",
         "typography": "geometric",
         "density": "balanced"
       },
@@ -224,10 +228,10 @@
       "palette": {
         "bg": "#FFFFFF",
         "surface": "#FFFFFF",
-        "textPrimary": "#181818",
-        "textSecondary": "#666666",
-        "accent": "#0C0C0C",
-        "accentAlt": "#181818",
+        "textPrimary": "#000000",
+        "textSecondary": "#555555",
+        "accent": "#222222",
+        "accentAlt": "#000000",
         "hairline": "#D9D9D9"
       },
       "typography": {
@@ -250,7 +254,8 @@
       "tieBreakerPriority": 5,
       "dimensions": {
         "texture": "clean",
-        "mood": "professional",
+        "mood": "editorial-mono",
+        "contentMood": "professional",
         "typography": "geometric",
         "density": "balanced"
       },
@@ -263,10 +268,10 @@
       "palette": {
         "bg": "#FFFFFF",
         "surface": "#FFFFFF",
-        "textPrimary": "#181818",
-        "textSecondary": "#666666",
-        "accent": "#0C0C0C",
-        "accentAlt": "#181818",
+        "textPrimary": "#000000",
+        "textSecondary": "#555555",
+        "accent": "#222222",
+        "accentAlt": "#000000",
         "hairline": "#D9D9D9"
       },
       "typography": {

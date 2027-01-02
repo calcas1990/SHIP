@@ -43,6 +43,7 @@ from pathlib import Path
 PACK_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACK_DIR / "scripts"))
 from v2 import backfill
+from v2.visual import delivery_pixels,fusion
 BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
 BOM_SCRIPT = PACK_DIR / "scripts/jewelry_weight_bom.py"
 AUDIT_SCRIPT = PACK_DIR / "scripts/blender_jewelry_audit.py"
@@ -1642,7 +1643,8 @@ def audit_deliverables(
                 "[DELIVERABLE_VIDEO_MISSING] 项目已启用 videoRequired/turntableRequired，但 DELIVERABLES/04-视觉与视频资产包/ 缺少 .mp4 终稿视频"
             )
         for movie in mp4s:
-            v_rc, v_res = audit_video(movie, require_ffprobe=not allow_degraded_ffprobe)
+            v_rc, v_res = audit_video(movie, expected_duration=None,
+                                      require_ffprobe=True,sound_path=project_root/"control/audio"/(_sha256_file(movie)+".json"))
             if v_rc != 0:
                 errors.extend(v_res.get("errors") or ["[DELIVERABLE_VIDEO_INVALID] 终稿视频未通过规格核验"])
             if v_res.get("degraded"):
@@ -1652,8 +1654,11 @@ def audit_deliverables(
     if eff_switches.get("wearingRequired") and not valid_visuals:
         errors.append("[DELIVERABLE_WEARING_MISSING] 缺佩戴图")
     for image in f4_files:
-        if image.suffix.lower() in VALID_IMAGE_EXTS and not _validate_image_file_and_wh(image)[0]:
-            errors.append(f"[VISUAL_INVALID] {image.name}")
+        if image.suffix.lower() in VALID_IMAGE_EXTS:
+            try:
+                delivery_pixels(image.read_bytes(),image.name)
+            except (ValueError,OSError,subprocess.SubprocessError) as exc:
+                errors.append(f"[VISUAL_INVALID] {image.name} {exc}")
 
     # 5. Unconditional anti-contamination check: staging dir / board HTML / manifest MUST NEVER appear inside DELIVERABLES/
     contaminated_paths: list[str] = []
@@ -1756,6 +1761,7 @@ def audit_video(
     duration_tol: float = 1.5,
     min_fps: float = 24.0,
     require_ffprobe: bool = False,
+    sound_path=None, sound_hash=None, sound_context=None,
 ) -> tuple[int, dict]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -1783,7 +1789,7 @@ def audit_video(
         return (3 if require_ffprobe else 0), payload
 
     cmd = [
-        ffprobe_bin, "-v", "error", "-print_format", "json",
+        ffprobe_bin, "-v", "error", "-protocol_whitelist", "file", "-print_format", "json",
         "-show_format", "-show_streams", "-show_chapters", str(video_path),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -1797,9 +1803,9 @@ def audit_video(
         errors.append("[VIDEO_SPEC_VIOLATION] 文件中未检测到有效视频流")
         return 1, {"passed": False, "degraded": False, "bytes": size_b, "errors": errors, "warnings": warnings}
 
-    if len(info.get("streams",[]))!=1 or info.get("chapters") or vstreams[0].get("disposition",{}).get("attached_pic"):
-        errors.append("[VIDEO_EXTRA_TRACK] 仅允许单一视频轨")
-    for entry in [info.get("format",{}), *vstreams]:
+    if len(info.get("streams",[]))!=2 or info.get("chapters") or vstreams[0].get("disposition",{}).get("attached_pic"):
+        errors.append("[VIDEO_EXTRA_TRACK] 仅允许单一视频轨及完整混音")
+    for entry in [info.get("format",{}), *info["streams"]]:
         if set(entry.get("tags",{})) - {"major_brand","minor_version","compatible_brands","encoder","language","handler_name","vendor_id","creation_time","timecode"}:
             errors.append("[VIDEO_METADATA] 未批准的媒体标签")
     vs = vstreams[0]
@@ -1814,6 +1820,22 @@ def audit_video(
     except ValueError:
         duration = 0.0
 
+    mix=None
+    try:
+        from v2.common import parse,read,digest,need
+        from v2.motion import check_mix
+        sheet=sound_path or video_path.with_suffix(".audio.json")
+        raw=read(sheet)
+        need(sound_hash is None or digest(raw)==sound_hash,"声音工单漂移")
+        order=parse(raw)
+        if sound_context:
+            need(all(order[k]==v for k,v in sound_context.items()),"声音工单错款或错版")
+        if expected_duration is None:
+            expected_duration=order.get("durationSec",15)
+            need(type(expected_duration) is int and expected_duration in (15,30),"片长须按工单核定")
+        mix=check_mix(video_path,info["streams"],duration,fps,order,sheet.parent)
+    except (ValueError,KeyError,IndexError,OSError,AttributeError,TypeError,ArithmeticError,subprocess.SubprocessError) as exc:
+        errors.append("[VIDEO_AUDIO] "+str(exc))
     if codec not in ("h264", "hevc"):
         errors.append(f"[VIDEO_SPEC_VIOLATION] 视频编码须为 h264/hevc，当前：{codec}")
     if pix_fmt and pix_fmt != "yuv420p":
@@ -1826,7 +1848,7 @@ def audit_video(
             errors.append(f"[VIDEO_SPEC_VIOLATION] 画幅比 {width}x{height} 未匹配标准珠宝画幅（9:16/16:9/3:4/1:1）")
     if fps < min_fps:
         errors.append(f"[VIDEO_SPEC_VIOLATION] 帧率 {fps}fps 低于门禁 {min_fps}fps")
-    if abs(duration - expected_duration) > duration_tol:
+    if expected_duration is not None and abs(duration - expected_duration) > duration_tol:
         errors.append(f"[VIDEO_SPEC_VIOLATION] 时长 {duration}s 偏离目标 {expected_duration}±{duration_tol}s")
 
     return (0 if not errors else 1), {
@@ -1840,6 +1862,7 @@ def audit_video(
         "height": height,
         "fps": fps,
         "durationSec": duration,
+        "mix": mix,
         "errors": errors,
         "warnings": warnings,
     }
@@ -3154,6 +3177,15 @@ def scan_manual_jobs(
                 final_state = "APPROVED"
             else:
                 final_state = "REVIEW_REQUIRED"
+        if not job_errs and job_type in ("fixed_scene_hard_mask","wearing_shot","display_unboxing"):
+            try:
+                role={"fixed_scene_hard_mask":"scene","wearing_shot":"wearing","display_unboxing":"display"}[job_type]
+                ctx=dict(tenantId=job["tenantId"],projectId=job["projectId"],object=sku_code,rev=job["version"])
+                audit_detail["fusion"]=fusion(jdir,ctx,job["fusion"],returned_asset.read_bytes(),role)
+                if final_state=="APPROVED" and job["humanReview"].get("fusionHash")!=audit_detail["fusion"]["binding"]:
+                    raise ValueError("人审未锁定融合证据")
+            except (ValueError,KeyError,TypeError,AttributeError,OSError,IndexError,ArithmeticError,subprocess.SubprocessError) as exc:
+                job_errs.append("[JOB_FUSION] "+str(exc))
         if job_errs:
             final_state = "AUDIT_FAILED"
             errors.extend(f"[{job_id}] {e}" for e in job_errs)
@@ -3172,6 +3204,7 @@ def scan_manual_jobs(
             "errors": job_errs,
             "warnings": job_warns,
             "audit": audit_detail,
+            "projectId":job.get("projectId"),"revision":job.get("version"),
         }
         if write_job_audits:
             try:
@@ -4441,6 +4474,14 @@ def main() -> int:
                 for name,item in scope["verifiedFiles"].items():
                     path = root / name
                     ext = path.suffix.lower()
+                    if ext in VALID_IMAGE_EXTS and item["purpose"] not in ("3B","drawing"):
+                        try:
+                            delivery_pixels(path.read_bytes(),path.name)
+                            if item["purpose"] in ("vi","packaging","prop","visual","render") and (
+                                item["purpose"] in ("vi","packaging","prop") or re.search(r"佩戴|手部|服饰|陈列|场景|包装|手提袋|柜|wear|scene|display|packag",path.stem,re.I)):
+                                raise ValueError("场景须按 wearing/scene/display 逐图核对工单")
+                        except (ValueError,OSError,subprocess.SubprocessError) as exc:
+                            all_errors.append("[DELIVERY_PIXELS] "+name+" "+str(exc))
                     if ext in VALID_IMAGE_EXTS and not _is_valid_image_magic(path):
                         all_errors.append("[INVALID_OUTPUT_IMAGE] "+name)
                     if ext == ".stl" and not _is_valid_stl(path):
@@ -4450,7 +4491,11 @@ def main() -> int:
                     if item["purpose"] in ("wearing","scene","display") and ext not in VALID_IMAGE_EXTS:
                         all_errors.append("[IMAGE_FORMAT] "+name)
                     if ext == ".mp4":
-                        rc, result = audit_video(path,require_ffprobe=True)
+                        if not item.get("audioHash"):
+                            all_errors.append("[VIDEO_AUDIO] 缺签版声音摘要")
+                        rc, result = audit_video(path,expected_duration=None,
+                            require_ffprobe=True,sound_path=root/"control/audio"/(item["sha256"]+".json"),sound_hash=item.get("audioHash"),
+                            sound_context=dict(projectId=scope["projectId"],rev=item["revision"],object=item["skuIds"][0] if len(item["skuIds"])==1 else item.get("object")))
                         if rc or result["degraded"]:
                             all_errors.extend(result["errors"] or ["[VIDEO_DEGRADED] "+name])
                     if ext == ".pptx":
@@ -4482,12 +4527,13 @@ def main() -> int:
                         all_errors.append("[06_PAIR] "+str(exc))
                 if cli_switches.get("wearingRequired") and not any(a["purpose"] == "wearing" for a in scope["verifiedFiles"].values()):
                     all_errors.append("[WEARING_TASK_REQUIRED]")
-                if any(root.rglob("job.json")) or any(any(p[f] for f in ("wearingRequired","sceneRequired","displayRequired")) for p in scope["deliverables"]):
+                if any(a["purpose"] in ("wearing","scene","display") for a in scope["verifiedFiles"].values()) or any(root.rglob("job.json")) or any(any(p[f] for f in ("wearingRequired","sceneRequired","displayRequired")) for p in scope["deliverables"]):
                     jobs = scan_manual_jobs(root, require_all_approved=True, write_job_audits=False)
-                    approved_hashes = {_sha256_file(root / job["returnedAsset"]) for job in jobs["jobs"]
+                    approved_hashes = {(_sha256_file(root / job["returnedAsset"]),job["skuCode"],job["revision"],job["projectId"],job["jobType"],job["audit"].get("fusion",{}).get("binding")) for job in jobs["jobs"]
                                        if job.get("status")=="APPROVED" and job.get("returnedAsset")}
                     for item in scope["verifiedFiles"].values():
-                        if item["purpose"] in ("wearing","scene","display") and item["sha256"] not in approved_hashes:
+                        if item["purpose"] in ("wearing","scene","display") and (not item["skuIds"] or any(
+                            (item["sha256"],sku,item["revision"],scope["projectId"],{"wearing":"wearing_shot","scene":"fixed_scene_hard_mask","display":"display_unboxing"}[item["purpose"]],item.get("fusionHash")) not in approved_hashes for sku in item["skuIds"])):
                             all_errors.append("[JOB_OUTPUT_DRIFT]")
                     if not jobs["allApproved"]:
                         all_errors.extend(jobs["errors"] or ["[JOB_APPROVAL_REQUIRED]"])

@@ -46,3 +46,13 @@
 - 核parentHash及用途授权：
   - 批量扫描任务包：`python3 -B scripts/jewelry_media_audit.py --scan-jobs <project_root> [--require-all-approved] --json`，正式强制全批追到批准链尾。
   - 正式四大交付出口真核验：`python3 -B scripts/jewelry_media_audit.py --project-root <dir> --formal-deliverables [--brief COLLECTION_BRIEF.md] --json`。
+
+Blender 仅限工程建模、纯产品极简渐变棚图、透明或正交 1:1 尺寸与轮廓锚点、产品展示与结构拆解视频。人物佩戴、手部服饰、现实静物、VI 壁柜立柜平柜、包装盒和手提袋效果图须摄影级 AI 生成，与同款同版 3D 1:1 产品锚层融合。实拍参考、工程底图和内部诊断分开存放。
+
+## 效果图验件
+
+佩戴、手部服饰、现实静物与包装陈列填生成式合成。仅无道具的 A 类纯产品极简渐变可填 renderScope=product-gradient。人物用 wearing，静物用 scene，包装、手提袋、壁柜、立柜、平柜用 display。F02/F03/F05 工单在顶层放 fusion，联动 studio 或 storeVI 时在独立复核件逐幅放 fusion。旧 job.json 补 tenantId、projectId、version 及 fusion，object 对 skuCode。人审 humanReview.fusionHash 与签版交付项 fusionHash 同锁规范 JSON 摘要。XDeck 场景资产同填，清单写 tenantId。
+
+真源 spec.fusion 的三份素材同时锁入 inputRefs。fusion 使用四项身份，method=photo-ai-3d、role、output 成图摘要，model 同版闭合毫米 STL（anchorHash 锁锚层摘要）、anchor 同画布透明 RGBA、plate 摄影级 AI 底片均为 read/adapt 授权件。widthMm 是横向量点跨度，pxPerMm 是同平面标尺。实心区不得改像素，光向先用同机位重布产品光，边缘与接触影留在融合层。终稿禁全黑、全透明、空白、纯通道或遮罩。
+
+observations 分项记坐标和观察。contour 叠外廓，hiddenPassage 查暗穿口及链条遮挡，keyLight 记主光方向，contactShadow 查落点软硬，佩戴加 skin 毛孔与压痕、fabric 织纹遮挡，终端加 caseLight 柜灯色温与反射。无该结构须定位说明。机器核实件、身份、比例、锁区和底片，独立审片人复核生成来源、真实尺度、光影和材质。

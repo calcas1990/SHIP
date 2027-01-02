@@ -1,6 +1,8 @@
-"""SHIP V1.0  language- & platform-agnostic offline project ledger, L0 deterministic gates,
-reversibility router, waste-detector watchdog, and handoff builder. Never invokes external paid APIs.
+"""SHIP 1.1.0 language- & platform-agnostic offline project ledger, L0 deterministic gates,
+reversibility router, waste-detector watchdog, Project Lock bridge, and handoff builder. Never invokes external paid APIs.
 Companion L0 tools (invoke via `--help` black-box CLI):
+  - ../../scripts/ship_policy.py --help
+  - ../../scripts/ship_lock.py --help
   - ../../scripts/ship_secrets_scan.py --help
   - ../../scripts/ship_log_trim.py --help
   - ../../scripts/ship_dmg_verify.py --help
@@ -8,6 +10,8 @@ Companion L0 tools (invoke via `--help` black-box CLI):
   - ../../scripts/verify_install.py --help
 """
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -20,7 +24,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SKILL_DIR = Path(__file__).resolve().parents[1]
 CATALOG = SKILL_DIR / "references/stages.txt"
 
@@ -93,7 +97,7 @@ STAGE_LAWS = {
     "learn": "铁律08(走ship_learn_gate五步门禁与离线evals，禁擅改SKILL.md)",
 }
 
-models = {"L": "当前可用轻量模型/低", "M": "Codex 当前可用编程模型/中", "H": "可用强推理模型/高"}
+models = {"L": "轻量通用模型/低", "M": "主力编程推理模型/中", "H": "强推理模型/高"}
 
 STUB_TOKENS = {
     "ok", "pass", "passed", "done", "todo", "tbd", "wip", "yes", "no",
@@ -169,7 +173,15 @@ IRREVERSIBLE_OP_ALIASES = {
     "release": ("external_publish", "对外发布或公证外发"),
 }
 INDEPENDENT_AUDIT_RE = re.compile(
-    r"(?:独立审计|盲审|ship-auditor|independent[\s_-]*audit|blind[\s_-]*audit)",
+    r"(?:独立审计|独立盲审|盲审|ship-auditor|Audit-Mode\s*:\s*independent-blind-audit|independent[\s_-]*audit|blind[\s_-]*audit)",
+    re.IGNORECASE,
+)
+SELF_CHECK_AUDIT_RE = re.compile(
+    r"Audit-Mode\s*:\s*self-check-only",
+    re.IGNORECASE,
+)
+FALSE_BLIND_CLAIM_RE = re.compile(
+    r"(?:独立盲审通过|independent-blind-audit|Audit-Mode\s*:\s*independent-blind-audit)",
     re.IGNORECASE,
 )
 
@@ -401,10 +413,10 @@ def compute_must_digest(items: list[list[str]]) -> str:
 def prompt(k: str, idea: str, warn_ahead: str | None = None):
     title, role, t, chat, inputs, action, result = stages[k]
     model = {
-        "研究": "Gemini 或 ChatGPT 联网/" + ("中" if t == "M" else "高"),
-        "视觉": "ChatGPT 视觉模型/" + ("中" if t == "M" else "高"),
-        "精修": "可看图的编程模型/中",
-        "审计": "独立 Claude 或全新 Codex/高",
+        "研究": "联网检索推理模型/" + ("中" if t == "M" else "高"),
+        "视觉": "多模态看图模型/" + ("中" if t == "M" else "高"),
+        "精修": "可看图的主力编程模型/中",
+        "审计": "独立干净会话强推理模型/高",
     }.get(role, models[t])
     print(
         f"[{k} · {title}] {model} · {chat}\n"
@@ -494,11 +506,18 @@ def validate_evidence_content(
                 fail("结构门禁拦截（plan）：拆分任务卡须关联上游 MUST-XX 验收编号")
             if not re.search(r"(可写|允许|白名单|allowed_paths)", text, re.IGNORECASE):
                 fail("结构门禁拦截（plan）：任务卡须显式声明允许写入路径白名单")
-        if stage_key == "audit" and state_obj.get("require_independent_audit"):
-            if not INDEPENDENT_AUDIT_RE.search(text):
+        if stage_key == "audit":
+            is_self_check = bool(SELF_CHECK_AUDIT_RE.search(text))
+            if is_self_check and FALSE_BLIND_CLAIM_RE.search(text):
                 fail(
-                    "独立审计门禁拦截（audit）：当前任务涉及不可逆操作，12-audit 证据必须由独立盲审上下文出具并注明独立审计/盲审依据"
+                    "诚实降级门禁拦截（audit）：证据声明 Audit-Mode: self-check-only 时严禁同时宣称独立盲审通过"
                 )
+            if state_obj.get("require_independent_audit"):
+                if is_self_check or not INDEPENDENT_AUDIT_RE.search(text):
+                    fail(
+                        "独立审计门禁拦截（RULE_INDEPENDENT_AUDIT_REQUIRED）：当前任务涉及不可逆操作，"
+                        "12-audit 严禁使用 Audit-Mode: self-check-only，必须由独立干净会话或人类审阅者出具独立盲审证据"
+                    )
         if stage_key in ("build", "debug", "verify", "package"):
             src_mtime = latest_source_mtime(workspace, evidence_file)
             if src_mtime is not None and src_mtime > evidence_file.stat().st_mtime + 1.0:
@@ -519,7 +538,7 @@ def project_progress(state_obj: dict, folder_path: Path):
     rev_note = f"`{rev}`" + (f"（由 `{esc_from}` 强制升档，绑定独立盲审）" if esc_from else "")
 
     lines = [
-        "# SHIP V1.0 · 运行进度投影（机器自动生成，勿手工编辑）",
+        f"# SHIP {VERSION} · 运行进度投影（机器自动生成，勿手工编辑）",
         "",
         f"- **项目目标**：{state_obj.get('idea', '')}",
         f"- **路由配置**：`mode={mode}` | `tier={tier}` | `reversibility={rev_note}` | `epoch={epoch}` | **完成度**：`{len(records)}/{len(route)}`",
@@ -556,7 +575,7 @@ def project_progress(state_obj: dict, folder_path: Path):
         "- 禁区：`.ship/state.json` 仅总控脚本单写；构建与测试全入 `/tmp`；未经明确授权禁止 `git commit / push / release`。",
     ])
     if current:
-        lines.append(f"- 下一步：`python3 ship.py --root <PROJECT_ROOT> handoff {current} --target codex`")
+        lines.append(f"- 下一步：`python3 ship.py --root <PROJECT_ROOT> handoff {current} --target generic`")
     else:
         lines.append("- 下一步：计划内阶段已全部记录，核对交付回执与 `HANDOFF.md`。")
 
@@ -602,6 +621,7 @@ def render_handoff(state_obj: dict, stage_key: str, target: str, workspace: Path
     route = state_obj["route"]
 
     target_hint = {
+        "generic": "通用单/多智能体宿主:按契约先写可失败验证再最小修改",
         "codex": "Codex:先写可失败验证再最小修改",
         "claude": "Claude:独立核查契约边界，禁读自评",
         "chatgpt": "ChatGPT:结构化归纳，区分宣称与实测",
@@ -654,7 +674,7 @@ def render_handoff(state_obj: dict, stage_key: str, target: str, workspace: Path
 
     def build_pkg(act_text: str, up_text: str) -> str:
         return "\n".join([
-            f"# SHIP V1.0 交接包 [target={target} | mode={mode} | tier={tier} | epoch={epoch}{wd_tag}]",
+            f"# SHIP {VERSION} 交接包 [target={target} | mode={mode} | tier={tier} | epoch={epoch}{wd_tag}]",
             f"1.【角色/任务号】{role} · {STAGE_INDEX[stage_key]:02d}-{stage_key}（{title}，强度:{effort}，{chat}）| {target_hint}",
             f"2.【版本/工作树差异】目标：{idea_short} | 基线：{wt_info} | 根：{root_disp}",
             f"3.【必要路径】上游冻结证据：{up_text}",
@@ -713,7 +733,7 @@ def run_preflight(workspace: Path) -> str:
     os_desc = f"macOS {sw_ver}" if sw_rc == 0 and sw_ver else platform.platform()
 
     lines = [
-        "# 01-intake 环境与工程基线探针（SHIP V1.0 L0 Preflight）",
+        f"# 01-intake 环境与工程基线探针（SHIP {VERSION} L0 Preflight）",
         "",
         f"- **采集时间**：`{now()}`",
         f"- **工作根目录（脱敏）**：`{redact_home(str(workspace))}`",
@@ -729,12 +749,76 @@ def run_preflight(workspace: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _locate_sibling_script(filename: str) -> Path | None:
+    cands = [
+        SKILL_DIR.parent / "scripts" / filename,
+    ]
+    if len(SKILL_DIR.parents) >= 2:
+        cands.append(SKILL_DIR.parents[1] / "scripts" / filename)
+    return next((c for c in cands if c.is_file()), None)
+
+
+def _import_ship_lock():
+    p = _locate_sibling_script("ship_lock.py")
+    if p is None:
+        return None
+    if str(p.parent) not in sys.path:
+        sys.path.insert(0, str(p.parent))
+    import ship_lock
+    return ship_lock
+
+
+def _load_effective_lock_policy(workspace: Path) -> str:
+    p = _locate_sibling_script("ship_policy.py")
+    if p is None:
+        return "smart"
+    if str(p.parent) not in sys.path:
+        sys.path.insert(0, str(p.parent))
+    try:
+        import ship_policy
+        res = ship_policy.load_policy_result(workspace)
+        if res.is_ok:
+            return ship_policy.get_lock_policy(res.policy)
+    except Exception:
+        pass
+    return "smart"
+
+
+# Support `ship.py [--root <dir>] lock <subcmd> ...` direct pass-through before argparse
+if "lock" in sys.argv[1:]:
+    lock_idx = sys.argv.index("lock")
+    pre_args = sys.argv[1:lock_idx]
+    post_args = sys.argv[lock_idx + 1:]
+    # Only treat as subcommand if preceded by nothing or --root <val>
+    root_val = "."
+    valid_pre = True
+    i = 0
+    while i < len(pre_args):
+        if pre_args[i] == "--root" and i + 1 < len(pre_args):
+            root_val = pre_args[i + 1]
+            i += 2
+        elif pre_args[i].startswith("--root="):
+            root_val = pre_args[i].split("=", 1)[1]
+            i += 1
+        else:
+            valid_pre = False
+            break
+    if valid_pre:
+        sl = _import_ship_lock()
+        if sl is None:
+            fail("缺少 ship_lock.py 模块")
+        if post_args and post_args[0] in ("status", "acquire", "heartbeat", "release", "handoff", "recover"):
+            if "--root" not in post_args:
+                post_args = [post_args[0], "--root", str(Path(root_val).expanduser().resolve()), *post_args[1:]]
+        raise SystemExit(sl.main(post_args))
+
+
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument(
     "cmd",
     choices=[
         "list", "init", "next", "prompt", "done", "reopen", "rehash",
-        "status", "lesson", "usage", "report", "preflight", "handoff", "watchdog",
+        "status", "lesson", "usage", "report", "preflight", "handoff", "watchdog", "lock",
     ],
 )
 p.add_argument("args", nargs="*")
@@ -754,7 +838,7 @@ p.add_argument(
 )
 p.add_argument("--only", choices=stages, default=None)
 p.add_argument("--reason", default=None)
-p.add_argument("--target", choices=["codex", "claude", "chatgpt", "antigravity"], default="codex")
+p.add_argument("--target", choices=["generic", "codex", "claude", "chatgpt", "antigravity"], default="generic")
 p.add_argument("--out", default=None)
 p.add_argument("--model", default=None)
 p.add_argument("--effort", default=None)
@@ -780,11 +864,52 @@ if folder.is_symlink() or state.is_symlink():
     fail("拒绝符号链接")
 
 
+@contextlib.contextmanager
+def state_flock():
+    folder.mkdir(mode=0o700, exist_ok=True)
+    lock_p = folder / ".state.flock"
+    fd = os.open(str(lock_p), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _enforce_project_lock_for_write(workspace: Path):
+    sl = _import_ship_lock()
+    if sl is None:
+        return
+    tok = os.environ.get("SHIP_LOCK_TOKEN") or None
+    owner = os.environ.get("SHIP_SESSION_ID") or None
+    ep_raw = os.environ.get("SHIP_LOCK_EPOCH")
+    ep = int(ep_raw) if (ep_raw and ep_raw.isdigit()) else None
+    lock_policy = _load_effective_lock_policy(workspace)
+    decision, reason, _ = sl.check_write_access(
+        workspace,
+        token=tok,
+        owner_id=owner,
+        fencing_epoch=ep,
+        scope="*",
+        lock_policy=lock_policy,
+        auto_heartbeat=True,
+    )
+    if decision == "deny" and reason:
+        fail(reason)
+
+
 def save(s: dict):
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=folder, delete=False) as f:
-        json.dump(s, f, ensure_ascii=False, indent=2)
-    os.replace(f.name, state)
-    project_progress(s, folder)
+    _enforce_project_lock_for_write(root)
+    with state_flock():
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=folder, delete=False) as f:
+            json.dump(s, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(f.name, state)
+        project_progress(s, folder)
 
 
 def check(s: dict, skip_stage: str | None = None):
@@ -891,6 +1016,7 @@ elif a.cmd == "init":
         else:
             route = list(routes[a.mode])
 
+    _enforce_project_lock_for_write(root)
     folder.mkdir(mode=0o700, exist_ok=True)
     ts = now()
     init_state = dict(
@@ -911,12 +1037,13 @@ elif a.cmd == "init":
         history=[],
         lessons=[],
     )
-    try:
-        with state.open("x", encoding="utf-8") as f:
-            json.dump(init_state, f, ensure_ascii=False, indent=2)
-    except FileExistsError:
-        fail("当前目录已初始化 .ship/state.json，请使用 status / next 恢复")
-    project_progress(init_state, folder)
+    with state_flock():
+        try:
+            with state.open("x", encoding="utf-8") as f:
+                json.dump(init_state, f, ensure_ascii=False, indent=2)
+        except FileExistsError:
+            fail("当前目录已初始化 .ship/state.json，请使用 status / next 恢复")
+        project_progress(init_state, folder)
     if rev_state == "irreversible":
         reasons_txt = "、".join(irrev_labels)
         if escalated_from:
@@ -1201,6 +1328,16 @@ else:
             st_dt = parse_iso(prev_ts or s.get("created_at"))
             elapsed_sec = max(0.0, round((ts_dt - st_dt).total_seconds(), 2)) if st_dt else 0.0
 
+            audit_meta = {}
+            if k == "audit":
+                ev_text = f.read_text(encoding="utf-8", errors="replace")
+                if SELF_CHECK_AUDIT_RE.search(ev_text):
+                    audit_meta = {"audit_mode": "self-check-only", "independent_audit": False}
+                elif INDEPENDENT_AUDIT_RE.search(ev_text):
+                    audit_meta = {"audit_mode": "independent-blind-audit", "independent_audit": True}
+                else:
+                    audit_meta = {"audit_mode": "unspecified", "independent_audit": False}
+
             epoch = int(s.get("epoch", 1))
             s["records"][k] = dict(
                 path=str(f.relative_to(root)),
@@ -1211,6 +1348,7 @@ else:
                 epoch=epoch,
                 must_digest=must_digest,
                 must_ids=[m[0] for m in must_items],
+                **audit_meta,
             )
             s["stage_started_at"] = ts
             if k in s.get("watchdog", {}):

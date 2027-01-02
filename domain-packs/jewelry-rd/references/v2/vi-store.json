@@ -1,4 +1,5 @@
 {
+  "render": {"method":"photo-ai-3d","anchor":"同款同版透明 3D 1:1","evidence":["model","anchor","plate","widthMm","pxPerMm","output","observations"]},
   "prototypes": {
     "S10": {
       "name": "独立街铺",

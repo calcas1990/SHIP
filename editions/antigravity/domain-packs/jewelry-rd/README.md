@@ -1,4 +1,4 @@
-# SHIP V1.0 可选领域扩展包 · `jewelry-rd`（珠宝全链路研发）
+# SHIP 可选领域扩展包 · `jewelry-rd`（珠宝全链路研发）
 
 本领域包与 [SHIP 通用内核](../../skills/ship/SKILL.md) 完全解耦：**仅当用户显式发起珠宝/首饰系列研发、克重 BOM 核算、宝石镶嵌结构设计、Blender 珠宝 3D 起版、系列 VI/包装或珠宝合规推广时按阶段按需挂载**。软件代码仓库、SaaS、App/Web 与硬件固件工程零挂载、零上下文税，且严禁改动 18 阶段软件内核。
 
@@ -18,8 +18,8 @@
 
 ## 2. 单一真相源（SSOT）与交接契约
 
-- 算算独写 [COLLECTION_BRIEF.md](templates/COLLECTION_BRIEF.md) 冻结段及范围，角色交差异摘要，决策人签版。改金重、毛利、材质或禁区重开上游。
-- 算算独写 [HANDOFF.md](templates/HANDOFF.md) 八槽 ≤40行且≤1536B，按需 /compact。部分范围单验，不冒全案。
+- 总控独写 [COLLECTION_BRIEF.md](templates/COLLECTION_BRIEF.md) 冻结段及范围，角色交差异摘要，决策人签版。改金重、毛利、材质或禁区重开上游。
+- 总控独写 [HANDOFF.md](templates/HANDOFF.md) 八槽 ≤40行且≤1536B，按需 /compact。部分范围单验，不冒全案。
 - **工厂起版交接**：阶段 4 交付 [FACTORY_TECH_PACK.json](templates/FACTORY_TECH_PACK.json) 与 6 视角 Cycles 渲染图，严守 [Blender 与工厂 CAD 责任边界](references/factory-cad-boundary.md)。
 - **决策前置与循证纪律**：各阶段动工/消耗算力前按 [决策前置协议](references/decision-checkpoints.md) 只问未决项（已给全答案或授权直通走 Fast-Pass 回显）；工艺标准与极限参数严守 [循证工艺规范](references/evidence-grounding.md) 与 [工艺标准矩阵](references/craft-standards-matrix.json)。
 - **项目目录与存量接盘**：统一按 [项目目录与存量接盘规范](references/project-layout.md) 落盘至 `00..07`、`DELIVERABLES/` 与 `_archive_and_scripts/`，严禁保留 `.blend1`，老项目接盘先只读解包并签原稿冲突前置裁决表。
@@ -40,7 +40,7 @@ python3 -B scripts/jewelry_pptx_build.py --check-env --json
 python3 -B scripts/jewelry_deck_qa.py --help
 ```
 
-- **参考数据表**：[贵金属与宝石物理参数表](references/jewelry-materials.json)、[工程公差与合规规则表](references/engineering-gates.json)、[循证工艺标准矩阵](references/craft-standards-matrix.json)、[循证工艺与参数溯源规范](references/evidence-grounding.md)、[全流程决策前置交互协议](references/decision-checkpoints.md)、[Blender 15 秒 3D 产品视频规范](references/3d-video-turntable-spec.md)、[高保真推广视觉锁定与统一媒体审计规范](references/high-fidelity-media-lock.md)、[PPT 蓝图总控表](references/ppt-deck-blueprints.json)、[PPT 风格预设与路由规则](references/ppt-style-presets.json)、[PPT 版式与中文排版规范](references/ppt-layout-specs.md)、[项目目录与存量接盘规范](references/project-layout.md)。
+- **参考数据表**：[贵金属与宝石物理参数表](references/jewelry-materials.json)、[工程公差与合规规则表](references/engineering-gates.json)、[行业标准单一权威源](references/standards-registry.json)、[通用职责角色定义](references/v2/roles.json)、[循证工艺标准矩阵](references/craft-standards-matrix.json)、[循证工艺与参数溯源规范](references/evidence-grounding.md)、[全流程决策前置交互协议](references/decision-checkpoints.md)、[Blender 15 秒 3D 产品视频规范](references/3d-video-turntable-spec.md)、[高保真推广视觉锁定与统一媒体审计规范](references/high-fidelity-media-lock.md)、[PPT 蓝图总控表](references/ppt-deck-blueprints.json)、[PPT 风格预设与路由规则](references/ppt-style-presets.json)、[PPT 版式与中文排版规范](references/ppt-layout-specs.md)、[项目目录与存量接盘规范](references/project-layout.md)。
 - **3D 执行规范**：[Blender MCP 建模与分层渲染纪律](references/blender-mcp-discipline.md)。
 
 ## 4. 防误触发与可选本机技能联动

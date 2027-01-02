@@ -1,15 +1,52 @@
-"""算算单写。可信根由调用方独立固定，项目输入不得指定授权库或 pin。"""
+"""总控（coordinator）单写。可信根由调用方独立固定，项目输入不得指定授权库或 pin。"""
 import fcntl
 import json
 import os
 import re
+import sys
 import tempfile
 from pathlib import Path
-from .common import Block, MODES, axis, canonical, data, digest, distinct, need, now, parse, read, required, safe, stamp, topo, TIERS, number
+from .common import Block, MODES, ROOT, axis, canonical, data, digest, distinct, need, now, parse, read, required, safe, stamp, topo, TIERS, number
 
 
-def validate(doc):
+def load_roles():
+    return data("roles")
+
+
+def canonical_writer():
+    return str(load_roles()["canonicalWriter"])
+
+
+def _load_private_role_aliases(profile=None, workspace=None):
+    scripts_candidates = [
+        ROOT.parents[2] / "scripts",
+        ROOT.parents[1] / "scripts",
+    ]
+    for sc in scripts_candidates:
+        if (sc / "ship_policy.py").is_file():
+            if str(sc) not in sys.path:
+                sys.path.insert(0, str(sc))
+            break
+    try:
+        import ship_policy
+    except ImportError:
+        return {}
+    ws = Path(workspace).resolve() if workspace else ROOT.parents[2]
+    res = ship_policy.load_policy_result(ws, explicit_profile=profile)
+    need(res.is_ok, f"私有配置加载失败：{res.error_code} {res.error_detail}")
+    return ship_policy.resolve_role_aliases(res.policy)
+
+
+def validate(doc, compat_legacy_roles=False, profile=None):
     schema=data("truth.schema")
+    cw=canonical_writer()
+    legacy_used=False
+    doc_to_check=doc
+    if compat_legacy_roles and isinstance(doc,dict):
+        aliases=_load_private_role_aliases(profile=profile).get(cw,[])
+        if doc.get("writer") in aliases and doc.get("schemaVersion") in ("2.0","2.1"):
+            doc_to_check=dict(doc,schemaVersion="2.1",writer=cw)
+            legacy_used=True
     def check(v,s):
         if "$ref" in s:
             return check(v,schema["$defs"][s["$ref"].split("/")[-1]])
@@ -51,8 +88,43 @@ def validate(doc):
             check(v,clause)
         if "if" in s:
             check(v,s.get("then" if fits(s["if"]) else "else",{}))
-    check(doc,schema)
-    axis(doc)
+    check(doc_to_check,schema)
+    axis(doc_to_check)
+    return legacy_used
+
+
+def migrate_roles_doc(doc, legacy_writers=None, profile=None):
+    """Explicitly migrate legacy truth.json / authority.json / project-scope.json writer fields to coordinator."""
+    need(isinstance(doc,dict),"迁移输入必须为 JSON 对象")
+    cw=canonical_writer()
+    allowed_legacy=set()
+    if legacy_writers:
+        for lw in legacy_writers:
+            if isinstance(lw,str) and lw.strip():
+                allowed_legacy.add(lw.strip())
+    if profile or not allowed_legacy:
+        aliases=_load_private_role_aliases(profile=profile).get(cw,[])
+        allowed_legacy.update(aliases)
+    need(allowed_legacy,"migrate-roles 需要显式传入 --legacy-writer 或在本地私有 profile 中配置 roleAliases.coordinator")
+    out=json.loads(json.dumps(doc))
+    changed_fields=[]
+    if "writer" in out and out["writer"] in allowed_legacy:
+        out["writer"]=cw
+        changed_fields.append("writer")
+    if "frozenBy" in out and out["frozenBy"] in allowed_legacy:
+        out["frozenBy"]=cw
+        changed_fields.append("frozenBy")
+    if out.get("schemaVersion")=="2.0" and "writer" in out and out["writer"]==cw:
+        out["schemaVersion"]="2.1"
+        changed_fields.append("schemaVersion")
+    return dict(
+        migrated=out,
+        changedFields=changed_fields,
+        canonicalWriter=cw,
+        requiresResign=bool(changed_fields),
+        newSha256=digest(out),
+        note="请同步更新 authority.json 的签据摘要（decisions[*].hash）与 --pin 后重新验签。" if changed_fields else "无需迁移，字段已符合通用规范。",
+    )
 
 
 def impact(previous,doc,deps):
@@ -74,8 +146,14 @@ def impact(previous,doc,deps):
     return sorted(invalid|set(old).difference(deps))
 
 
-def audit(doc,old,vault,pin,delivery=False):
-    validate(doc)
+def audit(doc,old,vault,pin,delivery=False,compat_legacy_roles=False,profile=None):
+    need(not compat_legacy_roles or delivery,"--compat-legacy-roles 仅限历史项目只读复验（recheck），禁止用于新项目签收")
+    legacy_used=validate(doc,compat_legacy_roles=compat_legacy_roles,profile=profile)
+    cw=canonical_writer()
+    allowed_writers={cw}
+    if compat_legacy_roles:
+        aliases=_load_private_role_aliases(profile=profile).get(cw,[])
+        allowed_writers.update(aliases)
     root=safe(vault)
     raw=read(root/"authority.json")
     need(digest(raw)==pin,"授权根摘要")
@@ -83,7 +161,9 @@ def audit(doc,old,vault,pin,delivery=False):
     def bound(record):
         need(all(record[k]==doc[k] for k in ("tenantId","projectId")),"跨租户或项目")
     bound(auth)
-    need((delivery or auth["writerUid"]==os.geteuid()) and auth["writer"]=="算算","无单写权限")
+    if auth["writer"]!=cw and auth["writer"] in allowed_writers:
+        legacy_used=True
+    need((delivery or auth["writerUid"]==os.geteuid()) and auth["writer"] in allowed_writers,"无单写权限")
     need(auth.get("activeRevision")==doc["revision"],"授权已换版")
     receipt=auth["decisions"][doc["receiptRef"]]
     need(receipt["hash"]==digest(doc) and receipt["mode"]==doc["mode"] and receipt["scopeHash"]==doc["scopeHash"]
@@ -92,7 +172,7 @@ def audit(doc,old,vault,pin,delivery=False):
     need(signed<=now()<stamp(receipt["validTo"]),"签据时效")
     need(receipt["owner"]==auth["principal"],"委托方签者")
     if doc["mode"]=="enterprise":
-        need(receipt.get("reviewer") in auth["reviewers"] and receipt["reviewer"] not in (receipt["owner"],"算算"),"独立复核")
+        need(receipt.get("reviewer") in auth["reviewers"] and receipt["reviewer"]!=receipt["owner"] and receipt["reviewer"] not in allowed_writers,"独立复核")
     if old:
         need(old["tenantId"]==doc["tenantId"] and old["projectId"]==doc["projectId"] and
              doc["previousHash"]==digest(old) and doc["revision"]==old["revision"]+1,"旧基线")
@@ -215,6 +295,28 @@ def audit(doc,old,vault,pin,delivery=False):
             need(p["status"]=="accepted" and p["artifactRef"]["sha256"] in inputs.values(),"父件失效 "+parent)
         artifact=ref(r["artifactRef"])
         need(receipt["artifacts"][key]==gate["artifact"]==digest(artifact),"签据未绑定交付物")
+        card=r["card"]
+        subject_rev=next(s["rev"] for s in doc["subjects"] if s["id"]==r["subjectId"])
+        context=dict(tenantId=doc["tenantId"],projectId=doc["projectId"],object=r["subjectId"],rev=subject_rev)
+        if card=="F06" or artifact[4:8]==b"ftyp":
+            from jewelry_media_audit import audit_video
+            sound=spec["sound"]
+            need(sound in inputs,"成片缺同版音单")
+            order_sheet=parse(read(root/sound))
+            for stem in order_sheet["stems"].values():
+                for obj in (stem,stem["license"]):
+                    need(inputs.get(obj["path"])==obj["sha256"],"分轨或授权未锁入真源")
+            rc,report=audit_video(root/r["artifactRef"]["id"],expected_duration=None,require_ffprobe=True,
+                                  sound_path=root/sound,sound_hash=inputs[sound],sound_context=context)
+            need(not rc and report["mix"]["voice"] is spec.get("voice",False),"成片规格或混音不合")
+        if card in ("F01","F02","F03","F04","F05") or (artifact.startswith(b"\x89PNG") and card in ("D08","D09","E01","E02","E05","E06","E07","E08") and r["purpose"] not in ("engineering","reference","diagnostic")):
+            from .visual import delivery_pixels,fusion
+            delivery_pixels(artifact,r["artifactRef"]["id"])
+            role={"F02":"wearing","F03":"scene","F05":"display"}.get(card,"display" if card.startswith("E") else None)
+            if role:
+                record=spec["fusion"]
+                need(all(inputs.get(record[k]["path"])==record[k]["sha256"] for k in ("model","plate","anchor")),"合成素材未锁入真源")
+                fusion(root,context,record,artifact,role)
         if r["card"]=="XDeck":
             from .backfill import audit_delivery
             audit_delivery(root,root/r["artifactRef"]["id"],spec["deckProof"],deps[key]["deck"],
@@ -255,7 +357,10 @@ def audit(doc,old,vault,pin,delivery=False):
         from .editorial import pair,reconcile
         pair(editions)
         need(all(p["edition"]["facts"]==digest(reconcile(doc,p["sourceSkuOrder"])) for p in editions),"06 主账漂移")
-    return dict(order=order,invalidated=invalid,mode=doc["mode"],sha256=digest(doc))
+    out=dict(order=order,invalidated=invalid,mode=doc["mode"],sha256=digest(doc))
+    if legacy_used:
+        out["legacyCompatUsed"]=True
+    return out
 
 
 DRAWERS=("01-market-research","02-product-planning","03-design","04-3d-cad","05-vi-packaging","06-marketing","07-deck")
@@ -285,7 +390,7 @@ def legacy_projection(doc,scope):
                 selected=scope["cards"],accepted=[r["key"] for r in doc["deliverables"] if r["status"]=="accepted"])
 
 
-def commit(doc,project,vault,pin,delivery=False):
+def commit(doc,project,vault,pin,delivery=False,compat_legacy_roles=False,profile=None):
     root=safe(project)
     authority=safe(vault)
     need(root!=authority and root not in authority.parents and authority not in root.parents,"授权根必须独立")
@@ -298,7 +403,7 @@ def commit(doc,project,vault,pin,delivery=False):
         old=parse(read(current)) if current.exists() else None
         if delivery:
             need(old==doc,"旧版禁止交付")
-            return audit(doc,None,authority,pin,True)
+            return audit(doc,None,authority,pin,True,compat_legacy_roles=compat_legacy_roles,profile=profile)
         need(old or not any(root.iterdir()),"禁止在既有项目初始化")
         if old:
             need(read(control/digest(old)/"truth.json")==canonical(old),"旧控制指针异常")

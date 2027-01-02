@@ -809,7 +809,13 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
 def authorized_hero(sl: dict, style: dict, locked: bool) -> dict | None:
     refs = sl.get("imageRefs") or []
     review = style.get("heroReview") or {}
-    if (locked and style.get("editorial")=="0.1.0" and sl["layoutType"]=="editorial_M03" and
+    ed_ver = "1.0.0"
+    try:
+        from v2.editorial import editorial_version
+        ed_ver = editorial_version()
+    except Exception:
+        pass
+    if (locked and style.get("editorial") == ed_ver and sl["layoutType"]=="editorial_M03" and
             sl.get("editorial",{}).get("master")=="M03" and len(refs)==1):
         return refs[0]
     if not isinstance(review, dict) or not locked or sl["layoutType"] != "full_bleed_hero" or len(refs) != 1:
@@ -1130,8 +1136,10 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict, chart_plan=
     if "edition" in plan:
         prs.slide_width=12192000
         prs.slide_height=6858000
-        from v2.editorial import font_pair
-        zh_title,en_title=font_pair(plan["slides"][0]["editorial"]["fontSet"])
+        from v2.editorial import font_pair, require_fonts_installed
+        font_set = plan["slides"][0]["editorial"]["fontSet"]
+        require_fonts_installed(font_set)
+        zh_title,en_title=font_pair(font_set)
         zh_body,en_body=zh_title,en_title
     blank_layout = prs.slide_layouts[6]
     align_map = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}
@@ -1274,7 +1282,7 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict, chart_plan=
                     line.set("w","6350")
                     fill = OxmlElement("a:solidFill")
                     color = OxmlElement("a:srgbClr")
-                    color.set("val",pal["hairline"][1:] if "edition" in plan else "D9D9D9")
+                    color.set("val",pal["hairline"][1:])
                     fill.append(color)
                     line.append(fill)
                 else:
@@ -1307,11 +1315,9 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict, chart_plan=
         slide = prs.slides.add_slide(blank_layout)
         bg_fill = slide.background.fill
         bg_fill.solid()
-        pal = dict(presets_cfg["presets"][0]["palette"])
-        if "edition" in plan:
-            pal=plan["style"]["palette"]
+        pal = dict(plan["style"]["palette"])
         if sl["layoutType"] in ("section_divider","full_bleed_hero"):
-            pal.update(bg="#0C0C0C", textPrimary="#FFFFFF", textSecondary="#D9D9D9")
+            pal.update(bg="#000000", textPrimary="#FFFFFF", textSecondary="#D9D9D9")
         bg_fill.fore_color.rgb = rgb("bg")
 
         spec = compute_slide_layout_spec(sl, plan["style"]["palette"], layout_style, presets_cfg=presets_cfg)
@@ -1399,7 +1405,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--preview-lock", type=Path, default=None, help="style-preview.lock.json 路径（默认同目录 style-preview.lock.json）")
     parser.add_argument("--skip-preview-lock", action="store_true", help="显式跳过样张锁版核验（输出告警并强制置 deliveryReady=false）")
     parser.add_argument("--strict-images", action="store_true", help="强制阻断缺失必选图片槽位（final 模式默认开启）")
-    parser.add_argument("--check-env", action="store_true", help="只读真实导入探测 python-pptx/lxml/Pillow/uv 环境")
+    parser.add_argument("--check-env", action="store_true", help="只读真实导入探测 python-pptx/lxml/Pillow/uv 与本机字体环境")
+    parser.add_argument("--check-fonts", nargs="?", const="", default=None, help="检查本机已安装字体是否满足 tokens.json 指定字族（默认 D；缺字直接报错绝不静默替换）")
     parser.add_argument("--dry-run-placements", action="store_true", help="纯标准库预演全部图文落位")
     parser.add_argument("--dry-run-layouts", action="store_true", help="纯标准库预演全部页面差异化 DrawingML 版式、纯几何拓扑哈希与防溢出自检")
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
@@ -1414,7 +1421,30 @@ def main() -> int:
     out_arg = str(args.out) if args.out else "collection-deck.pptx"
     env_info = detect_runtime_env(plan_arg, out_arg)
 
+    if args.check_fonts is not None:
+        from v2.editorial import check_fonts
+        req_profile = args.check_fonts.strip() or None
+        if not req_profile and args.plan and args.plan.is_file():
+            try:
+                pl_obj = json.loads(args.plan.read_text(encoding="utf-8"))
+                req_profile = (pl_obj.get("slides") or [{}])[0].get("editorial", {}).get("fontSet")
+            except Exception:
+                req_profile = None
+        frep = check_fonts(req_profile)
+        if args.json:
+            print(json.dumps(frep, ensure_ascii=False, indent=2))
+        elif frep["passed"]:
+            print(f"[OK] 本机字体校验通过：fontSet={frep['requestedProfile']}（可用字族：{', '.join(frep['readyProfiles'])}）")
+        else:
+            print(f"[BLOCKED] {frep['error']}", file=sys.stderr)
+        return 0 if frep["passed"] else 1
+
     if args.check_env:
+        try:
+            from v2.editorial import check_fonts
+            env_info["fontAvailability"] = check_fonts()
+        except Exception:
+            pass
         if args.json:
             print(json.dumps(env_info, ensure_ascii=False, indent=2))
         else:

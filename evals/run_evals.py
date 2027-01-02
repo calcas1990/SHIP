@@ -1241,13 +1241,47 @@ def _make_duplicate_plte_png(width: int, height: int) -> bytes:
     )
 
 
+def _fusion_fixture(root,ctx,raw,role,prefix="sample"):
+    """Synthetic RGBA anchor and plate for the isolated visual gate only."""
+    import hashlib,struct,zlib
+    sha=lambda b:hashlib.sha256(b).hexdigest()
+    def asset(key,body):
+        path=prefix+"-"+key
+        (root/path).write_bytes(body)
+        return dict(ctx,path=path,sha256=sha(body),actions=["read","adapt"],validTo="2099-01-01T00:00:00Z")
+    a,b,c,o=(12,0,0),(0,20,0),(0,0,30),(0,0,0)
+    mesh=bytes(80)+struct.pack("<I",4)+b"".join(struct.pack("<12fH",0,0,0,*v,*w,*u,0)
+         for v,w,u in [(a,b,c),(b,a,o),(c,b,o),(a,c,o)])
+    w,h,depth,kind=struct.unpack_from(">IIBB",raw,16)
+    channels=4 if kind==6 else 3
+    start=raw.index(b"IDAT")
+    pixels=zlib.decompress(raw[start+4:start+4+int.from_bytes(raw[start-4:start],"big")])
+    def layer(anchor):
+        rows=bytearray()
+        for y in range(h):
+            rows.append(0)
+            for x in range(w):
+                i=y*(w*channels+1)+1+x*channels
+                rgb=pixels[i:i+3]
+                if x<w//2:
+                    rows.extend(rgb+b"\xff" if anchor else bytes((x%256,17,y%256,255)))
+                else:
+                    rows.extend(bytes(4) if anchor else rgb+b"\xff")
+        return (b"\x89PNG\r\n\x1a\n"+_png_pack_chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,6,0,0,0))
+                +_png_pack_chunk(b"IDAT",zlib.compress(rows))+_png_pack_chunk(b"IEND",b""))
+    anchor=asset("rgba",layer(True))
+    return dict(ctx,method="photo-ai-3d",role=role,output=sha(raw),widthMm=8 if w>=16 else 2,pxPerMm=w//16 if w>=16 else 1,
+                model=dict(asset("mesh",mesh),anchorHash=anchor["sha256"]),anchor=anchor,plate=asset("plate",layer(False)),
+                observations={k:"TEST "+k for k in ("contour","hiddenPassage","keyLight","contactShadow","skin","fabric","caseLight")})
+
+
 def _visual_fixture(project, skus, rivals, revision=1, project_id="TEST-demo", inputs=None, source=None, staged=()):
     """Synthetic pictures for legacy final planning and signed-delivery simulations only."""
     import hashlib, struct, zlib
     sha=lambda b:hashlib.sha256(b).hexdigest()
     limits=dict(width=96,height=72,minEdge="2",minIdentityPixels=2304,displayWidthEmu=1100000,displayHeightEmu=800000)
     spec={f"{i:02d}":dict(thumb=limits,scene=limits) for i in range(1,7)}
-    manifest=dict(version="visual/1",revision=revision,projectId=project_id,owner="TEST-model",
+    manifest=dict(tenantId="sim",version="visual/1",revision=revision,projectId=project_id,owner="TEST-model",
                   reviewer="TEST-reader",audience="internal",spec=spec,objects=[],assets=[])
     def pattern(seed,subject):
         def pixel(x,y):
@@ -1284,6 +1318,9 @@ def _visual_fixture(project, skus, rivals, revision=1, project_id="TEST-demo", i
                 else:
                     asset["feature"]=dict(landmark="TEST object detail",sourceBox=[16,18,64,36],targetBox=[16,18,64,36])
                     asset["parentHash"]=obj["sourceHash"]
+                    if role=="scene":
+                        ctx=dict(tenantId="sim",projectId=project_id,object=subject,rev=revision)
+                        asset["fusion"]=_fusion_fixture(project,ctx,raw,"display" if kind in ("prop","vi") else "scene",aid)
                     obj["slots"][role]=key
                     if inputs is not None:
                         inputs.append(dict(asset,subject=subject,sourceId=aid,purpose="backfill",approvedBy="TEST-review",
@@ -1421,9 +1458,9 @@ def eval_jwl_ppt_style_routing(ctx: EvalContext) -> str:
         raise AssertionError(f"二级 VI 覆盖失败: {r_vi.stderr}")
     rep_vi = json.loads(r_vi.stdout)
     st = rep_vi["style"]
-    if st["routingLevel"] != "L2_VI_OVERRIDE" or st["palette"]["accent"] != "#234E3F":
+    if st["routingLevel"] != "L2_VI_OVERRIDE" or st["viOverride"]["brandPalette"]["accent"] != "#234E3F":
         raise AssertionError(f"未正确执行二级 VI 覆盖: {st}")
-    if st["palette"]["textPrimary"] != "#C8C2B8":
+    if st["palette"]["bg"]!="#FFFFFF" or st["palette"]["textPrimary"]!="#000000" or st["viOverride"]["brandPalette"]["textPrimary"] != "#C8C2B8":
         raise AssertionError("低对比度品牌文字色被静默篡改")
     if not any("VI_CONTRAST_WARN" in w for w in st.get("warnings", [])):
         raise AssertionError(f"低对比度 VI 未触发 VI_CONTRAST_WARN: {st.get('warnings')}")
@@ -2636,7 +2673,7 @@ def eval_jwl_decision_checkpoints_contract(ctx: EvalContext) -> str:
 
     for anchor in (
         "§01", "§02", "§03", "§04", "§05", "§06", "§07",
-        "（推荐）", "Orca", "Needs you", "Fast-Pass", "style-preview.html",
+        "（推荐）", "跨宿主双模态交互", "纯文本或 CLI 宿主", "Fast-Pass", "style-preview.html",
     ):
         if anchor not in txt:
             raise AssertionError(f"decision-checkpoints.md 缺少关键协议锚点: {anchor}")
@@ -4087,7 +4124,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         "DELIVERABLES/04-视觉与视频资产包",
     ):
         (proj / rel).mkdir(parents=True, exist_ok=True)
-    tiny_png = _make_tiny_png(16, 16)
+    tiny_png = _make_custom_png(16,16,[(x*10,y*10,48) for y in range(16) for x in range(16)])
     (proj / "03-design/SKU-RG-001/concept_renders/01_front.png").write_bytes(tiny_png)
     (proj / "03-design/SKU-RG-001/tech_drawings/01_3views.png").write_bytes(tiny_png)
     (proj / "DELIVERABLES/01-全套汇报PPT/01.pptx").write_bytes(b"PK\x03\x04mock")
@@ -4347,7 +4384,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         raise AssertionError(f"ratio-spec 像素与比例不一致未被阻断: {r_rsb.stdout}")
 
     p_ratio_img = ctx.sandbox / "wear_320x240.png"
-    p_ratio_img.write_bytes(_make_tiny_png(320, 240))
+    p_ratio_img.write_bytes(_make_custom_png(320,240,[(x%256,y,80) for y in range(240) for x in range(320)]))
     rs_ok = ctx.sandbox / "ratio-ok.json"
     rs_ok.write_text(json.dumps({
         "skuCode": "SKU-RG-001",
@@ -4938,11 +4975,16 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     (j1 / "02-网页提示词.md").write_text("# Prompt\n静奢大理石台面自然光\n", encoding="utf-8")
     (j1 / "03-人工回传/out.png").write_bytes(p_rgok.read_bytes())
     j1_sha = hashlib.sha256(p_rgok.read_bytes()).hexdigest()
+    def job_fusion(folder,raw,role):
+        ctx=dict(tenantId="sim",projectId="test",object="SKU-RG-001",rev="v1")
+        return dict(tenantId="sim",projectId="test",fusion=_fusion_fixture(folder,ctx,raw,role))
+    anchor=job_fusion(j1,p_rgok.read_bytes(),"scene")
+    binding=hashlib.sha256(json.dumps(anchor["fusion"],sort_keys=True,separators=(",",":")).encode()).hexdigest()
     (j1 / "job.json").write_text(json.dumps({
-        "jobId": "JOB-01", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "version": "v1",
+        **anchor,"jobId": "JOB-01", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "version": "v1",
         "humanReview": {
             "approved": True, "reviewer": "王总", "reviewedDate": "2026-12-30",
-            "returnedAssetSha256": j1_sha, "jobVersion": "v1",
+            "returnedAssetSha256": j1_sha, "jobVersion": "v1","fusionHash":binding,
         },
     }), encoding="utf-8")
 
@@ -4955,7 +4997,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     (j2 / "03-人工回传/wear.png").write_bytes(p_ratio_img.read_bytes())
     (j2 / "ratio-spec.json").write_text(rs_ok.read_text(encoding="utf-8"), encoding="utf-8")
     (j2 / "job.json").write_text(json.dumps({
-        "jobId": "JOB-02", "skuCode": "SKU-RG-001", "jobType": "wearing_shot",
+        **job_fusion(j2,p_ratio_img.read_bytes(),"wearing"),"version":"v1","jobId": "JOB-02", "skuCode": "SKU-RG-001", "jobType": "wearing_shot",
         "techPackPath": "04-3d-cad/SKU-RG-001/stl/FACTORY_TECH_PACK.json",
     }), encoding="utf-8")
 
@@ -5043,7 +5085,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
     (jt_dir / "02-网页提示词.md").write_text("# Prompt\n防篡改\n", encoding="utf-8")
     (jt_dir / "03-人工回传/out.png").write_bytes(p_rgok.read_bytes())
     (jt_dir / "job.json").write_text(json.dumps({
-        "jobId": "JOB-TAMP", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "version": "v1",
+        **job_fusion(jt_dir,p_rgok.read_bytes(),"scene"),"jobId": "JOB-TAMP", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "version": "v1",
         "humanReview": {"approved": True, "reviewer": "王总", "reviewedDate": "2026-12-30", "returnedAssetSha256": "0" * 64, "jobVersion": "v1"},
     }), encoding="utf-8")
     r_tamp = run_py(media_cli, "--scan-jobs", str(j_tamper), "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
@@ -5052,7 +5094,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
 
     # 3A incomplete review (missing reviewedDate) -> REVIEW_REQUIRED & deliveryReady=false
     (jt_dir / "job.json").write_text(json.dumps({
-        "jobId": "JOB-TAMP", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "version": "v1",
+        **job_fusion(jt_dir,p_rgok.read_bytes(),"scene"),"jobId": "JOB-TAMP", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "version": "v1",
         "humanReview": {"approved": True, "reviewer": "王总", "returnedAssetSha256": j1_sha, "jobVersion": "v1"},
     }), encoding="utf-8")
     r_nodate = run_py(media_cli, "--scan-jobs", str(j_tamper), "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
@@ -5062,7 +5104,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
 
     # P1-R07 path traversal in job.json -> AUDIT_FAILED
     (jt_dir / "job.json").write_text(json.dumps({
-        "jobId": "JOB-TAMP", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "version": "v1",
+        **job_fusion(jt_dir,p_rgok.read_bytes(),"scene"),"jobId": "JOB-TAMP", "skuCode": "SKU-RG-001", "jobType": "fixed_scene_hard_mask", "version": "v1",
         "sourceImage": "../../../hm_src.png",
     }), encoding="utf-8")
     r_jtrav = run_py(media_cli, "--scan-jobs", str(j_tamper), "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
@@ -5133,7 +5175,7 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
 
     # Patch E + E2 (RFC 2083 strict PNG decode & critical chunk closure): all bad PNGs (incl. VpAG, V1AG,
     # grayscale+PLTE, duplicate PLTE) MUST be AUDIT_FAILED (never APPROVED) in --scan-jobs even with synchronized
-    # SHA-256 & humanReview; valid unknown ancillary tESt PNG MUST pass and reach APPROVED
+    # SHA-256 & humanReview; valid unknown ancillary tESt PNG with bound fusion MUST reach APPROVED
     for pe_jname, pe_jbytes in patch_e_bad_pngs:
         (jf1 / "03-人工回传/wear.png").write_bytes(pe_jbytes)
         sha_pej = hashlib.sha256(pe_jbytes).hexdigest()
@@ -5168,8 +5210,22 @@ def eval_jwl_media_lock_audit_and_price_freshness(ctx: EvalContext) -> str:
         }), encoding="utf-8")
         r_jf_ok = run_py(media_cli, "--scan-jobs", str(j_fakeimg), "--as-of-date", "2026-12-31", "--json", cwd=ctx.sandbox)
         jf_ok_j = json.loads(r_jf_ok.stdout)
-        if r_jf_ok.returncode != 0 or jf_ok_j["checks"]["scan_jobs"]["statusCounts"]["APPROVED"] != 1:
-            raise AssertionError(f"Patch E/E2 合法 RFC 2083 PNG ({ok_jname}) 在 --scan-jobs 被误杀: {r_jf_ok.stdout}")
+        # Structurally valid PNGs above still pass ratio decoding. A human signature alone cannot replace the anchor.
+        if r_jf_ok.returncode == 0 or "JOB_FUSION" not in r_jf_ok.stdout or "JOB_RETURNED_IMAGE_INVALID" in r_jf_ok.stdout or jf_ok_j["checks"]["scan_jobs"]["statusCounts"]["APPROVED"]:
+            raise AssertionError(f"合法 PNG 缺锚应仅在融合验收失败 ({ok_jname}): {r_jf_ok.stdout}")
+    approved=_insert_png_chunk_after_ihdr(p_ratio_img.read_bytes(),b"tESt",b"ancillary-ok")
+    (jf1/"03-人工回传/wear.png").write_bytes(approved)
+    current=json.loads((jf1/"job.json").read_text())
+    current.update(job_fusion(jf1,approved,"wearing"))
+    current["humanReview"].update(returnedAssetSha256=hashlib.sha256(approved).hexdigest(),
+        fusionHash=hashlib.sha256(json.dumps(current["fusion"],sort_keys=True,separators=(",",":")).encode()).hexdigest())
+    (jf1/"job.json").write_text(json.dumps(current))
+    ratio=json.loads((jf1/"ratio-spec.json").read_text())
+    ratio["imageSha256"]=current["humanReview"]["returnedAssetSha256"]
+    (jf1/"ratio-spec.json").write_text(json.dumps(ratio))
+    signed_job=run_py(media_cli,"--scan-jobs",str(j_fakeimg),"--as-of-date","2026-12-31","--json",cwd=ctx.sandbox)
+    if signed_job.returncode or json.loads(signed_job.stdout)["checks"]["scan_jobs"]["statusCounts"]["APPROVED"]!=1:
+        raise AssertionError("合法附属块与同版锚层未通过 "+signed_job.stdout)
 
     # Decision 3A pixel > image diagonal check (16x16 PNG diagonal ~22.6px < 264px)
     (jf1 / "03-人工回传/wear.png").write_bytes(p_rgok.read_bytes())
@@ -5420,7 +5476,7 @@ def exercise_signed_deliveries(ctx, root, scripts, pairs, slide_xml, tp, stl, pn
             inputs.append(dict(id=k,path=rel,sha256=put(project/rel,("TEST source "+k).encode()),owner="TEST-owner",
                   revision=rev,permission="internal",reviewer="TEST-review",skuIds=[sku],replaces=k,gate=k,status="PASS",precision="mm",requiredPrecision="mm"))
         scope = dict(projectId=test_id,modules=modules,excluded=excluded,revision=rev,preset=name,
-            frozenBy="算算",skuIds=[sku],familyMap={sku:"test"},engineeringMaturity={sku:"M1"},inputs=inputs,
+            frozenBy="coordinator",skuIds=[sku],familyMap={sku:"test"},engineeringMaturity={sku:"M1"},inputs=inputs,
             deliverables=outputs,waivers=[dict(module=modules[-1],rule="staticOnly",reason="静态",author="TEST-owner",reviewer="TEST-review",revision=rev)])
         if prev:
             scope["previousHash"]=prev
@@ -5901,9 +5957,224 @@ def eval_jwl_chart(ctx):
     return "合成结构与反例通过，真实渲染另验"
 
 
+def eval_policy_fail_closed_and_redaction(ctx: EvalContext) -> str:
+    sys.path.insert(0, str(ctx.scripts_dir))
+    import ship_policy  # noqa: E402
+
+    ws = ctx.sandbox / "pol-ws"
+    ws.mkdir(parents=True, exist_ok=True)
+    # 1. Corrupt JSON -> Fail-Closed
+    bad = ctx.sandbox / "corrupt-profile.json"
+    bad.write_text("{invalid", encoding="utf-8")
+    r_bad = ship_policy.load_policy_result(workspace=ws, explicit_profile=bad, allow_global_fallback=False)
+    if r_bad.is_ok or r_bad.state != ship_policy.STATE_LOAD_ERROR_CORRUPT_OR_IO:
+        raise AssertionError(f"损坏配置未 Fail-Closed: {r_bad}")
+    # 2. Explicit missing -> Fail-Closed + redacted summary
+    miss = ctx.sandbox / "SecretClientDir" / "profile.json"
+    r_miss = ship_policy.load_policy_result(workspace=ws, explicit_profile=miss, allow_global_fallback=False)
+    if r_miss.is_ok or r_miss.state != ship_policy.STATE_LOAD_ERROR_EXPLICIT_MISSING:
+        raise AssertionError(f"缺失显式配置未 Fail-Closed: {r_miss}")
+    if "SecretClientDir" in json.dumps(r_miss.to_safe_summary(), ensure_ascii=False):
+        raise AssertionError("脱敏摘要泄露显式配置私有目录名")
+    # 3. Anti-false-positive on short English tech words + real keyword redaction
+    prof = ctx.sandbox / "valid-profile.json"
+    prof.write_text(
+        json.dumps({
+            "schemaVersion": "1.1.0",
+            "protectedExternalDirs": ["/opt/demo-work/Cache", "/opt/demo-work/PrivateVaultZ"],
+            "privateProjectKeywords": ["PrivateVaultZ"],
+        }),
+        encoding="utf-8",
+    )
+    r_ok = ship_policy.load_policy_result(workspace=ws, explicit_profile=prof, allow_global_fallback=False)
+    if not r_ok.is_ok:
+        raise AssertionError(f"合法 1.1.0 配置加载失败: {r_ok}")
+    if ship_policy.scan_private_project_refs("Use local cache for fast reads.", r_ok.policy):
+        raise AssertionError("通用英语词 cache 触发误报")
+    hits = ship_policy.scan_private_project_refs("See PrivateVaultZ brief.", r_ok.policy)
+    if not hits or "PrivateVaultZ" in json.dumps(hits):
+        raise AssertionError(f"私有关键词未命中或未脱敏: {hits}")
+    if not ctx.is_oss:
+        fm_path = ctx.ship_root / "ship-development/frozen-manifest.json"
+        fm = json.loads(fm_path.read_text(encoding="utf-8"))
+        if len(fm.get("frozenPaths", [])) < 32:
+            raise AssertionError(f"frozen-manifest.json 条目不足 32: {len(fm.get('frozenPaths', []))}")
+    return "ship_policy 四态 Fail-Closed、脱敏防误杀与冻结清单单源验证通过"
+
+
+def eval_project_lock_contracts(ctx: EvalContext) -> str:
+    sys.path.insert(0, str(ctx.scripts_dir))
+    import ship_lock  # noqa: E402
+    from datetime import datetime, timedelta, timezone
+
+    st_dir = ctx.sandbox / "lock-state"
+    proj = ctx.sandbox / "lock-proj"
+    proj.mkdir(parents=True, exist_ok=True)
+    # 1. Acquire & conflict & idempotency
+    c1, r1 = ship_lock.op_acquire(proj, owner_id="eval-A", state_dir=st_dir)
+    if c1 != 0:
+        raise AssertionError(f"首次获锁失败: {r1}")
+    tok1 = r1["lease_token"]
+    c_id, r_id = ship_lock.op_acquire(proj, owner_id="eval-A", token=tok1, state_dir=st_dir)
+    if c_id != 0 or not r_id.get("idempotent"):
+        raise AssertionError(f"同 owner+token 幂等失败: {r_id}")
+    c_cf, r_cf = ship_lock.op_acquire(proj, owner_id="eval-B", state_dir=st_dir)
+    if c_cf == 0 or r_cf.get("error_code") != "RULE_LOCK_CONFLICT":
+        raise AssertionError(f"并发冲突未拦截: {r_cf}")
+    # 2. Handoff -> claim -> old token fenced
+    ch, rh = ship_lock.op_handoff(proj, token=tok1, to="eval-B", state_dir=st_dir)
+    if ch != 0 or not rh.get("handoff_code"):
+        raise AssertionError(f"handoff 失败: {rh}")
+    cc, rc = ship_lock.op_acquire(proj, owner_id="eval-B", claim_handoff=rh["handoff_code"], state_dir=st_dir)
+    if cc != 0 or rc["fencing_epoch"] <= r1["fencing_epoch"]:
+        raise AssertionError(f"claim-handoff 失败: {rc}")
+    tok2 = rc["lease_token"]
+    dec_old, rsn_old, _ = ship_lock.check_write_access(proj, owner_id="eval-A", token=tok1, state_dir=st_dir)
+    if dec_old != "deny" or "RULE_LOCK_FENCED" not in (rsn_old or ""):
+        raise AssertionError(f"旧 token 未被围栏拦截: {dec_old} {rsn_old}")
+    # 3. STALE_CANDIDATE -> recover -> old token tok2 fenced
+    ident = ship_lock.resolve_project_identity(proj)
+    lf = st_dir / "locks" / f"{ident['project_id']}.json"
+    doc = json.loads(lf.read_text(encoding="utf-8"))
+    past = (datetime.now(timezone.utc) - timedelta(seconds=1200)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for w in doc["writers"].values():
+        w["last_heartbeat_at"] = past
+        w["host_pid"] = 99999999
+    lf.write_text(json.dumps(doc), encoding="utf-8")
+    c_st, r_st = ship_lock.op_acquire(proj, owner_id="eval-C", state_dir=st_dir)
+    if c_st == 0 or r_st.get("error_code") != "RULE_LOCK_STALE":
+        raise AssertionError(f"STALE_CANDIDATE 被静默夺锁: {r_st}")
+    c_rec, r_rec = ship_lock.op_recover(proj, confirm_stale=True, reason="eval crash", new_owner="eval-C", state_dir=st_dir)
+    if c_rec != 0 or r_rec["fencing_epoch"] <= rc["fencing_epoch"]:
+        raise AssertionError(f"recover 失败: {r_rec}")
+    dec2, rsn2, _ = ship_lock.check_write_access(proj, owner_id="eval-B", token=tok2, state_dir=st_dir)
+    if dec2 != "deny" or "RULE_LOCK_FENCED" not in (rsn2 or ""):
+        raise AssertionError(f"recover 后复活旧 token 未被围栏阻断: {dec2} {rsn2}")
+    # 4. Read-only mode never blocked
+    c_ro, _ = ship_lock.op_acquire(proj, owner_id="eval-reader", mode="read", state_dir=st_dir)
+    if c_ro != 0:
+        raise AssertionError("只读模式观察者被误阻塞")
+    ship_lock.op_release(proj, token=r_rec["lease_token"], state_dir=st_dir)
+    return "Project Lock 并发互斥、交接、STALE 围栏与只读零阻塞契约验证通过"
+
+
+def eval_generic_single_agent_contract(ctx: EvalContext) -> str:
+    ws = ctx.sandbox / "generic-ws"
+    ws.mkdir(parents=True, exist_ok=True)
+    env_ex = {"SHIP_STATE_DIR": str(ctx.sandbox / "state"), "HOME": str(ctx.sandbox / "home")}
+    (ctx.sandbox / "home").mkdir(exist_ok=True)
+    r1 = run_py(ctx.ship_cli, "--root", str(ws), "init", "单智能体通用测试", "--only", "audit", "--tier", "standard", cwd=ws, env_extra=env_ex)
+    if r1.returncode != 0:
+        raise AssertionError(f"init 失败: {r1.stderr}")
+    r_ho = run_py(ctx.ship_cli, "--root", str(ws), "handoff", cwd=ws, env_extra=env_ex)
+    if r_ho.returncode != 0 or "generic" not in r_ho.stdout.lower() or len(r_ho.stdout.encode("utf-8")) > 1536:
+        raise AssertionError(f"默认 generic handoff 异常: {r_ho.stdout} {r_ho.stderr}")
+    r_pr = run_py(ctx.ship_cli, "--root", str(ws), "prompt", "build", "通用单智能体任务", cwd=ws, env_extra=env_ex)
+    if r_pr.returncode != 0:
+        raise AssertionError(f"prompt generic 失败: {r_pr.stderr}")
+    for bad_vendor in ("GPT-5", "Claude 3.7", "Gemini 2.5 Pro", "Codex", "ChatGPT"):
+        if bad_vendor in r_pr.stdout:
+            raise AssertionError(f"prompt 仍硬编码厂商模型: {bad_vendor}")
+    # Reversible task allows honest Audit-Mode: self-check-only
+    ev_rev = write_ev(ws, "ev/12-self.md", "Audit-Mode: self-check-only")
+    r_rev = run_py(ctx.ship_cli, "--root", str(ws), "done", "audit", str(ev_rev), "可逆诚实自检", cwd=ws, env_extra=env_ex)
+    if r_rev.returncode != 0:
+        raise AssertionError(f"可逆任务诚实自检被误拦: {r_rev.stderr}")
+    # Irreversible task MUST reject self-check-only
+    ws2 = ctx.sandbox / "generic-irr"
+    ws2.mkdir(parents=True, exist_ok=True)
+    run_py(ctx.ship_cli, "--root", str(ws2), "init", "不可逆自审拦截", "--only", "audit", "--tier", "standard", "--reversibility", "irreversible", cwd=ws2, env_extra=env_ex)
+    ev_self = write_ev(ws2, "ev/12-self.md", "Audit-Mode: self-check-only")
+    r_blk = run_py(ctx.ship_cli, "--root", str(ws2), "done", "audit", str(ev_self), "尝试自审不可逆", cwd=ws2, env_extra=env_ex)
+    if r_blk.returncode == 0 or "独立审计门禁拦截" not in r_blk.stderr:
+        raise AssertionError(f"不可逆任务未拦截 Audit-Mode: self-check-only: {r_blk.stderr}")
+    return "单智能体 --target generic、零厂商硬编码与不可逆禁自审门禁验证通过"
+
+
+def eval_jwl_standards_registry_ssot(ctx: EvalContext) -> str:
+    jwl = ctx.packs_dir / "jewelry-rd"
+    reg_p = jwl / "references/standards-registry.json"
+    if not reg_p.is_file():
+        raise AssertionError("缺少 references/standards-registry.json")
+    reg = json.loads(reg_p.read_text(encoding="utf-8"))
+    if len(reg.get("standards", [])) < 22:
+        raise AssertionError(f"标准条目不足 22: {len(reg.get('standards', []))}")
+    by_id = {s["id"]: s for s in reg["standards"]}
+    if by_id["STD-GB-28480-2026"]["legacyStockSellUntil"] is not None:
+        raise AssertionError("GB 28480-2026 不得虚构旧库存宽限期")
+    if by_id["STD-GB-11887-2026"]["legacyStockSellUntil"] != "2028-11-01":
+        raise AssertionError("GB 11887-2026 旧库存期应为 2028-11-01")
+    sys.path.insert(0, str(jwl / "scripts"))
+    from v2 import cards  # noqa: E402
+    for batch, sale, exp in (
+        ("2026-12-30", "2027-03-31", ["GB 28480-2012", "GB 11887-2012"]),
+        ("2026-12-30", "2027-04-01", ["GB 28480-2026", "GB 11887-2012"]),
+        ("2026-12-30", "2027-11-01", ["GB 28480-2026", "GB 11887-2012"]),
+        ("2027-01-01", "2028-11-01", ["GB 28480-2026", "GB 11887-2026"]),
+    ):
+        got = [r["version"] for r in cards.standards(dict(batchDate=batch, saleDate=sale, category="precious"))["standards"]]
+        if got != exp:
+            raise AssertionError(f"国标日期边界异常 ({batch}, {sale}): got={got} exp={exp}")
+    return f"standards-registry.json ({len(reg['standards'])} 项标准 + 3 机构) 与 28480/11887 日期边界通过"
+
+
+def eval_jwl_roles_and_font_ssot(ctx: EvalContext) -> str:
+    jwl = ctx.packs_dir / "jewelry-rd"
+    roles_p = jwl / "references/v2/roles.json"
+    if not roles_p.is_file():
+        raise AssertionError("缺少 references/v2/roles.json")
+    roles = json.loads(roles_p.read_text(encoding="utf-8"))
+    if roles.get("canonicalWriter") != "coordinator" or set(roles.get("roles", {}).keys()) != {"coordinator", "visual", "modeling", "promotion"}:
+        raise AssertionError(f"roles.json 定义异常: {roles}")
+    # Zero personal nickname residue across entire jewelry-rd pack
+    nick = "\u7b97\u7b97"
+    for p in jwl.rglob("*"):
+        if p.is_file() and p.suffix.lower() in (".md", ".json", ".py", ".txt"):
+            if nick in p.read_text(encoding="utf-8", errors="ignore"):
+                raise AssertionError(f"jewelry-rd 检出私人昵称回流: {p.relative_to(jwl)}")
+    # Font SSOT & missing font blocking
+    tok = json.loads((jwl / "references/v2/tokens.json").read_text(encoding="utf-8"))
+    if tok.get("version") != "1.0.0" or tok.get("status") != "stable" or tok["typography"].get("defaultSet") != "D":
+        raise AssertionError(f"tokens.json 版本/状态/默认字族异常: {tok.get('version')}/{tok.get('status')}")
+    r_fmiss = run_py(
+        jwl / "scripts/jewelry_pptx_build.py", "--check-fonts", "D", "--json",
+        cwd=ctx.sandbox, env_extra={"SHIP_INSTALLED_FONTS_OVERRIDE": "PingFang SC,Menlo"},
+    )
+    if r_fmiss.returncode == 0 or "严禁静默替换" not in r_fmiss.stdout:
+        raise AssertionError(f"缺字未被硬阻断: {r_fmiss.stdout}")
+    return "roles.json 零昵称、tokens.json 1.0.0/stable 字体单源与缺字硬阻断验证通过"
+
+
+def eval_distribution_manifest_and_installer(ctx: EvalContext) -> str:
+    if ctx.is_oss:
+        rm_p = ctx.ship_root / "release-manifest.json"
+        if not rm_p.is_file():
+            raise AssertionError("OSS 导出包缺少 release-manifest.json")
+        rm = json.loads(rm_p.read_text(encoding="utf-8"))
+        if rm.get("releaseVersion") != "2.0.0" or (rm.get("components") or {}).get("core") != "1.1.0":
+            raise AssertionError(f"release-manifest.json 版本矩阵异常: {rm.get('components')}")
+        ver_cli = ctx.ship_root / "scripts/verify_install.py"
+        r = run_py(ver_cli, "--bundle", str(ctx.ship_root), "--json", cwd=ctx.sandbox)
+        if r.returncode != 0:
+            raise AssertionError(f"verify_install --bundle 失败: {r.stdout} {r.stderr}")
+        return f"OSS release-manifest.json ({rm['releaseVersion']}, core={rm['components']['core']}) 静态校验全绿"
+    inst_tmpl = ctx.ship_root / "ship-development/templates/oss/install.py.tmpl"
+    ver_tmpl = ctx.ship_root / "ship-development/templates/oss/verify_install.py.tmpl"
+    for fp, kw in ((inst_tmpl, "release-manifest.json"), (inst_tmpl, "BACKUP-SHA256SUMS"), (ver_tmpl, "MIXED_VERSION_DETECTED")):
+        if not fp.is_file() or kw not in fp.read_text(encoding="utf-8"):
+            raise AssertionError(f"{fp.name} 缺少关键治理契约: {kw}")
+    return "双宿主事务安装器与 manifest 验真器模板契约完整"
+
+
 HANDLERS = {
     "eval_jwl_chart": eval_jwl_chart,
     "eval_jwl_batch": eval_jwl_batch,
+    "eval_policy_fail_closed_and_redaction": eval_policy_fail_closed_and_redaction,
+    "eval_project_lock_contracts": eval_project_lock_contracts,
+    "eval_generic_single_agent_contract": eval_generic_single_agent_contract,
+    "eval_jwl_standards_registry_ssot": eval_jwl_standards_registry_ssot,
+    "eval_jwl_roles_and_font_ssot": eval_jwl_roles_and_font_ssot,
+    "eval_distribution_manifest_and_installer": eval_distribution_manifest_and_installer,
     "eval_route_conflicts": eval_route_conflicts,
     "eval_route_reversible_fast": eval_route_reversible_fast,
     "eval_route_irreversible_escalation": eval_route_irreversible_escalation,

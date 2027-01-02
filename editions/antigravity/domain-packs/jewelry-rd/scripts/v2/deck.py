@@ -199,5 +199,11 @@ def compose(x,root):
         from .editorial import editorial
         versions=editorial(x,root)
         need(x["plan"].get("editions")=={k:v["binding"] for k,v in versions.items()},"06 双版未锁")
-    return dict(book=x["book"],slots=slots,locks=locks,backfill=backfill,source=digest(x),deliveryReady=False,
+    from .editorial import tokens,palette
+    skin=x["style"].get("skin",tokens()["colors"]["defaultSkin"]) if isinstance(x["style"],dict) else tokens()["colors"]["defaultSkin"]
+    if x["book"]=="06" and x.get("phase")=="final":
+        chosen=versions["short"]["slides"][0]["editorial"]["skin"]
+        need(not isinstance(x["style"],dict) or x["style"].get("skin",chosen)==chosen,"双版选肤冲突")
+        skin=chosen
+    return dict(pptSkin=skin,palette=palette(skin),book=x["book"],slots=slots,locks=locks,backfill=backfill,source=digest(x),deliveryReady=False,
                 next=["jewelry_deck_plan.py","jewelry_pptx_build.py","jewelry_deck_qa.py","L2及编辑复验"])

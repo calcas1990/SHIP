@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Jewelry RD truth index 2.0",
+  "title": "Jewelry RD truth index 2.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -28,7 +28,7 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": "2.0"
+      "const": "2.1"
     },
     "tenantId": {
       "$ref": "#/$defs/id"
@@ -67,7 +67,7 @@
       ]
     },
     "writer": {
-      "const": "算算"
+      "const": "coordinator"
     },
     "scopeRef": {
       "$ref": "#/$defs/ref"

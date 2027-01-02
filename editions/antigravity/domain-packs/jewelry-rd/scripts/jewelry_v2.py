@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """珠宝 2.0.0 目录、独交计算、真源与八工具桥。"""
 import argparse
+import subprocess
 import json
 import sys
 from pathlib import Path
@@ -91,8 +92,13 @@ def execute(job,root,vault=None,pin=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=["route","card","run","truth","recheck","bridge"])
-    parser.add_argument("input",help="工作单 JSON 或原脚本文件名")
+    parser.add_argument("command",choices=["route","card","run","truth","recheck","bridge","migrate-roles"])
+    parser.add_argument("input",nargs="?",default=None,help="工作单 JSON 或原脚本文件名")
+    parser.add_argument("--input",dest="input_opt",default=None,help="输入文件路径（可用于 migrate-roles）")
+    parser.add_argument("--out",type=Path,default=None,help="输出文件路径（migrate-roles 可选，未传则仅打印 JSON）")
+    parser.add_argument("--profile",type=Path,default=None,help="本地私有 local-profile.json 路径（仅用于私有 roleAliases 兼容或迁移）")
+    parser.add_argument("--legacy-writer",action="append",default=[],help="显式指定历史旧 writer 名称（仅用于 migrate-roles）")
+    parser.add_argument("--compat-legacy-roles",action="store_true",help="仅限 recheck 只读复验历史项目时按本地私有 roleAliases 兼容旧角色名")
     parser.add_argument("--vault",type=Path)
     parser.add_argument("--pin")
     parser.add_argument("--project",type=Path)
@@ -100,12 +106,29 @@ def main():
         need(len(sys.argv)>=3,"缺工具名")
         return bridge(sys.argv[2],sys.argv[3:])
     args=parser.parse_args()
-    f=safe(args.input)
+    in_arg=args.input_opt or args.input
+    need(in_arg,"缺少输入文件路径")
+    f=safe(in_arg)
     job=parse(read(f))
+    if args.command=="migrate-roles":
+        from v2.truth import migrate_roles_doc
+        res=migrate_roles_doc(job,legacy_writers=args.legacy_writer,profile=args.profile)
+        if args.out:
+            out_p=args.out.expanduser().resolve()
+            out_p.parent.mkdir(parents=True,exist_ok=True)
+            out_p.write_text(json.dumps(res["migrated"],ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+            res["outPath"]=str(out_p)
+        print(canonical(res).decode())
+        return 0
     if args.command in ("truth","recheck"):
         from v2.truth import commit
         need(args.project and args.vault and args.pin,"需独立授权根、摘要与项目")
-        result=commit(job,args.project,args.vault,args.pin,args.command=="recheck")
+        result=commit(
+            job,args.project,args.vault,args.pin,
+            delivery=(args.command=="recheck"),
+            compat_legacy_roles=args.compat_legacy_roles,
+            profile=args.profile,
+        )
     elif args.command=="run":
         result=execute(job,f.parent,args.vault,args.pin)
     else:
@@ -117,6 +140,6 @@ def main():
 if __name__=="__main__":
     try:
         sys.exit(main())
-    except (ValueError,KeyError,IndexError,TypeError,OSError,ArithmeticError) as e:
+    except (ValueError,KeyError,IndexError,TypeError,OSError,ArithmeticError,subprocess.SubprocessError) as e:
         print(json.dumps(dict(status="blocked",reason=str(e),approved=False),ensure_ascii=False),file=sys.stderr)
         sys.exit(2)

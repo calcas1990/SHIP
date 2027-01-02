@@ -1,4 +1,4 @@
-"""SHIP V1.0  L0-11 controlled `18-learn` self-evolution gate CLI.
+"""SHIP 1.1.0 L0-11 controlled `18-learn` self-evolution gate CLI.
 Enforces the 5-step human-gated loop:
   1. record   -> stage structured lesson candidate in `outputs/Lessons/`
   2. validate -> check mandatory schema, category taxonomy, secret scan & open-source de-privatization
@@ -7,11 +7,14 @@ Enforces the 5-step human-gated loop:
                  or generate/apply a bounded skill patch, saving pre-merge SHA-256 snapshots
   5. rollback -> one-click byte-exact restoration from saved promotion snapshot
 
+Uses `ship_policy.py` for Fail-Closed policy loading & frozen-archive SSOT, and `fcntl.flock`
+to serialize Knowledge-Base index mutations across concurrent processes.
 Strictly forbids autonomous rewriting of `SKILL.md` or core rules without `evals` green + human confirmation.
 """
 import argparse
+import contextlib
 import difflib
-import fnmatch
+import fcntl
 import hashlib
 import json
 import os
@@ -23,10 +26,14 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SCRIPT_DIR = Path(__file__).resolve().parent
 SHIP_DEV_DIR = SCRIPT_DIR.parent
 DEFAULT_WORKSPACE = SHIP_DEV_DIR.parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import ship_policy  # noqa: E402
 
 KB_CATEGORIES: dict[str, str] = {
     "01-Product-Research": "产品调研与需求边界",
@@ -45,7 +52,8 @@ KB_CATEGORIES: dict[str, str] = {
 
 VALID_VERIFICATION_STATUSES = {"single-project", "cross-project-verified", "eval-verified"}
 
-FORBIDDEN_VER_RE = re.compile(r"\b[Vv](?:1\.5|2\.0)\b")
+# Only reject unscheduled legacy phantom version tags; allow valid 1.1.0 / 2.0.0 tags
+FORBIDDEN_VER_RE = re.compile(r"\b[Vv]" + "1" + r"\." + "5\b")
 MAC_HOME_RE = re.compile(r"/" + "Users" + r"/(?!Shared\b)[A-Za-z0-9._-]+")
 LINUX_HOME_RE = re.compile(r"/" + "home" + r"/(?!runner\b|ubuntu\b|debian\b)[A-Za-z0-9._-]+")
 PLACEHOLDER_RE = re.compile(r"(?:\[TODO\]|\[NEEDS CLARIFICATION\]|<待填>|<TODO>)", re.IGNORECASE)
@@ -110,47 +118,31 @@ def normalize_category(raw: str) -> str | None:
     return None
 
 
-def load_protected_names_and_frozen(workspace: Path) -> tuple[set[str], list[str]]:
-    protected_names: set[str] = set()
-    frozen_paths = []
-    candidates = []
-    env_p = os.environ.get("SHIP_LOCAL_PROFILE")
-    if env_p:
-        candidates.append(Path(env_p).expanduser())
-    candidates.extend([
-        workspace / ".ship-local-profile.json",
-        workspace / "ship-development/local-profile.json",
-        workspace / ".agents/local-profile.json",
-    ])
-    for cand in candidates:
-        if cand.is_file():
-            try:
-                obj = json.loads(cand.read_text(encoding="utf-8"))
-                for fp in obj.get("frozenPaths") or []:
-                    if fp not in frozen_paths:
-                        frozen_paths.append(fp)
-                for ext in obj.get("protectedExternalDirs") or []:
-                    if not ext or "Example-" in ext:
-                        continue
-                    bname = Path(ext).expanduser().name.strip()
-                    if len(bname) >= 3 and bname.upper() != "SHIP":
-                        protected_names.add(bname)
-            except Exception:
-                pass
-            break
-    return protected_names, frozen_paths
+@contextlib.contextmanager
+def kb_mutation_lock(workspace: Path):
+    """Process-level exclusive flock for Knowledge-Base README and gate receipt writes."""
+    lock_file = workspace / "outputs/Lessons/.kb.flock"
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_file), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def load_policy_checked(
+    workspace: Path,
+    explicit_profile: str | Path | None = None,
+) -> ship_policy.PolicyLoadResult:
+    return ship_policy.load_policy_result(workspace, explicit_profile=explicit_profile)
 
 
 def matches_frozen(rel_posix: str, patterns: list[str]) -> str | None:
-    for pat in patterns:
-        norm_pat = pat.strip("/")
-        if fnmatch.fnmatch(rel_posix, norm_pat):
-            return pat
-        if norm_pat.endswith("/**"):
-            prefix = norm_pat[:-3]
-            if rel_posix == prefix or rel_posix.startswith(prefix + "/"):
-                return pat
-    return None
+    return ship_policy.matches_frozen(rel_posix, patterns)
 
 
 def scan_privacy_and_secrets_text(
@@ -158,6 +150,8 @@ def scan_privacy_and_secrets_text(
     label: str,
     workspace: Path,
     secrets_script: Path,
+    policy: dict,
+    explicit_profile: str | Path | None = None,
 ) -> list[str]:
     """Return list of human-safe redacted privacy/secret violation reasons."""
     reasons: list[str] = []
@@ -170,13 +164,12 @@ def scan_privacy_and_secrets_text(
         reasons.append(f"[PERSONAL_USERNAME_LEAK] {label} 包含当前系统个人用户名")
 
     if FORBIDDEN_VER_RE.search(text):
-        reasons.append(f"[FORBIDDEN_VERSION_TAG] {label} 包含禁用高版本标识（须维持 V1.0）")
+        reasons.append(f"[FORBIDDEN_VERSION_TAG] {label} 包含非规划虚构版本标识")
 
-    protected_names, _ = load_protected_names_and_frozen(workspace)
-    for pname in sorted(protected_names):
-        if re.search(rf"\b{re.escape(pname)}\b", text):
-            reasons.append(f"[PRIVATE_PROJECT_NAME] {label} 包含受保护私人项目名称")
-            break
+    priv_hits = ship_policy.scan_private_project_refs(text, policy)
+    if priv_hits:
+        first = priv_hits[0]
+        reasons.append(f"[PRIVATE_PROJECT_NAME] {label} 包含受保护私人项目引用（规则 {first['rule_id']}）")
 
     # Run L0-07 ship_secrets_scan.py on a temporary file in /tmp for full token/subscription/gitleaks check
     if secrets_script.is_file():
@@ -184,13 +177,16 @@ def scan_privacy_and_secrets_text(
         with tempfile.TemporaryDirectory(prefix="ship-learn-scan-", dir=tmp_base) as td:
             sample = Path(td) / "candidate_scan.txt"
             sample.write_text(text, encoding="utf-8")
+            cmd = [
+                sys.executable, "-B", str(secrets_script),
+                "--file", str(sample),
+                "--workspace", str(workspace),
+                "--json",
+            ]
+            if explicit_profile:
+                cmd.extend(["--profile", str(explicit_profile)])
             proc = subprocess.run(
-                [
-                    sys.executable, "-B", str(secrets_script),
-                    "--file", str(sample),
-                    "--workspace", str(workspace),
-                    "--json",
-                ],
+                cmd,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -316,6 +312,8 @@ def validate_patch_args(
     patch_target: str | None,
     patch_file: str | None,
     secrets_script: Path,
+    policy: dict,
+    explicit_profile: str | Path | None = None,
 ) -> tuple[list[str], str | None, Path | None, str | None]:
     if not patch_target and not patch_file:
         return [], None, None, None
@@ -330,8 +328,7 @@ def validate_patch_args(
             f"--patch-target 超出受控范围（仅允许 {', '.join(ALLOWED_PATCH_PREFIXES)}）：{rel_target}"
         ], None, None, None
 
-    _, frozen_patterns = load_protected_names_and_frozen(workspace)
-    frozen_hit = matches_frozen(rel_target, frozen_patterns)
+    frozen_hit = matches_frozen(rel_target, policy.get("frozenPaths", []))
     if frozen_hit:
         return [f"--patch-target 命中只读冻结保护路径（{frozen_hit}）：{rel_target}"], None, None, None
 
@@ -340,7 +337,9 @@ def validate_patch_args(
         return [f"--patch-file 不存在或为符号链接：{patch_file}"], None, None, None
 
     patch_text = pf.read_text(encoding="utf-8", errors="replace")
-    priv_errs = scan_privacy_and_secrets_text(patch_text, f"patch({pf.name})", workspace, secrets_script)
+    priv_errs = scan_privacy_and_secrets_text(
+        patch_text, f"patch({pf.name})", workspace, secrets_script, policy, explicit_profile=explicit_profile
+    )
     if priv_errs:
         return priv_errs, None, None, None
 
@@ -467,7 +466,7 @@ def copy_sandbox_for_eval(src_root: Path, sandbox_root: Path):
         )
 
 
-def cmd_record(args: argparse.Namespace, workspace: Path) -> int:
+def cmd_record(args: argparse.Namespace, workspace: Path, policy: dict) -> int:
     secrets_script, _, _ = resolve_engine_scripts(workspace)
     if args.from_json:
         payload = json.loads(Path(args.from_json).expanduser().read_text(encoding="utf-8"))
@@ -516,7 +515,9 @@ def cmd_record(args: argparse.Namespace, workspace: Path) -> int:
     md_text = render_candidate_markdown(payload)
 
     # Immediate privacy & secret gate before writing anything into outputs/Lessons/
-    priv_reasons = scan_privacy_and_secrets_text(md_text, cid, workspace, secrets_script)
+    priv_reasons = scan_privacy_and_secrets_text(
+        md_text, cid, workspace, secrets_script, policy, explicit_profile=args.profile
+    )
     if priv_reasons:
         print(f"[BLOCKED:PRIVACY_OR_SECRET] 拒绝记录带私密或违规信息的经验候选：{cid}", file=sys.stderr)
         for r in priv_reasons:
@@ -559,16 +560,20 @@ def run_validation_core(
     cand_path: Path,
     patch_target: str | None,
     patch_file: str | None,
+    policy: dict,
+    explicit_profile: str | Path | None = None,
 ) -> tuple[bool, list[str], dict]:
     secrets_script, _, _ = resolve_engine_scripts(workspace)
     if not cand_path.is_file() or cand_path.is_symlink():
         return False, [f"候选文件不存在或为符号链接：{cand_path.name}"], {}
 
     text = cand_path.read_text(encoding="utf-8", errors="replace")
-    priv_errs = scan_privacy_and_secrets_text(text, cand_path.name, workspace, secrets_script)
+    priv_errs = scan_privacy_and_secrets_text(
+        text, cand_path.name, workspace, secrets_script, policy, explicit_profile=explicit_profile
+    )
     struct_errs, meta = validate_candidate_structure(text)
     patch_errs, norm_pt, pf_resolved, pf_sha = validate_patch_args(
-        workspace, patch_target, patch_file, secrets_script
+        workspace, patch_target, patch_file, secrets_script, policy, explicit_profile=explicit_profile
     )
 
     all_errs = [*priv_errs, *struct_errs, *patch_errs]
@@ -612,9 +617,11 @@ def run_validation_core(
     return True, [], receipt
 
 
-def cmd_validate(args: argparse.Namespace, workspace: Path) -> int:
+def cmd_validate(args: argparse.Namespace, workspace: Path, policy: dict) -> int:
     cand_path = resolve_candidate_path(workspace, args.candidate)
-    ok, errs, receipt = run_validation_core(workspace, cand_path, args.patch_target, args.patch_file)
+    ok, errs, receipt = run_validation_core(
+        workspace, cand_path, args.patch_target, args.patch_file, policy, explicit_profile=args.profile
+    )
     if not ok:
         if args.json:
             print(json.dumps({"passed": False, "action": "validate", "errors": errs}, ensure_ascii=False, indent=2))
@@ -637,9 +644,11 @@ def cmd_validate(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
-def cmd_eval(args: argparse.Namespace, workspace: Path) -> int:
+def cmd_eval(args: argparse.Namespace, workspace: Path, policy: dict) -> int:
     cand_path = resolve_candidate_path(workspace, args.candidate)
-    ok, errs, receipt = run_validation_core(workspace, cand_path, args.patch_target, args.patch_file)
+    ok, errs, receipt = run_validation_core(
+        workspace, cand_path, args.patch_target, args.patch_file, policy, explicit_profile=args.profile
+    )
     if not ok:
         if args.json:
             print(json.dumps({"passed": False, "action": "eval", "stage": "validate", "errors": errs}, ensure_ascii=False, indent=2))
@@ -732,7 +741,7 @@ def cmd_eval(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
-def cmd_promote(args: argparse.Namespace, workspace: Path) -> int:
+def cmd_promote(args: argparse.Namespace, workspace: Path, policy: dict) -> int:
     # Gate 1: Explicit Human Approval check (strictly non-bypassable)
     approver = (args.human_approved_by or "").strip()
     note = (args.approval_note or "").strip()
@@ -757,10 +766,12 @@ def cmd_promote(args: argparse.Namespace, workspace: Path) -> int:
     # Gate 2: Re-verify privacy, secrets & schema right before promotion (prevent post-eval tampering)
     secrets_script, sync_script, _ = resolve_engine_scripts(workspace)
     cand_text = cand_path.read_text(encoding="utf-8", errors="replace")
-    priv_errs = scan_privacy_and_secrets_text(cand_text, cand_path.name, workspace, secrets_script)
+    priv_errs = scan_privacy_and_secrets_text(
+        cand_text, cand_path.name, workspace, secrets_script, policy, explicit_profile=args.profile
+    )
     struct_errs, meta = validate_candidate_structure(cand_text)
     patch_errs, norm_pt, pf_resolved, pf_sha = validate_patch_args(
-        workspace, args.patch_target, args.patch_file, secrets_script
+        workspace, args.patch_target, args.patch_file, secrets_script, policy, explicit_profile=args.profile
     )
     if priv_errs or struct_errs or patch_errs:
         print("[BLOCKED:PRIVACY_OR_SECRET] promote 前置安全/结构复检未通过，拒绝入库：", file=sys.stderr)
@@ -824,79 +835,80 @@ def cmd_promote(args: argparse.Namespace, workspace: Path) -> int:
     cat_dir = kb_root / cat
     cat_dir.mkdir(parents=True, exist_ok=True)
 
-    # Execute promotion according to mode
-    if args.mode in ("kb", "apply-skill-patch"):
-        kb_entry = cat_dir / f"{cid}.md"
-        backup_or_mark_target(kb_entry)
-        atomic_write_text(kb_entry, cand_text)
+    # Execute promotion according to mode under exclusive KB flock
+    with kb_mutation_lock(workspace):
+        if args.mode in ("kb", "apply-skill-patch"):
+            kb_entry = cat_dir / f"{cid}.md"
+            backup_or_mark_target(kb_entry)
+            atomic_write_text(kb_entry, cand_text)
 
-        cat_readme = cat_dir / "README.md"
-        if cat_readme.is_file():
-            backup_or_mark_target(cat_readme)
-            updated_idx = update_category_index_content(cat_readme.read_text(encoding="utf-8"), meta, f"{cid}.md")
-            atomic_write_text(cat_readme, updated_idx)
+            cat_readme = cat_dir / "README.md"
+            if cat_readme.is_file():
+                backup_or_mark_target(cat_readme)
+                updated_idx = update_category_index_content(cat_readme.read_text(encoding="utf-8"), meta, f"{cid}.md")
+                atomic_write_text(cat_readme, updated_idx)
 
-        root_kb_readme = kb_root / "README.md"
-        if root_kb_readme.is_file():
-            backup_or_mark_target(root_kb_readme)
-            update_root_kb_readme_count(kb_root)
+            root_kb_readme = kb_root / "README.md"
+            if root_kb_readme.is_file():
+                backup_or_mark_target(root_kb_readme)
+                update_root_kb_readme_count(kb_root)
 
-    if args.mode == "skill-patch" and norm_pt and pf_resolved:
-        orig_target = workspace / norm_pt
-        old_lines = orig_target.read_text(encoding="utf-8").splitlines(keepends=True) if orig_target.is_file() else []
-        new_lines = pf_resolved.read_text(encoding="utf-8").splitlines(keepends=True)
-        diff_text = "".join(
-            difflib.unified_diff(
-                old_lines,
-                new_lines,
-                fromfile=f"a/{norm_pt}",
-                tofile=f"b/{norm_pt}",
+        if args.mode == "skill-patch" and norm_pt and pf_resolved:
+            orig_target = workspace / norm_pt
+            old_lines = orig_target.read_text(encoding="utf-8").splitlines(keepends=True) if orig_target.is_file() else []
+            new_lines = pf_resolved.read_text(encoding="utf-8").splitlines(keepends=True)
+            diff_text = "".join(
+                difflib.unified_diff(
+                    old_lines,
+                    new_lines,
+                    fromfile=f"a/{norm_pt}",
+                    tofile=f"b/{norm_pt}",
+                )
             )
-        )
-        patch_out = workspace / "outputs/Lessons/patches" / f"{cid}.patch"
-        backup_or_mark_target(patch_out)
-        atomic_write_text(patch_out, diff_text)
+            patch_out = workspace / "outputs/Lessons/patches" / f"{cid}.patch"
+            backup_or_mark_target(patch_out)
+            atomic_write_text(patch_out, diff_text)
 
-    elif args.mode == "apply-skill-patch" and norm_pt and pf_resolved:
-        live_target = workspace / norm_pt
-        backup_or_mark_target(live_target)
-        atomic_write_bytes(live_target, pf_resolved.read_bytes())
+        elif args.mode == "apply-skill-patch" and norm_pt and pf_resolved:
+            live_target = workspace / norm_pt
+            backup_or_mark_target(live_target)
+            atomic_write_bytes(live_target, pf_resolved.read_bytes())
 
-    manifest = {
-        "promotion_id": promo_id,
-        "candidate_id": cid,
-        "category": cat,
-        "mode": args.mode,
-        "patch_target": norm_pt,
-        "human_approved_by": approver,
-        "approval_note": note,
-        "promoted_at": utc_now(),
-        "rolled_back": False,
-        "modified_files": modified_backups,
-        "created_files": created_files,
-    }
-    atomic_write_text(snap_dir / "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+        manifest = {
+            "promotion_id": promo_id,
+            "candidate_id": cid,
+            "category": cat,
+            "mode": args.mode,
+            "patch_target": norm_pt,
+            "human_approved_by": approver,
+            "approval_note": note,
+            "promoted_at": utc_now(),
+            "rolled_back": False,
+            "modified_files": modified_backups,
+            "created_files": created_files,
+        }
+        atomic_write_text(snap_dir / "manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 
-    # Post-merge sanity check if workspace is a full SHIP tree
-    if (workspace / "ship-development/ship-mac/scripts").is_dir() and sync_script.is_file():
-        chk = subprocess.run(
-            [sys.executable, "-B", str(sync_script), "--root", str(workspace), "--check"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if chk.returncode != 0:
-            # Auto-abort and restore snapshot immediately on post-merge check failure
-            _restore_manifest(workspace, snap_dir, manifest)
-            print(f"[BLOCKED:POST_PROMOTE_CHECK_FAILED] 合入后一致性/体积校验失败，已自动回滚：\n{chk.stderr}", file=sys.stderr)
-            return 1
+        # Post-merge sanity check if workspace is a full SHIP tree
+        if (workspace / "ship-development/ship-mac/scripts").is_dir() and sync_script.is_file():
+            chk = subprocess.run(
+                [sys.executable, "-B", str(sync_script), "--root", str(workspace), "--check"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if chk.returncode != 0:
+                # Auto-abort and restore snapshot immediately on post-merge check failure
+                _restore_manifest(workspace, snap_dir, manifest)
+                print(f"[BLOCKED:POST_PROMOTE_CHECK_FAILED] 合入后一致性/体积校验失败，已自动回滚：\n{chk.stderr}", file=sys.stderr)
+                return 1
 
-    receipt["status"] = "PROMOTED"
-    receipt["last_promotion_id"] = promo_id
-    receipt["promoted_at"] = manifest["promoted_at"]
-    receipt["human_approved_by"] = approver
-    receipt["approval_note"] = note
-    atomic_write_text(rcp_path, json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
+        receipt["status"] = "PROMOTED"
+        receipt["last_promotion_id"] = promo_id
+        receipt["promoted_at"] = manifest["promoted_at"]
+        receipt["human_approved_by"] = approver
+        receipt["approval_note"] = note
+        atomic_write_text(rcp_path, json.dumps(receipt, ensure_ascii=False, indent=2) + "\n")
 
     if args.json:
         print(json.dumps({"passed": True, "action": "promote", **manifest}, ensure_ascii=False, indent=2))
@@ -931,62 +943,63 @@ def _restore_manifest(workspace: Path, snap_dir: Path, manifest: dict):
             c_path.unlink()
 
 
-def cmd_rollback(args: argparse.Namespace, workspace: Path) -> int:
+def cmd_rollback(args: argparse.Namespace, workspace: Path, _policy: dict | None = None) -> int:
     snaps_root = workspace / "outputs/Lessons/.snapshots"
     if not snaps_root.is_dir():
         print("[BLOCKED:NO_SNAPSHOTS] 当前工作区不存在任何可回滚的晋级快照", file=sys.stderr)
         return 1
 
-    promo_id = args.promotion_id
-    if args.latest and not promo_id:
-        manifests = sorted(snaps_root.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-        active = []
-        for mp in manifests:
+    with kb_mutation_lock(workspace):
+        promo_id = args.promotion_id
+        if args.latest and not promo_id:
+            manifests = sorted(snaps_root.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            active = []
+            for mp in manifests:
+                try:
+                    m_obj = json.loads(mp.read_text(encoding="utf-8"))
+                    if not m_obj.get("rolled_back"):
+                        active.append(m_obj["promotion_id"])
+                except Exception:
+                    pass
+            if not active:
+                print("[BLOCKED:NO_ACTIVE_PROMOTION] 没有尚未回滚的活跃晋级记录", file=sys.stderr)
+                return 1
+            promo_id = active[0]
+
+        if not promo_id:
+            print("[BLOCKED:MISSING_ID] 请指定 --promotion-id <ID> 或 --latest", file=sys.stderr)
+            return 2
+
+        snap_dir = snaps_root / promo_id
+        manifest_file = snap_dir / "manifest.json"
+        if not manifest_file.is_file():
+            print(f"[BLOCKED:SNAPSHOT_NOT_FOUND] 找不到晋级快照：{promo_id}", file=sys.stderr)
+            return 1
+
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        if manifest.get("rolled_back"):
+            print(f"[BLOCKED:ALREADY_ROLLED_BACK] 晋级事务 {promo_id} 已处于回滚完成状态", file=sys.stderr)
+            return 1
+
+        try:
+            _restore_manifest(workspace, snap_dir, manifest)
+        except Exception as exc:
+            print(f"[BLOCKED:ROLLBACK_FAILED] 回滚异常：{exc}", file=sys.stderr)
+            return 1
+
+        manifest["rolled_back"] = True
+        manifest["rolled_back_at"] = utc_now()
+        atomic_write_text(manifest_file, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+
+        rcp_path = gate_receipt_path(workspace, manifest["candidate_id"])
+        if rcp_path.is_file():
             try:
-                m_obj = json.loads(mp.read_text(encoding="utf-8"))
-                if not m_obj.get("rolled_back"):
-                    active.append(m_obj["promotion_id"])
+                rcp = json.loads(rcp_path.read_text(encoding="utf-8"))
+                rcp["status"] = "ROLLED_BACK"
+                rcp["rolled_back_at"] = manifest["rolled_back_at"]
+                atomic_write_text(rcp_path, json.dumps(rcp, ensure_ascii=False, indent=2) + "\n")
             except Exception:
                 pass
-        if not active:
-            print("[BLOCKED:NO_ACTIVE_PROMOTION] 没有尚未回滚的活跃晋级记录", file=sys.stderr)
-            return 1
-        promo_id = active[0]
-
-    if not promo_id:
-        print("[BLOCKED:MISSING_ID] 请指定 --promotion-id <ID> 或 --latest", file=sys.stderr)
-        return 2
-
-    snap_dir = snaps_root / promo_id
-    manifest_file = snap_dir / "manifest.json"
-    if not manifest_file.is_file():
-        print(f"[BLOCKED:SNAPSHOT_NOT_FOUND] 找不到晋级快照：{promo_id}", file=sys.stderr)
-        return 1
-
-    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    if manifest.get("rolled_back"):
-        print(f"[BLOCKED:ALREADY_ROLLED_BACK] 晋级事务 {promo_id} 已处于回滚完成状态", file=sys.stderr)
-        return 1
-
-    try:
-        _restore_manifest(workspace, snap_dir, manifest)
-    except Exception as exc:
-        print(f"[BLOCKED:ROLLBACK_FAILED] 回滚异常：{exc}", file=sys.stderr)
-        return 1
-
-    manifest["rolled_back"] = True
-    manifest["rolled_back_at"] = utc_now()
-    atomic_write_text(manifest_file, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-
-    rcp_path = gate_receipt_path(workspace, manifest["candidate_id"])
-    if rcp_path.is_file():
-        try:
-            rcp = json.loads(rcp_path.read_text(encoding="utf-8"))
-            rcp["status"] = "ROLLED_BACK"
-            rcp["rolled_back_at"] = manifest["rolled_back_at"]
-            atomic_write_text(rcp_path, json.dumps(rcp, ensure_ascii=False, indent=2) + "\n")
-        except Exception:
-            pass
 
     if args.json:
         print(json.dumps({"passed": True, "action": "rollback", **manifest}, ensure_ascii=False, indent=2))
@@ -998,7 +1011,7 @@ def cmd_rollback(args: argparse.Namespace, workspace: Path) -> int:
     return 0
 
 
-def cmd_status(args: argparse.Namespace, workspace: Path) -> int:
+def cmd_status(args: argparse.Namespace, workspace: Path, _policy: dict | None = None) -> int:
     gate_dir = workspace / "outputs/Lessons/.gate"
     items = []
     if gate_dir.is_dir():
@@ -1028,6 +1041,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--workspace", default=None, help="目标 SHIP 工作区根目录（默认当前仓库根）")
+    parser.add_argument("--profile", default=None, help="显式指定私有 local-profile.json 路径（缺失或损坏立即 Fail-Closed）")
     sub = parser.add_subparsers(dest="subcmd", required=True)
 
     p_rec = sub.add_parser("record", help="Step 1: 记录结构化脱敏经验候选至 outputs/Lessons/")
@@ -1083,6 +1097,20 @@ def main() -> int:
     args = parser.parse_args()
     workspace = Path(args.workspace).expanduser().resolve() if args.workspace else DEFAULT_WORKSPACE
 
+    pol_res = load_policy_checked(workspace, explicit_profile=args.profile)
+    if not pol_res.is_ok:
+        if getattr(args, "json", False):
+            print(json.dumps({
+                "passed": False,
+                "action": args.subcmd,
+                "policy_state": pol_res.state,
+                "error_code": pol_res.error_code,
+                "error_detail": pol_res.error_detail,
+            }, ensure_ascii=False, indent=2))
+        else:
+            print(f"[BLOCKED:{pol_res.error_code}] {pol_res.error_detail}", file=sys.stderr)
+        return 2
+
     dispatch = {
         "record": cmd_record,
         "validate": cmd_validate,
@@ -1091,7 +1119,7 @@ def main() -> int:
         "rollback": cmd_rollback,
         "status": cmd_status,
     }
-    return dispatch[args.subcmd](args, workspace)
+    return dispatch[args.subcmd](args, workspace, pol_res.policy)
 
 
 if __name__ == "__main__":

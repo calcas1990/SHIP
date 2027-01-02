@@ -6,7 +6,7 @@ Capabilities:
   1. Two-level style routing from COLLECTION_BRIEF.md:
      - Level 1 (Stages 01-04 / unfrozen §7): Weighted signal-word scoring across 5 curated jewelry presets
        with template field-label & IP-blacklist anti-pollution stripping.
-     - Level 2 (Stage 05+ §7 formally frozen with explicit ZH + EN font roles): Overrides palette/fonts
+     - Level 2 (Stage 05+ §7 formally frozen with explicit ZH + EN font roles): Records brand palette and selects fonts
        while preserving grid, typography scale, anti-slop discipline, and WCAG contrast verification
        (emits VI_CONTRAST_WARN without silently mutating brand colors).
   2. Builds structured `deck-plan.json` from SSOT `references/ppt-deck-blueprints.json` for 6 formal jewelry decks
@@ -473,7 +473,9 @@ def route_style(brief_text: str, deck_type: str, style_override: str | None = No
             base_preset = presets_by_id[top["id"]]
             routing_reason = f"一级加权信号路由最高分命中 {top['id']}（score={top['score']}）"
 
-    effective_palette = dict(base_preset["palette"])
+    from v2.editorial import tokens,palette
+    ppt_skin=tokens()["colors"]["defaultSkin"]
+    effective_palette=palette(ppt_skin)
     effective_typo = dict(base_preset["typography"])
     routing_level = "L1_SIGNAL_PRESET"
     warnings: list[str] = []
@@ -489,29 +491,30 @@ def route_style(brief_text: str, deck_type: str, style_override: str | None = No
             vi_override_info["skippedReason"] = skip_reason
         if vi_parsed:
             routing_level = "L2_VI_OVERRIDE"
-            effective_palette = vi_parsed["palette"]
+            brand = vi_parsed["palette"]
             effective_typo = vi_parsed["typography"]
             vi_override_info = {
                 "applied": True,
+                "brandPalette": brand,
                 "detectedHexColors": vi_parsed["detectedHexColors"],
                 "preservedLayoutPreset": base_preset["id"],
             }
-            routing_reason += "；检测到 §7 正式冻结系列 VI 与双语字体角色，启用二级专属色板与字体覆盖"
+            routing_reason += "；检测到 §7 正式冻结系列 VI 与双语字体角色，保留品牌原色供实物核对，演示色板独立"
 
-            body_cr = contrast_ratio(effective_palette["textPrimary"], effective_palette["bg"])
-            accent_cr = contrast_ratio(effective_palette["accent"], effective_palette["bg"])
+            body_cr = contrast_ratio(brand["textPrimary"], brand["bg"])
+            accent_cr = contrast_ratio(brand["accent"], brand["bg"])
             min_body = float(policy["viOverride"]["minBodyContrast"])
             min_large = float(policy["viOverride"]["minLargeTextContrast"])
             if body_cr < min_body:
-                suggested = "#F4EFE6" if is_dark_hex(effective_palette["bg"]) else "#1A1A18"
+                suggested = "#F4EFE6" if is_dark_hex(brand["bg"]) else "#1A1A18"
                 warnings.append(
                     f"[VI_CONTRAST_WARN] 二级 VI 正文对比度 {body_cr}:1 低于 WCAG {min_body}:1"
-                    f"（底色 {effective_palette['bg']} vs 主字 {effective_palette['textPrimary']}），"
+                    f"（底色 {brand['bg']} vs 主字 {brand['textPrimary']}），"
                     f"未静默篡改品牌色，建议人工确认加深/提亮主字至 {suggested}"
                 )
             if accent_cr < min_large:
                 warnings.append(
-                    f"[VI_CONTRAST_WARN] 二级 VI 强调色 {effective_palette['accent']} 与底色 {effective_palette['bg']} "
+                    f"[VI_CONTRAST_WARN] 二级 VI 强调色 {brand['accent']} 与底色 {brand['bg']} "
                     f"对比度 {accent_cr}:1 低于大标题 {min_large}:1 门槛，建议仅作非文字细线装饰或人工微调明度"
                 )
 
@@ -520,6 +523,7 @@ def route_style(brief_text: str, deck_type: str, style_override: str | None = No
         "basePresetId": base_preset["id"],
         "basePresetLabel": base_preset["label"],
         "reason": routing_reason,
+        "pptSkin": ppt_skin,
         "palette": effective_palette,
         "typography": effective_typo,
         "layoutStyle": base_preset["layoutStyle"],
@@ -2926,7 +2930,7 @@ def build_slides_for_deck(
         pkg_rows = [
             ["外盒与内衬槽", "[UNKNOWN]（待读 packaging-spec.json）", "规范要求出血 3.0mm", "[UNKNOWN]"],
             ["防氧化内衬", "[UNKNOWN]（易氧化材质须无硫内衬）", "禁含硫胶水", "[UNKNOWN]"],
-            ["印后与国标挂牌", "[UNKNOWN]（待核 GB 11887 / 16552）", "字高 >=2.2mm / 线宽 >=0.25mm", "[UNKNOWN]"],
+            ["印后与国标挂牌", "[UNKNOWN]（待核 GB 11887-2012/2026、GB 28480-2012/2026、GB/T 16552-2017）", "字高 >=2.2mm / 线宽 >=0.25mm", "[UNKNOWN]"],
         ]
 
     # Parse real competitors from BRIEF §2 or 01 stage summary (ZERO hardcoded 头部标杆 A)
@@ -3120,7 +3124,7 @@ def build_slides_for_deck(
             {"layoutType": "executive_summary", "kicker": "01 / NAMING & STORY", "title": "视觉哲学、中英文命名与系列释义", "bullets": _or_unknown(s5[:2] + s7[:2], "stage05.naming"), "notesSource": "05-vi-packaging.md", "provenance": _prov(src056, ["§5", "§7"])},
             {"layoutType": "vi_palette_board", "kicker": "02 / VI SYSTEM", "title": "系列专属色板系统与中英文字阶规范", "bullets": _or_unknown(s7[:3], "stage05.viSystem"), "notesSource": "COLLECTION_BRIEF §7", "provenance": _prov(src056, ["§7"])},
             {"layoutType": "comparison_table", "kicker": "03 / PACKAGING", "title": "包装公差、防氧化内衬与单套成本清单", "table": {"headers": ["组件", "结构公差与材质", "印后工艺门禁", "成本与实测状态"], "rows": pkg_rows}, "bullets": ["单套全配包装成本须回填 BOM 且占比 <=6%"], "notesSource": "packaging-spec.json", "provenance": _prov(src056, ["§7", "packaging-spec.json"])},
-            {"layoutType": "compliance_checklist", "kicker": "04 / GB COMPLIANCE", "title": "国标印记与挂牌合规核验", "checkStatus": domain_gates["gb_packaging"]["status"], "bullets": ["贵金属纯度印记与厂家代号符合 GB 11887", "主石规范名称与检测证书符合 GB/T 16552", "挂牌五要素实填清零未填占位"], "notesSource": "COLLECTION_BRIEF §7", "provenance": _prov(src056, ["§7"])},
+            {"layoutType": "compliance_checklist", "kicker": "04 / GB COMPLIANCE", "title": "国标印记与挂牌合规核验", "checkStatus": domain_gates["gb_packaging"]["status"], "bullets": ["贵金属纯度印记与厂家代号符合 GB 11887-2012（含第1号修改单；2027-11-01 换版 GB 11887-2026 预警）", "有害元素符合 GB 28480-2012（2027-04-01 换版 GB 28480-2026 预警），主石规范名称符合 GB/T 16552-2017", "挂牌五要素实填清零未填占位"], "notesSource": "COLLECTION_BRIEF §7", "provenance": _prov(src056, ["§7"])},
             {"layoutType": "three_column_pillars", "kicker": "05 / RETAIL DISPLAY", "title": "终端平柜、立柜分层与橱窗陈列方案", "bullets": ["平柜摆位：主推/辅助/促销分区动线与道具尺寸", "立柜分层：高/中/低视线层级与灯箱视觉配比", "橱窗模拟图：过 <=25% 比例门禁与人工终签"], "notesSource": "05-vi-packaging/display", "provenance": _prov(src056, ["§7"], tiers=["T07"])},
         ]
         raw_slides.extend([
@@ -3171,7 +3175,7 @@ def build_slides_for_deck(
         # 07VI包装终端（唯一归属：VI 色板字体 + 包装公差 + 国标印记 + 终端陈列）
         raw_slides.extend([
             {"layoutType": "vi_palette_board", "kicker": "CHAPTER 07 / 07VI包装终端", "title": "07VI包装终端：色板字阶与品牌识别", "bullets": _or_unknown(s7[:3], "ch07.vi"), "chapterCode": "07", "notesSource": "COLLECTION_BRIEF §7 + 05-vi-packaging.md", "provenance": _prov(src_all, ["§7"])},
-            {"layoutType": "comparison_table", "kicker": "CHAPTER 07 / PACKAGING & GB", "title": "07VI包装终端：包装公差、国标与陈列", "table": {"headers": ["组件", "结构公差与材质", "印后与国标门禁", "实测状态"], "rows": pkg_rows}, "bullets": ["涵盖平柜摆位/立柜分层/橱窗模拟与 GB 11887/16552 挂牌"], "chapterCode": "07", "notesSource": "packaging-spec.json + 05-vi-packaging/display", "provenance": _prov(src_all, ["§7", "packaging-spec.json"], tiers=["T07"])},
+            {"layoutType": "comparison_table", "kicker": "CHAPTER 07 / PACKAGING & GB", "title": "07VI包装终端：包装公差、国标与陈列", "table": {"headers": ["组件", "结构公差与材质", "印后与国标门禁", "实测状态"], "rows": pkg_rows}, "bullets": ["涵盖平柜摆位/立柜分层/橱窗模拟与 GB 11887-2012/2026、GB 28480-2012/2026、GB/T 16552-2017 挂牌"], "chapterCode": "07", "notesSource": "packaging-spec.json + 05-vi-packaging/display", "provenance": _prov(src_all, ["§7", "packaging-spec.json"], tiers=["T07"])},
         ])
         # 08上市推广（唯一归属：主叙事 + 广告法 0 禁词 + 新媒体排期 + PR 资料包）
         raw_slides.append(
@@ -3877,16 +3881,18 @@ def render_style_preview_html(plan: dict) -> str:
                 "main{position:absolute;left:108px;top:312px;width:948px}footer{font-size:24px;margin-left:108px}"
                 "</style><main>"+e(cover["title"])+"</main><footer>"+e(plan["filename"])+" · "+
                 e(str(plan["slideCount"]))+" · "+e(plan["edition"]["content"])+"</footer>"+charts)
+    from v2.editorial import palette,tokens
+    colors=palette(tokens()["colors"]["defaultSkin"])
     title = e(cover["kicker"].split(" · ")[0])
     meta = [e(str(v)) for v in cover.get("bullets", [])] + ["", ""]
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
-    body{{margin:0;width:1920px;height:1080px;position:relative;background:white;color:#181818;
+    body{{margin:0;width:1920px;height:1080px;position:relative;background:{colors['bg']};color:{colors['textPrimary']};
     font:20px/1.15 "Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:3px}}
     header,footer{{position:absolute;left:108px;right:108px;display:flex;justify-content:space-between}}
     header{{top:94px}}footer{{bottom:80px}}main{{position:absolute;top:50%;left:108px;width:1704px;text-align:center;transform:translateY(-50%)}}
     h1{{font-size:144px;line-height:1.05;letter-spacing:-2px;margin:0 0 40px}}
     h2{{font:500 40px/1.2 "PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:1px}}
-    p{{font-size:26px;letter-spacing:0;color:#666}}</style><body>
+    p{{font-size:26px;letter-spacing:0;color:{colors['textSecondary']}}}</style><body>
     <header><span>{meta[0]}</span><span>{meta[1]}</span></header>
     <main><h1>{title}</h1><h2>{e(cover['title'])}</h2><p>{e(cover.get('subtitle',''))}</p></main>
     <footer><span>COLLECTION</span><span>01</span></footer>{'<section style="padding-top:1080px">'+charts+'</section>' if charts else ''}</body></html>"""
@@ -4314,15 +4320,16 @@ def main() -> int:
     upstream_files.extend(visual_files)
     edition_info={}
     if args.edition:
-        from v2.editorial import BRIEF,TRUTH,TOKENS,compile_pair,chart_map,palette
+        from v2.editorial import BRIEF,TRUTH,TOKENS,compile_pair,chart_map,palette,editorial_version
         if canonical_deck!="master-proposal" or args.mode!="final":
             parser.error("双版只用于 06 终稿")
         try:
             version=compile_pair(project_root,visual,source_sku_order,chart_map(project_root))[args.edition]
             upstream_files.extend([project_root/BRIEF,project_root/TRUTH,TOKENS])
             slides=version["slides"]
+            style_info["pptSkin"]=slides[0]["editorial"]["skin"]
             style_info["palette"]=palette(slides[0]["editorial"]["skin"])
-            style_info["layoutStyle"]=dict(presentation="swiss",editorial="0.1.0",imageBorderOnLight=False)
+            style_info["layoutStyle"]=dict(presentation="swiss",editorial=editorial_version(),imageBorderOnLight=False)
             edition_info=dict(edition=version["binding"],editionReview=version["summary"],
                               filename="06-"+args.edition+".pptx")
             errors.extend(_scan_final_visible_fields(slides,meta))

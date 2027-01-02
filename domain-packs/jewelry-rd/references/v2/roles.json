@@ -1,0 +1,34 @@
+{
+  "schemaVersion": "1.0.0",
+  "canonicalWriter": "coordinator",
+  "roles": {
+    "coordinator": {
+      "labelZh": "总控",
+      "labelEn": "Coordinator",
+      "canWriteTruth": true,
+      "canApproveOwnWork": false,
+      "scope": "L0 范围定界、单写 truth/HANDOFF/BRIEF、汇总差异与终签路由"
+    },
+    "visual": {
+      "labelZh": "视觉",
+      "labelEn": "Visual",
+      "canWriteTruth": false,
+      "canApproveOwnWork": false,
+      "scope": "C/E/F 审美、VI-SI、摄影配搭、融合效果图与 07 版式"
+    },
+    "modeling": {
+      "labelZh": "建模",
+      "labelEn": "Modeling",
+      "canWriteTruth": false,
+      "canApproveOwnWork": false,
+      "scope": "D 工程结构、白模、CAD 几何、STL 与 3D 展示视频"
+    },
+    "promotion": {
+      "labelZh": "宣发",
+      "labelEn": "Promotion",
+      "canWriteTruth": false,
+      "canApproveOwnWork": false,
+      "scope": "A/B/G 市场调研、商品经营、合规文案与 GTM 推广"
+    }
+  }
+}

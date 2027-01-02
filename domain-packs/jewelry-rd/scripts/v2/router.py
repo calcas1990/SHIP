@@ -10,7 +10,7 @@ EXT = {"channel":["B01","B03","B05","B07"], "store":["B02","B03","E05","E06","E0
 TRIGGERS = {"channel":"渠道分级|渠道能级|柜位判级|渠道诊断|分档配货|CT-M[1-4]",
             "store":"整店|六本账|六区试排|三张地图|换款联动|跨柜",
             "display":"按货配托|道具选配|换季|五主题|陈列方案",
-            "film":"九镜|商业片|广告片|30秒.*横版|F06进阶","strategy":"战略|品牌全景|三梯队|SWOT|BMC|商业模式画布|竞品矩阵|消费者旅程|品牌自诊",
+            "film":"九镜|商业片|广告片|30秒.*(?:横版|广告|视频)|F06进阶","strategy":"战略|品牌全景|三梯队|SWOT|BMC|商业模式画布|竞品矩阵|消费者旅程|品牌自诊",
             "quadrant":"四象限|定位图","deck":"XDeck|出册|汇报册|PPT|制稿|deck:0[1-6]",
             "anchor":"审美锚|剪影盲测","standards":"国标|GB ?(?:28480|11887)"}
 PACKAGES = {"full":"全案|全流程","odm":"ODM|工厂提案","quick":"快反测款|电商测款","photo":"单品棚拍","prototype":"极速打样起版","pitch":"前期比稿提案","shoot":"已有方案出大片"}
@@ -45,6 +45,8 @@ def match(text, idx):
             return [],[primary]
     if "store" in ext and "display" in ext:
         ext.remove("display")
+    if not hits and not ext and re.search("壁柜|平柜|立柜|陈列|包装盒|手提袋",text) and re.search("效果图|场景图|摄影图",text):
+        return ["F05"],[]
     if not hits and not ext:
         exact=[k for k,v in idx.items() if v["title"].casefold() in text.casefold()]
         if exact and not re.search("竞品|竞对|上身图|佩戴图|穿链|白底|微距",text):
@@ -58,6 +60,12 @@ def match(text, idx):
             hits=[k for k in hits if k not in ("G03","G02","G04") or re.search("写|稿|文案",text)]
         if "G05" in hits and "G01" in hits and "卖点" not in text:
             hits.remove("G01")
+    if not hits and not ext:
+        for pattern,key in (("手部|服饰|上身|佩戴","F02"),("包装盒|手提袋|壁柜|平柜|立柜|陈列效果","F05"),
+                            ("现实静物|场景静物|实景","F03"),("极简渐变|纯产品棚图","F01"),("转台|结构拆解视频|产品展示视频","F06")):
+            if re.search(pattern,text):
+                hits.append(key)
+                break
     return hits,ext
 
 
@@ -173,7 +181,17 @@ def route(x):
         edges["B01"]+=["B04","B05","B06"]
     missing={k:[p for p in parents if p not in selected] for k,parents in edges.items()}
     order=topo({k:[p for p in parents if p in selected] for k,parents in edges.items()})
-    return dict(state="rescope" if removed and (opts or explicit or ext) else "plan",cards=order,
+    production={}
+    for k in order:
+        if k in ("F02","F03","F05","E02","E05","E06","E07","E08"):
+            production[k]="效果图仅摄影级 AI + 同款同版 3D 1:1 锚定与光影融合"
+        elif k in ("D08","D09","F01","F04"):
+            production[k]="Blender 仅工程、纯产品极简渐变或透明正交锚点"
+        elif k=="F06":
+            production[k]="产品或结构视频，成片必交 BGM 和动作拟音"
+    if re.search("纯3[Dd]|纯三维|只用[Bb]lender",text) and set(order)&{"F02","F03","F05"}:
+        need(False,"场景与佩戴禁止纯三维，请改用摄影级 AI 与同版 3D 锚点")
+    return dict(production=production,state="rescope" if removed and (opts or explicit or ext) else "plan",cards=order,
                 scenario="首店VI-SI" if "storeVI" in ext else "整店货盘与陈列" if "store" in ext else "单系列新品研发",
                 editions=["short","full"] if "06" in books else [],legacyMapping=mapping,
                 excluded=sorted(set(excluded)),removed=removed,extensions=ext,books=sorted(set(books)),
@@ -189,7 +207,7 @@ def load_card(x):
         row=lookup(risk)
         need(key=="XDeck" if row["owner"]=="XDeck" else key in data("index") and key[0] in row["owner"],"非本风险责任卡")
         return dict(L0=key,L1=(ROOT/"references/v2/production.md").read_text() if key=="XDeck" else load_card({"card":key})["L1"],
-                    L2=row["inspect"],L3=row,stop="同错两轮，转算算" if x.get("failures",0)>=2 else False)
+                    L2=row["inspect"],L3=row,stop="同错两轮，交总控（coordinator）复核" if x.get("failures",0)>=2 else False)
     if risk.startswith(("VI-","VIS-","XDECK-")) or risk=="craft-03":
         if risk=="craft-03":
             need(key in data("index") and key[0] in "BCDF","工艺仅供 B/C/D/F 按需调用")
@@ -198,7 +216,7 @@ def load_card(x):
         allowed={"VI01":"E","VI02":"F","XDeck":"X"}
         need(key=="XDeck" if row["domain"]=="XDeck" else key in data("index") and key[0]==allowed[row["domain"]],"风险不属于该卡")
         return dict(L0=key,L1=(ROOT/"references/v2/visual.md").read_text() if key=="XDeck" else load_card({"card":key})["L1"],
-                    L2=row["inspect"],L3=row,stop="同错两轮，转算算" if x.get("failures",0)>=2 else False)
+                    L2=row["inspect"],L3=row,stop="同错两轮，交总控（coordinator）复核" if x.get("failures",0)>=2 else False)
     item=data("index")[key]
     result={"L0":item,"L1":(ROOT/"cards"/(key+".md")).read_text()}
     if x.get("risk") or x.get("failed"):
@@ -216,7 +234,7 @@ def load_card(x):
         result["L3"]=(exact or sorted(pool,key=lambda r:len(set(risk)&set(r["reject"])),reverse=True))[0]
         result["reason"]=risk or "验货失败"
     if x.get("failures",0)>=2:
-        result["stop"]="同错两轮，转算算"
+        result["stop"]="同错两轮，交总控（coordinator）复核"
     return result
 
 

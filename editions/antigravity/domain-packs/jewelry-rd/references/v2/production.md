@@ -12,7 +12,7 @@
 | gtm06 | G01、G05、G07、G10 | gtm.json，MKT-01 至 36 |
 | layout07 | XDeck | tokens.json 与 layout.json，LAY-01 至 24，配图仍归 XDECK-01 |
 
-findings 每项交 id、observation、proof。复核从实际凭据定位观察，按 reject 和 repair 返给责任卡。禁止跨域借用。连续两轮同错转算算。自动检查只回答已测量的项，未提供检查结果不能当成合格。
+findings 每项交 id、observation、proof。复核从实际凭据定位观察，按 reject 和 repair 返给责任卡。禁止跨域借用。连续两轮同错转总控。自动检查只回答已测量的项，未提供检查结果不能当成合格。
 
 ## 工艺
 
@@ -37,7 +37,7 @@ M.samples 给 location、instrument、unit、values、aggregation 和 u。上下
 
 先核对目标机激活字体。fontSet 默认 D，用 Noto Sans CJK SC 和 JetBrains Mono。macOS 可在首版前明确选 D-macOS，用 PingFang SC 和 Menlo。换字族重签两版，逐页回读字族、数值列右齐并重渲，不接受替换字体造成的页哈希漂移。
 
-1. 冻结 control/truth.json 和 visual-inventory.json，在 07-deck/editorial.json 提交 truthHash、revision、projectId、tenantId、skin、assets、figures、claims 与 short、full 页序。两版同一批已核图槽。每页给 master、chapter、group、basis、title，按母版交 body、table、chart 或 photos。每张图交 asset 和 protect 像素框。封面、行动页可以无图。
+1. 冻结 control/truth.json 和 visual-inventory.json，在 07-deck/editorial.json 提交 truthHash、revision、projectId、tenantId、可选 skin、assets、figures、claims 与 short、full 页序。两版同一批已核图槽。每页给 master、chapter、group、basis、title，按母版交 body、table、chart 或 photos。每张图交 asset 和 protect 像素框。封面、行动页可以无图。
 2. claims 以 basis 为键绑定页内容摘要和受众。用花括号引用 skuCount、weight、price、margin、engineeringMaturity。数值从逐款同版事实反算，不直填。完整版保留九章及 A–G 依据。外发另核可见主张、提取权、图片和备注。不同受众不可混用授权。
 3. layout07 先传 skuIds、audience。独立裁剪试算传 operation 为 crop 及 source、box、focus、protect。实际嵌入只用上游已签画幅，图不合先回填，禁止绕过 XDECK-01。W 和 W_core 分报，留白过高或文字连播转人工复看。
 4. 原 06 计划以 --edition short 和 --edition full 分别调用。项目下一层 review-short 与 review-full 分放计划、预览锁、独立终签和 QA。两份成品与 01–05 同放汇报出口，六册七件。每版复验素材、输入、正文、预览及签据。构建后重新查图页、原生表图、字号与网格，执行强制 L2。任一版换图、真值更新或授权撤销，双版退回重建重签。
@@ -47,4 +47,6 @@ M.samples 给 location、instrument、unit、values、aggregation 和 u。上下
 - 走独立复核时在任务外层置 inspection 为 true。用 --vault 指向项目之外的复核区，--pin 传独立固定的 production-review.json 摘要。签据含同一身份、author、reviewer、at、validTo、domain、job 和 work，后两项为输入与待审结果的规范摘要。records 按逐条 reject 正文的规范摘要索引，逐项交 area、observation、proof、occurrences。缺证、换件、错域或非零触发均退回。通过只表明复核记录完整。
 - CAD 按 recordsJSON 输出可用 Draft 2020-12 验证的数值记录，计算过程用定点数。人工分件证据由独立的 cad-review.json 钉扎，键是现场签据摘要，值为 H 项责任岗位。分件证据须绑定 STL、剖面账、配置、版本和阶段。交叉相交检测不代替近切、支撑、排液、石位及夹具实物复核。
 - 06 两版文件名分别为 06-short.pptx、06-full.pptx。预算见 tokens.json。M03 用事先签过的 16:9 实件，须避让标题并通过实际对比检查。母版数字区须引事实字段，逐款表保留 SKU 原次序。图表只取既有经核来源。
-- 终签各附 layoutReview，以版别绑定的规范摘要为 binding。author 与 reviewer 分离。records 按 ruleIndex 的 key 交 page、observation、proof 和 occurrences。每版 QA 的 editionReady 只表示单件到齐。算算按同一范围核准两件并复验，任一项变化重签两版。对外用途填 external 和 externalAudience，逐页重审，父件权限须含 distribute，不复用内部发布单。
+- 终签各附 layoutReview，以版别绑定的规范摘要为 binding。author 与 reviewer 分离。records 按 ruleIndex 的 key 交 page、observation、proof 和 occurrences。每版 QA 的 editionReady 只表示单件到齐。总控按同一范围核准两件并复验，任一项变化重签两版。对外用途填 external 和 externalAudience，逐页重审，父件权限须含 distribute，不复用内部发布单。
+
+PPT 默认黑白极简高奢画册，纯白或纯黑画布、高对比字、极细线、高留白。06 双版共读 07-deck/editorial.json 的 skin，未填用 tokens.json 的 mono，显式可选 ivory、obsidian、gallery。实物包装与陈列道具色只作内容参考，禁止反向覆盖画布、文字和表头。

@@ -1,21 +1,21 @@
-# SHIP V1.0 可选领域扩展包 · `macos-swift`（Apple 原生桌面工程）
+# SHIP 可选领域扩展包 · `macos-swift`（Apple 原生桌面工程）
 
 本领域包与 [SHIP 通用内核](../../skills/ship/SKILL.md) 完全解耦：**仅当目标业务工程为 macOS（Swift / SwiftUI / AppKit / 内嵌原生扩展）项目时，按当前所处阶段按需读取对应小节**；Web、后端、跨平台脚本与非 Apple 平台工程无需加载。
 
 ## 1. 按阶段挂载速查
 
-| 阶段 | 需加载的领域约束小节 | 配套确定性工具 |
+| 阶段 | 需加载的领域约束小节 | 配套确定性工具 / 可选增强技能 |
 |---|---|---|
-| `06-ux` / `11-polish` | 第 2 节：UI 三段门禁、Apple 技能硬联动与 Liquid Glass 降级规范 | `personal-design-taste` + `ui-refinement` + `apple-design` + `macos-craft-auditor`（涉玻璃再加 `apple-liquid-glass`） |
+| `06-ux` / `11-polish` | 第 2 节：UI 三段门禁与 Liquid Glass 降级规范 | 内置 `ui-gate.md`（100% 自足）；可选外部视觉/审计技能按需增强 |
 | `07-architecture` / `10-debug` | 第 3 节：高危底层系统边界 `/tmp` 离线探针清单 | `ship-builder` `/tmp` 独立 PoC 沙箱 |
 | `09-build` / `14-package` / `15-seal` | 第 4 节：纯 `arm64` 零硬链构建与无损 DMG 交付要点 | `python3 ../../scripts/ship_dmg_verify.py --help` |
 
-## 2. Apple 原生 UI 三段门禁、技能硬联动与 Liquid Glass 降级规范（`06-ux` / `09-build` / `11-polish`）
+## 2. Apple 原生 UI 三段门禁与 Liquid Glass 降级规范（`06-ux` / `09-build` / `11-polish`）
 
-0. **UI 三段门禁与本机技能硬联动（同步 `skills/ship/references/ui-gate.md`）**：
+0. **UI 三段门禁（同步 `skills/ship/references/ui-gate.md`，内置规范 100% 自足）**：
    - ① `09-build` 先用原生极简占位界面跑通核心逻辑与数据流，核心未通前冻结样式美化；
-   - ② 进 UI 前必读 `personal-design-taste` 输出 **1 页视觉定调卡**，等用户拍板后再改界面；
-   - ③ `11-polish` 必调 `personal-design-taste` + `ui-refinement`，并叠加 `apple-design` + `macos-craft-auditor`（涉及 Liquid Glass / 透明折射层时再叠加 `apple-liquid-glass`）；本机未安装上述可选外部技能时按 `ui-gate.md` 内置三段门禁与自检清单执行；
+   - ② 进 UI 前输出 **1 页视觉定调卡**（若本机装有可选设计基线技能如 `personal-design-taste` 可按需读取参考），等用户拍板后再改界面；
+   - ③ `11-polish` 按 `ui-gate.md` 内置真机/运行态视觉自检清单逐项验收（若本机已安装可选外部增强技能如 `ui-refinement` / `apple-design` / `macos-craft-auditor` / `apple-liquid-glass`，可按需联动增强，未安装不影响完整闭环）；
    - ④ 真机/运行态必查：明暗主题切换一致、最小窗口无截断重叠、空态/加载态/报错态完整、严禁原始 JSON 或机器日志裸露到界面；**最终视觉验收权归用户，AI 不得单方面宣称视觉通过**。
 
 1. **高留白与静默健康（Silent Healthy）基调**：界面优先服务内容焦点，正常运行时状态克制不打扰；严禁堆砌伪玻璃颗粒噪点、高饱和霓虹渐变或无功能意义的发光装饰。
@@ -37,7 +37,7 @@
 2. **系统网络 / 代理隧道回退护栏**：验证空配置、异常退出或信号中断时的系统网络/DNS 自愈回退，以及跨线程全局锁偏序（严防死锁或导致宿主机断网）。
 3. **TCC 隐私权限与签名哈希（CDHash）稳定性**：实测开发重编与正式签名策略对录屏、辅助功能、文件系统等 TCC 权限持久性的影响，并设计权限被拒或失效时的无崩溃恢复引导。
 4. **菜单栏（`NSStatusItem`）与全局热键边界**：实测刘海屏与小分辨率屏幕下的菜单栏安全宽度上限及折叠兜底；全局快捷键须具备冲突检测与防抢占状态机，后台闲置时按需挂起事件监听（目标闲置 `0.0% CPU`）。
-5. **云盘同步目录存储安全**：当工作数据可能位于 iCloud Drive 等云同步目录时，**严禁多端并发直写 SQLite WAL 数据库**（应采用原子文件包替换，或将活跃数据库置于本地专用沙箱目录并做增量文件导出）。
+5. **云同步目录存储安全**：当工作数据可能位于通用云同步目录（如系统云盘、网盘或第三方同步文件夹）时，**严禁多端并发直写 SQLite WAL 数据库**（应采用原子文件包替换，或将活跃数据库置于本地专用沙箱目录并做增量文件导出）。
 
 ## 4. 纯 `arm64` 构建与无损 DMG 交付要点（`09-build` / `14-package` / `15-seal`）
 
@@ -49,7 +49,7 @@
    - Release 编译开启路径前缀映射（C/ObjC `-ffile-prefix-map` / `-fdebug-prefix-map`，Swift `-file-prefix-map`），确保成品二进制与包内资源 **0 处宿主机用户主目录绝对路径残留**。
 3. **无损 DMG 访达红线与黑盒体检闭环**：
    - **制作与校验 `.dmg` 全程严禁修改或删除宿主机 `com.apple.finder` 下的 `ShowPathbar` 与 `ShowStatusBar` 偏好设置**；须在双栏开启状态下保证窗口背景与图标零裁切，只读挂载校验后立即卸载并确认 `/Volumes` 零挂载点残留；
-   - 封板前黑盒调用 [ship_dmg_verify.py](../../scripts/ship_dmg_verify.py) 完成全自动只读体检（未经当次外发授权严禁调用 `notarytool` 上传公证）：
+   - 封板前黑盒调用 `scripts/ship_dmg_verify.py` 完成全自动只读体检（未经当次外发授权严禁调用 `notarytool` 上传公证）：
 ```sh
 python3 scripts/ship_dmg_verify.py --help
 python3 scripts/ship_dmg_verify.py --save-finder-baseline /tmp/ship-finder-pre.json

@@ -9,7 +9,7 @@ description: "SHIP jewelry-rd 横向技能 07：基于 COLLECTION_BRIEF.md、6 �
 - `01-市场洞察与研发立项方案.pptx`（`market-research`）｜`02-系列商品规划与商业可行性方案.pptx`（`product-planning`）｜`03-系列创意与产品设计方案.pptx`（`product-design`，按真实产品家族展开）｜`04-产品工程与起版评审方案.pptx`（`3d-prototyping`，兼容 `design-3d-proposal`，支持 `V1` 起版前/`V2` 样品回版双态 + 7 级工程成熟度）｜`05-品牌体验与上市推广方案.pptx`（`vi-packaging-marketing`，兼容 `packaging-marketing`/`collection-vi`）｜`06-系列研发与商业上市总方案.pptx`（`master-proposal`，九章唯一归属去重 + 10 类过程噪音剔除）。
 
 ## 触发边界与防误触发隔离
-- **正向触发**：上述 6 类珠宝研发正式汇报 PPT、两级自动选版与 §7 VI 覆盖、10 级素材真实性分级与 3 种出片状态（`内部评审版 / 正式提案版 / 最终批准版`）、珠宝 PPT 原生表格与防溢出/广告法 QA。
+- **正向触发**：上述 6 类珠宝研发正式汇报 PPT、两级自动选版与 §7 VI 资料核对、10 级素材真实性分级与 3 种出片状态（`内部评审版 / 正式提案版 / 最终批准版`）、珠宝 PPT 原生表格与防溢出/广告法 QA。
 - **负向排除**：软件架构汇报、SaaS BP/融资路演、代码评审/迭代复盘、教学课件与非珠宝通用汇报；带复杂动效的网页演示文稿。
 - **决策前置（与 Step 2 零重复衔接）**：运行 `jewelry_deck_plan.py` 前先按 [decision-checkpoints.md](../../references/decision-checkpoints.md) §07 锁定汇报类型、模式（`--mode draft/final`）与风格路由（已全给或授权直通则 Fast-Pass 回显），Step 2 仅专注 `deck-outline.md` 与 `style-preview.html` 锁版。
 - **本机技能分工**：`jewelry-vi-workflow` 管 VI 批量应用图与双语画册；`ppt-master` 管非珠宝通用 PPT 与 Beautify；`frontend-slides` 管网页演示；本技能严格交付原生可编辑 `.pptx`。
@@ -35,6 +35,8 @@ python3 -B scripts/jewelry_deck_plan.py --help
 python3 -B scripts/jewelry_pptx_build.py --check-env --json
 python3 -B scripts/jewelry_deck_qa.py --help
 ```
-- 过程文件落盘 `07-deck/`，审定终版 6 份 `.pptx` 归集至 `DELIVERABLES/01-全套汇报PPT/` 并经 `jewelry_media_audit.py --formal-deliverables` 核验；交摘要由算算登记至 [HANDOFF.md](../../templates/HANDOFF.md)。
+- 过程文件落盘 `07-deck/`，审定终版 6 份 `.pptx` 归集至 `DELIVERABLES/01-全套汇报PPT/` 并经 `jewelry_media_audit.py --formal-deliverables` 核验；交摘要由总控登记至 [HANDOFF.md](../../templates/HANDOFF.md)。
 
 [XDECK-01 配图回填](../../references/v2/visual.md) 覆盖六册。骨架须留槽名与责任人，终稿从上游对象重算图槽。换版、撤权、少图、低清或图片未上页时退供稿，重签五锁并重跑构建、L1、L2 和交付复验。
+
+PPT 默认黑白极简高奢画册，纯白或纯黑画布、高对比字、极细线、高留白。06 双版共读 07-deck/editorial.json 的 skin，未填用 tokens.json 的 mono，显式可选 ivory、obsidian、gallery。实物包装与陈列道具色只作内容参考，禁止反向覆盖画布、文字和表头。

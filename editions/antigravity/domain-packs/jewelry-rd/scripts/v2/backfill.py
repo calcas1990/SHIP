@@ -233,6 +233,14 @@ def contract(root,book,order=(),revoked=(),draft=False,audience=None):
                 if link==asset_id:
                     need(a["role"]==role and a["tier"] in TIERS[kind] and a["privateOriginal"] is False,"图槽用途或素材等级错误")
                     limits=[m["spec"][book][role],obj["limits"][role]]
+                    from .visual import delivery_pixels,fusion
+                    delivery_pixels(raw,file.name)
+                    if role=="scene" and kind in ("photo","prop","vi","product"):
+                        ctx=dict(tenantId=m["tenantId"],projectId=m["projectId"],object=sku,rev=m["revision"])
+                        purpose="display" if kind in ("prop","vi") else a.get("sceneType","scene")
+                        need(purpose in ("wearing","display","scene"),"未知场景")
+                        fusion(root,ctx,a["fusion"],raw,purpose)
+                        paths.extend(member(root,a["fusion"][k]["path"]) for k in ("model","anchor","plate"))
                     stats=measure(raw,limits)
                     feature=required(a["feature"],"landmark sourceBox targetBox")
                     need(feature["sourceBox"][2:]==feature["targetBox"][2:],"锁定图层被拉伸")

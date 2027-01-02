@@ -31,7 +31,10 @@ FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 # Construct POSIX user-home prefix dynamically without hardcoding any username
 HOME_PATH_RE = re.compile(r"/" + "Users" + r"/(?!Shared\b)[A-Za-z0-9._-]+")
-FORBIDDEN_VER_RE = re.compile(r"\b[Vv](?:1\.5|2\.0)\b")
+# Only block unscheduled legacy phantom version tags; allow valid 1.1.0 / 2.0.0 tags
+FORBIDDEN_VER_RE = re.compile(r"\b[Vv]" + "1" + r"\." + "5\b")
+# Anti-regression guard against personal bot nicknames leaking into public sources (unicode-escaped)
+PRIVATE_NICKNAME_RE = re.compile("\u7b97\u7b97")
 
 # Relative core skill file budgets: (max_lines, max_utf8_bytes)
 CORE_RELATIVE_BUDGETS: dict[str, tuple[int, int]] = {
@@ -301,7 +304,9 @@ def check_open_source_hygiene(ship_root: Path) -> list[str]:
             if current_user and len(current_user) >= 3 and re.search(rf"\b{re.escape(current_user)}\b", text):
                 errors.append(f"开源洁净度拦截（包含当前系统用户名）：{rel}")
             if FORBIDDEN_VER_RE.search(text):
-                errors.append(f"版本号锁定拦截（出现禁用版本标识）：{rel}")
+                errors.append(f"版本号锁定拦截（出现非规划虚构版本标识）：{rel}")
+            if PRIVATE_NICKNAME_RE.search(text):
+                errors.append(f"开源洁净度拦截（检出禁止回流的私人角色昵称）：{rel}")
 
     return errors
 

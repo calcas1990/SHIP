@@ -41,3 +41,15 @@
 1. **Phase 1 · 3 关键帧 + 低采预览锁版**：先运行 `blender_video_reel.py --emit-blender-snippet --tier preview --keyframes-only`，输出自动隔离至 `<out_dir>/preview/keyframes/`（`0.0s`/`7.5s`/`15.0s` 三关键帧），且主构图包围盒合并 `COL_METAL_CAST + COL_FILIGREE_DECOR + COL_GEMS + 可见 COL_FINDINGS`，黑卡吸光旗板设 `visible_camera = False` 防环绕入镜穿帮。
 2. 复核场景、参数、关键帧和低采签名后切 `--tier final` 输出至独立目录 `<out_dir>/final/frame_%04d.png`，执行 `blender_video_reel.py --assemble-mp4`（合片前硬禁混入 `kf_*.png`、强制帧号自 `1` 连续无缺帧且非空、默认拒绝覆盖既有 `.mp4` 须传 `--overwrite`），再经 `jewelry_media_audit.py --video` 复核规格后归档。
 3. **工程纪律延续**：遵循 [blender-mcp-discipline.md](blender-mcp-discipline.md)，严禁调用 `orphans_purge()`，严禁留存 `.blend1`；仅静图项目设 `videoRequired=false` 可跳过 360° 视频。
+
+## 成片声音工单
+
+--intermediate 只输出无声中间件。正式合片另给 --sound 工单，置于输出目录，保留预览签版。每片独立交 48 kHz 同起点等长分轨，含淡入、淡出和增益，按原增益相加。禁止喧闹电音。工单含 tenantId、projectId、object、rev，另填以下字段。
+
+```json
+{"style":"minimal-instrumental","voice":false,"script":"","tone":"低沉温润","stems":{"bgm":{},"foley":{}},"cues":[{"frame":25,"action":"扣头接触","kind":"metal"},{"frame":50,"action":"闭合止动","kind":"damping"}]}
+```
+
+style 另可选 eastern-instrumental。voice 开启须补 stems.voice 与干净口播稿，禁混入导演提示。每轨为同版 read/sync/adapt/distribute 授权件，license 指向独立 read 证据，内含 holder、role、source 分轨摘要及 rights。九镜保留原权利链，sources.sound 对应工单，master、effects 对应 bgm、foley，旁白另绑定 voice。无乐预演显式 intermediate=true。
+
+正式片长 durationSec 默认为 15，九镜填 30。真源 spec.sound 指向纳入 inputRefs 的声音单，分轨和授权件也须逐件入锁。回执 master 绑定 MP4 摘要。单片核验读同名 .audio.json，正式交付转存 control/audio/成片摘要.json，授权路径随单相对定位，签版项填 audioHash。零基动作帧逐点对齐 ±50 ms，实测整片 −30 至 −12 LUFS，真峰不高于 −1 dBTP，短留白可保留。报告回填实测响度、峰值、动作帧与旁白开关。缺工具、无轨、明显中断、削波、分轨与混音不符均退回。人工逐镜复听动作、配器、旁白与授权范围。

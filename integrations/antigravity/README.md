@@ -1,12 +1,11 @@
-# SHIP 1.0.0 · Antigravity 原生插件与工作区接入指南
+# SHIP 1.1.0 (Release v2.0.0) · Antigravity 原生插件与工作区接入指南
 
 本开源包同时支持 Google Antigravity 的 **全局插件（Plugin Bundle）** 与 **工作区级（Workspace `.agents/`）** 两种零配置接入方式。
 
 ## 方式 A：作为 Antigravity 原生插件安装（推荐，跨项目复用）
 
 ```sh
-mkdir -p ~/.gemini/config/plugins
-cp -R /path/to/ship ~/.gemini/config/plugins/ship
+python3 install.py --host antigravity
 ```
 
 包根目录已内置合法的 [`plugin.json`](../../plugin.json)、[`skills/ship/SKILL.md`](../../skills/ship/SKILL.md)、3 个正交子代理（`agents/ship-{auditor,builder,researcher}.md`）与 [`hooks.json`](../../hooks.json)。

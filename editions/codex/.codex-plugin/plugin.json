@@ -1,7 +1,7 @@
 {
   "name": "ship",
-  "version": "1.0.0",
-  "description": "SHIP 1.0.0 native Codex edition: 18-stage workflow, 3 orthogonal TOML subagents, and L0 safety hooks.",
+  "version": "1.1.0",
+  "description": "SHIP 1.1.0 core (release v2.0.0) native Codex edition: 18-stage workflow, Project Lock, 3 orthogonal TOML subagents, and L0 safety hooks.",
   "author": {
     "name": "calcas1990"
   },

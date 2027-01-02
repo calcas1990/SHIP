@@ -1,36 +1,75 @@
 """独交卡的领域读数。自动检查与人工签核分开，禁止从模拟推定实测。"""
 import datetime
+import json
 from collections import Counter
 from decimal import Decimal as D
 from itertools import product
 from statistics import median
-from .common import axis, count, data, digest, distinct, evidence, need, number, positive, required, UNKNOWN
+from .common import ROOT, axis, count, data, digest, distinct, evidence, need, number, positive, read, required, UNKNOWN
 from .strategy import finance
 from .store import display
 
+STANDARDS_REGISTRY = ROOT / "references/standards-registry.json"
+
+
+def load_standards_registry():
+    return json.loads(read(STANDARDS_REGISTRY))
+
 
 def standards(x):
-    date=datetime.date.fromisoformat(x["saleDate"])
-    need(x["category"] in ("jewelry","precious"),"须核适用范围")
-    out=[]
-    for key,start,source in (("28480","2027-04-01","387E12FAADAE9C1373F1999FDF0BF4D5"),
-                             ("11887","2027-11-01","812A100BF0A810F62BBD3287065CABF3")):
-        if key=="11887" and x["category"]!="precious":
+    date = datetime.date.fromisoformat(x["saleDate"])
+    need(x["category"] in ("jewelry", "precious"), "须核适用范围")
+    reg = load_standards_registry()
+    by_id = {s["id"]: s for s in reg["standards"]}
+    out = []
+    for key in ("28480", "11887"):
+        sw_cfg = reg["mandatorySwitches"][key]
+        if x["category"] not in sw_cfg["appliesToCategories"]:
             continue
-        switch=datetime.date.fromisoformat(start)
-        cutoff=switch.replace(year=switch.year+1)
-        batch=datetime.date.fromisoformat(x.get("batchDate",x["saleDate"]))
-        need(batch<=date,"生产或进口日期晚于适用日")
-        transition=batch<switch<=date<cutoff
-        live=date>=switch and not transition
-        version="GB "+key+("-2026" if live else "-2012")
-        chosen=x.get("versions",{}).get(key)
-        need(not chosen or chosen==version,"G07 标准版本与适用日冲突 "+version)
-        out.append(dict(version=version,effective=start,oldBatchCutoff=cutoff.isoformat(),
-                        status="过渡期，核生产或进口批次" if transition else "已实施" if live else "实施前预警",
-                        amendment="含第1号修改单" if not live and key=="11887" else None,
-                        source="https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno="+source))
-    return dict(standards=out,warning="逐产品核地域、适用范围、实施过渡与检测依据。日期提示不构成合格结论。")
+        old_std = by_id[sw_cfg["oldId"]]
+        new_std = by_id[sw_cfg["newId"]]
+        start = new_std["effectiveDate"]
+        switch = datetime.date.fromisoformat(start)
+        cutoff_str = new_std.get("legacyStockSellUntil")
+        batch = datetime.date.fromisoformat(x.get("batchDate", x["saleDate"]))
+        need(batch <= date, "生产或进口日期晚于适用日")
+        if cutoff_str:
+            cutoff = datetime.date.fromisoformat(cutoff_str)
+            transition = batch < switch <= date < cutoff
+        else:
+            transition = False
+        live = date >= switch and not transition
+        version = new_std["code"] if live else old_std["code"]
+        chosen = x.get("versions", {}).get(key)
+        need(not chosen or chosen == version, "G07 标准版本与适用日冲突 " + version)
+        if transition:
+            status_text = f"过渡期，{start} 前合规库存可售至 {cutoff_str}"
+        elif live:
+            status_text = "已实施"
+        else:
+            status_text = "实施前预警"
+        amendment = None
+        if not live and old_std.get("amendments"):
+            amendment = old_std["amendments"][0].get("label")
+        entry = dict(
+            version=version,
+            effective=start,
+            oldBatchCutoff=cutoff_str,
+            status=status_text,
+            amendment=amendment,
+            upcomingVersion=None if live else new_std["code"],
+            source=new_std["officialSource"],
+        )
+        if not cutoff_str and live and batch < switch:
+            entry["transitionNote"] = (
+                f"{new_std['code']} 未公告实施后旧库存销售宽限期，旧批次须按届时监管细则与检测机构确认"
+            )
+        out.append(entry)
+    return dict(
+        standards=out,
+        registryVersion=reg["schemaVersion"],
+        warning="逐产品核地域、适用范围、实施过渡与检测依据。日期提示不构成合格结论。",
+    )
 
 
 def anchor(x):
@@ -164,6 +203,7 @@ def engineering(k,x):
         need(all(positive(r["maxHeat"])>=number(x["heat"]) and positive(r["seat"])>=positive(r["size"]) for r in x["stones"]),"石位或热史")
         return dict(ct=sum(positive(r["ct"])*count(r["quantity"],1) for r in x["stones"]))
     if k in ("D08","D09"):
+        need(x.get("renderScope","engineering") in ("engineering","transparent-anchor","orthographic","product-gradient","product-video","exploded-video"),"非产品渲染")
         need(x["solver"] and not count(x["openEdges"]) and not count(x["overlap"]),"白模开口或交叠")
         predicted=sum(positive(r["volume"])*positive(r["density"])/1000 for r in x["parts"])
         gap=abs(predicted-positive(x["weighed"]))/positive(x["weighed"])
@@ -287,6 +327,11 @@ def run(key,job,root,vault=None,pin=None):
                     need(source[j:j+4]==out[j:j+4] and source[j+3]>0,"黑区像素漂移")
                     locked+=1
         need(locked==measured["productArea"],"保护区面积")
+        from .visual import delivery_pixels,fusion
+        candidate=evidence(root,files["candidate"],["read"],job)
+        delivery_pixels(candidate)
+        if key in ("F02","F03","F05") and "studio" not in job:
+            result["fusion"]=fusion(root,job,job["fusion"],candidate,{"F02":"wearing","F03":"scene","F05":"display"}[key])
         result["pixels"]=dict(locked=locked,candidate=files["candidate"]["sha256"])
     from . import visual as checks
     for name,groups in (("cad04","D"),("design05","C"),("gtm06","G"),("craft03","BCDF"),("storeVI","E"),("studio","F"),("swatch","D")):
@@ -313,6 +358,11 @@ def run(key,job,root,vault=None,pin=None):
             result[name]=checks.swatch(cfg,root)
         elif name=="studio":
             need(key in ("F01","F02","F03","F04","F05") and cfg["action"]=="inspect","须送审实际影像")
+            if key in ("F02","F03","F05"):
+                need(cfg.get("renderScope")!="product-gradient","场景卡禁止转纯产品")
+                need((key=="F02")== (cfg["slots"]["品类景别与动作"]["镜头编号"]!="静物视角"),"场景类别错配")
+                if key=="F05":
+                    need(cfg.get("role")=="display","终端须核柜灯")
             result[name]=checks.studio(cfg,root,vault,pin)
             need(result["pixels"]["candidate"] in {r["hash"] for r in result[name]["frames"].values()},"VIS-19 送审件不是本卡候选图")
         else:
@@ -320,5 +370,13 @@ def run(key,job,root,vault=None,pin=None):
     for task,expected in measured.get("productionInputs",{}).items():
         need(task in ("cad04","design05","gtm06","craft03") and task in result and digest(job[task])==expected,
              "专业卡输入缺件或漂移")
+    if key=="F06":
+        result["sound"]={"required":["bgm","foley"],"voice":job.get("voice",False)}
+        if job.get("master"):
+            from jewelry_media_audit import audit_video
+            evidence(root,job["master"],["read","display"],job)
+            rc,report=audit_video(root/job["master"]["path"],float(result["result"]["duration"]),.05,require_ffprobe=True,sound_context=checks.identity(job))
+            need(not rc and report["mix"]["voice"] is job.get("voice",False),"成片声音或规格不合")
+            result["mix"]=report["mix"]
     result["evidence"]=digest(raw)
     return result

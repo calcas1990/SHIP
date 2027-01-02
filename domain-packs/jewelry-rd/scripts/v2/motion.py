@@ -85,17 +85,28 @@ def film(x,root):
         start=end
     actions=["read","display"]+(["paid"] if x["paid"] else [])
     asset("logo",actions)
+    need(x.get("music") is True or x.get("music") is False and not x.get("master") and x.get("intermediate") is True,"成片必须配乐与拟音")
     if x["music"]:
+        need(type(x.get("voice",False)) is bool,"旁白开关")
         need(set(x["rights"])==AUDIO,"配乐权利链不全")
         for role in AUDIO:
             grant=x["rights"][role]
             if isinstance(grant,dict):
-                need(role in ("sample","effects") and grant.get("notUsedRef"),"缺音乐许可")
+                need(role=="sample" and grant.get("notUsedRef"),"缺音乐许可")
                 asset(grant["notUsedRef"],["read"])
             else:
                 asset(grant,actions+["sync","adapt","distribute"])
+        sheet=parse(asset("sound",["read"]))
+        need(sheet.get("voice",False) is x.get("voice",False) and all(sheet[k]==x[k] for k in ("tenantId","projectId","object","rev")) and
+             sheet["stems"]["bgm"]==sources[x["rights"]["master"]] and
+             sheet["stems"]["foley"]==sources[x["rights"]["effects"]],"声音与九镜素材不符")
+        if sheet.get("voice"):
+            asset("voice",actions+["sync","adapt","distribute"])
+            need(sheet["stems"]["voice"]==sources["voice"],"旁白素材错版")
+        sound_order(sheet,root)
+        need(all(c["frame"]<start for c in sheet["cues"]),"动作帧越界")
     result=dict(shots=schedule,frames=start,seconds=30,grams=mass,source=digest(x),deliveryReady=False,
-                audio=dict(rate=48000,samples=1440000,bars=10,bpm=80) if x["music"] else None)
+                audio=dict(rate=48000,samples=1440000,required=["bgm","foley"],voice=x.get("voice",False),intermediate=not x["music"]))
     if x.get("master"):
         for gate in ("animatic","material","preview"):
             approval=parse(asset(gate,["read"]))
@@ -109,14 +120,14 @@ def film(x,root):
                                     capture_output=True,check=True,timeout=120)
         metadata=json.loads(probe_result.stdout)
         streams=metadata["streams"]
-        need(len(streams)==1+int(x["music"]) and [s["codec_type"] for s in streams]==(["video","audio"] if x["music"] else ["video"]),"多余或缺失轨")
+        need([s["codec_type"] for s in streams]==["video","audio"],"多余或缺失轨")
         v=streams[0]
         need(Fraction(v["avg_frame_rate"])==Fraction(v["r_frame_rate"])==fps and int(v["nb_read_frames"])==start
              and Fraction(v["duration"])==30 and v["width"]==x["width"] and v["height"]==x["height"]
              and v["sample_aspect_ratio"]=="1:1" and v["field_order"]=="progressive"
              and v["color_space"]==x["colorSpace"],"主片帧数、画幅、颜色或时长")
-        if x["music"]:
-            need(int(streams[1]["sample_rate"])==48000 and Fraction(streams[1]["duration"])==30,"音轨时长或采样")
+        result["mix"]=check_mix(root/sources[x["master"]]["path"],streams,30,fps,sheet,root)
+        need(Fraction(streams[1]["duration"])==30,"音轨时长")
         frame_probe=subprocess.run([probe,"-v","error","-protocol_whitelist","file","-select_streams","v:0",
                                     "-show_entries","frame=best_effort_timestamp","-of","json",
                                     str(root/sources[x["master"]]["path"])],capture_output=True,check=True,timeout=120)
@@ -128,3 +139,86 @@ def film(x,root):
              and reviews["device"] and not reviews["defects"],"切点与实机回看")
         result.update(master=digest(raw),probe=digest(probe_result.stdout),timecodes=digest(pts),review=digest(reviews),pending="终签")
     return result
+
+
+def sound_order(order,root):
+    """分轨是已做增益和淡入淡出的同起点干净交付件。"""
+    need(order.get("intermediate",False) is False,"无声中间件不得交付")
+    need(order["style"] in ("minimal-instrumental","eastern-instrumental"),"仅克制极简纯音乐或东方器乐")
+    voice=order.get("voice",False)
+    need(type(voice) is bool,"旁白开关")
+    roles={"bgm","foley"} | ({"voice"} if voice else set())
+    need(set(order["stems"])==roles,"缺 BGM、拟音、旁白或混入未启用轨")
+    if voice:
+        need(order["tone"]=="低沉温润" and isinstance(order["script"],str) and order["script"].strip(),"缺干净旁白稿或音色规范")
+    distinct(s["sha256"] for s in order["stems"].values())
+    paths={}
+    for role,s in order["stems"].items():
+        evidence(root,s,["read","sync","adapt","distribute"],order)
+        grant=parse(evidence(root,s["license"],["read"],order))
+        need(grant["source"]==s["sha256"] and grant["role"]==role and grant["holder"]
+             and {"sync","adapt","distribute"}<=set(grant["rights"]),"分轨授权未绑定")
+        paths[role]=root/s["path"]
+    need({c["kind"] for c in order["cues"]}=={"metal","damping"},"金属与阻尼拟音缺项")
+    distinct(count(c["frame"]) for c in order["cues"])
+    return paths
+
+
+def pcm(path,seconds):
+    import array
+    import sys
+    tool=shutil.which("ffmpeg")
+    need(tool,"无音频解码能力")
+    cmd=[tool,"-nostdin","-v","error","-xerror","-protocol_whitelist","file","-i",str(path),
+         "-map","0:a:0","-t",str(seconds+1),"-ac","2","-ar","12000","-f","s16le","-"]
+    raw=subprocess.run(cmd,capture_output=True,timeout=90,check=True).stdout
+    buf=array.array("h",raw)
+    if sys.byteorder!="little":
+        buf.byteswap()
+    length=round(seconds*12000)*2
+    need(abs(len(buf)-length)<=1200 and max(map(abs,buf),default=0)>100,"缺轨、短轨或静音")
+    return buf[:length]
+
+
+def check_mix(path,streams,seconds,fps,order,root):
+    import math
+    import re
+    from .common import read
+    paths=sound_order(order,root)
+    need(order["master"]==digest(read(path)),"音单与成片不符")
+    need([s["codec_type"] for s in streams]==["video","audio"],"仅收单画面与完整混音")
+    video,audio=streams
+    need(int(audio["sample_rate"])==48000 and abs(float(audio["duration"])-seconds)<=.05 and
+         abs(float(audio["start_time"])-float(video["start_time"]))<=.04,"音轨规格或起止不同步")
+    mix=pcm(path,seconds)
+    stems={k:pcm(v,seconds) for k,v in paths.items()}
+    need(len(set(map(len,stems.values())))==1,"分轨未对齐")
+    distinct((digest(track.tobytes()) for track in stems.values()),"不同分轨复用同一段声音")
+    # 每 0.5 秒比较实混与交付分轨之和，局部拟音还要明显高于编码残差。
+    def energy(buf):
+        return sum(n*n for n in buf)
+    residual=[m-sum(samples) for m,*samples in zip(mix,*stems.values())]
+    error_power=energy(residual)
+    for i in range(0,len(residual),12000):
+        err=energy(residual[i:i+12000])
+        need(err<=.08*energy(mix[i:i+12000])+12000*25,"混音与绑定分轨不符")
+    for k,track in stems.items():
+        need(energy(track)>2*error_power,"分轨无法从编码误差中辨识 "+k)
+        if k=="bgm":
+            for i in range(0,len(track)-36000+1,12000):
+                need(energy(track[i:i+36000])>36000*32**2,"配乐明显中断")
+    foley=stems["foley"]
+    for cue in order["cues"]:
+        i=round(cue["frame"]/fps*12000)*2
+        need(cue["action"].strip() and i<len(foley),"动作时间码越界")
+        lo,hi=max(0,i-1200),i+1200
+        burst=energy(foley[lo:hi])
+        need(burst>max(2400*80**2,2*energy(foley[max(0,lo-2400):lo]),4*energy(residual[lo:hi])),
+             "拟音瞬态未对齐动作")
+    cmd=[shutil.which("ffmpeg"),"-nostdin","-v","info","-xerror","-protocol_whitelist","file","-i",str(path),
+         "-map","0:a:0","-af","ebur128=peak=true","-f","null","-"]
+    log=subprocess.run(cmd,capture_output=True,check=True,timeout=90).stderr.decode(errors="replace").split("Summary:")[-1]
+    loud=float(re.findall(r"I:\s+(-?[\d.]+) LUFS",log)[-1])
+    peak=float(re.findall(r"Peak:\s+(-?[\d.]+) dBFS",log)[-1])
+    need(math.isfinite(loud) and -30<=loud<=-12 and -60<peak<=-1,"响度超界或削波")
+    return dict(lufs=str(loud),truePeak=str(peak),frames=[c["frame"] for c in order["cues"]],voice=order.get("voice",False))

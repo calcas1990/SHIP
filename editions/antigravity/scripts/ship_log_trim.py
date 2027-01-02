@@ -212,10 +212,20 @@ def write_raw_log_to_tmp(raw_text: str, custom_out: str | None) -> Path:
 
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     sha8 = hashlib.sha256(raw_text.encode("utf-8", errors="replace")).hexdigest()[:8]
-    tmp_base = Path("/tmp") if Path("/tmp").is_dir() else Path(tempfile.gettempdir())
-    out_path = tmp_base / f"ship-log-{ts}-{sha8}.log"
-    out_path.write_text(raw_text, encoding="utf-8")
-    return out_path
+    try:
+        script_dir = Path(__file__).resolve().parent
+        if str(script_dir) not in sys.path:
+            sys.path.insert(0, str(script_dir))
+        import ship_lock
+        out_path = ship_lock.isolated_work_path(Path.cwd(), f"ship-log-{ts}-{sha8}.log")
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(raw_text, encoding="utf-8")
+        return out_path
+    except Exception:
+        tmp_base = Path("/tmp") if Path("/tmp").is_dir() else Path(tempfile.gettempdir())
+        out_path = tmp_base / f"ship-log-{ts}-{sha8}-{os.getpid()}.log"
+        out_path.write_text(raw_text, encoding="utf-8")
+        return out_path
 
 
 def process_log(

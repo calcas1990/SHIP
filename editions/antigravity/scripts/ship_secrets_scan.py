@@ -1,7 +1,8 @@
-"""SHIP V1.0  L0-07 dual secret scanner & third-party skill static security auditor.
+"""SHIP 1.1.0 L0-07 dual secret scanner & third-party skill static security auditor.
 Encapsulates `gitleaks git` + `gitleaks detect --no-git` with regex fallbacks (home paths,
-plaintext tokens, private subscription URLs) and `--audit-skill <dir>` static security inspection.
-Zero external Python dependencies; zero personal paths hardcoded.
+plaintext tokens, private subscription URLs, redacted private-project path/keyword refs)
+and `--audit-skill <dir>` static security inspection.
+Uses `ship_policy.py` with Fail-Closed profile loading. Zero external Python dependencies.
 """
 import argparse
 import hashlib
@@ -13,13 +14,18 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SCRIPT_DIR = Path(__file__).resolve().parent
 SHIP_DEV_DIR = SCRIPT_DIR.parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import ship_policy  # noqa: E402
 
 # Build POSIX user-home pattern dynamically so no literal personal path prefix exists in source
 MAC_HOME_RE = re.compile(r"/" + "Users" + r"/(?!Shared\b)[A-Za-z0-9._-]+")
 LINUX_HOME_RE = re.compile(r"/" + "home" + r"/(?!runner\b|ubuntu\b|debian\b)[A-Za-z0-9._-]+")
+PRIVATE_NICKNAME_RE = re.compile("\u7b97\u7b97")
 
 SECRET_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
     ("OPENAI_OR_API_KEY", "CRITICAL", re.compile(r"\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}\b")),
@@ -179,39 +185,26 @@ def has_gitleaks() -> bool:
     return shutil.which("gitleaks") is not None
 
 
-def load_local_policy(workspace: Path | None) -> dict:
-    policy = {"blockHomePathLeak": True, "requireGitleaksOnPublish": True}
-    candidates: list[Path] = []
-    env_p = os.environ.get("SHIP_LOCAL_PROFILE")
-    if env_p:
-        candidates.append(Path(env_p).expanduser())
-    if workspace:
-        candidates.extend([
-            workspace / ".ship-local-profile.json",
-            workspace / "ship-development/local-profile.json",
-            workspace / ".agents/local-profile.json",
-        ])
-    for cand in candidates:
-        if cand.is_file():
-            try:
-                raw = json.loads(cand.read_text(encoding="utf-8"))
-                prefs = raw.get("envPreferences")
-                if isinstance(prefs, dict):
-                    policy.update(prefs)
-            except Exception:
-                pass
-            break
-    return policy
+def load_local_policy_result(
+    workspace: Path | None,
+    explicit_profile: str | Path | None = None,
+) -> ship_policy.PolicyLoadResult:
+    return ship_policy.load_policy_result(workspace, explicit_profile=explicit_profile)
 
 
-def mask_sensitive(line: str) -> str:
-    """Redact matched tokens and personal home path before logging or reporting."""
-    home = str(Path.home())
-    cleaned = line.strip()
-    if home and home != "/":
-        cleaned = cleaned.replace(home, "<REDACTED_HOME>")
-    cleaned = MAC_HOME_RE.sub("/Users/<REDACTED_USER>", cleaned)
-    cleaned = LINUX_HOME_RE.sub("/home/<REDACTED_USER>", cleaned)
+def load_local_policy(
+    workspace: Path | None,
+    explicit_profile: str | Path | None = None,
+) -> dict:
+    res = load_local_policy_result(workspace, explicit_profile=explicit_profile)
+    if not res.is_ok:
+        raise RuntimeError(f"[{res.error_code}] {res.error_detail}")
+    return res.policy
+
+
+def mask_sensitive(line: str, policy: dict | None = None) -> str:
+    """Redact matched tokens, private project refs, and personal home path before logging or reporting."""
+    cleaned = ship_policy.redact_private_text(line.strip(), policy)
 
     def _mask_match(m: re.Match[str]) -> str:
         val = m.group(0)
@@ -240,6 +233,8 @@ def scan_text_content(
     text: str,
     rel_label: str,
     check_home: bool = True,
+    policy: dict | None = None,
+    check_private_projects: bool = True,
 ) -> list[dict]:
     findings: list[dict] = []
     home_str = str(Path.home())
@@ -252,7 +247,7 @@ def scan_text_content(
                     "file": rel_label,
                     "line": lineno,
                     "detail": "检出疑似明文密钥或凭据",
-                    "snippet": mask_sensitive(line),
+                    "snippet": mask_sensitive(line, policy),
                 })
         for rule_id, sev, pat in PRIVATE_SUB_PATTERNS:
             if pat.search(line):
@@ -262,7 +257,7 @@ def scan_text_content(
                     "file": rel_label,
                     "line": lineno,
                     "detail": "检出疑似私有代理节点或订阅链接",
-                    "snippet": mask_sensitive(line),
+                    "snippet": mask_sensitive(line, policy),
                 })
         if check_home:
             home_hit = (home_str and home_str != "/" and home_str in line) or bool(
@@ -275,8 +270,30 @@ def scan_text_content(
                     "file": rel_label,
                     "line": lineno,
                     "detail": "检出宿主机个人主目录绝对路径残留",
-                    "snippet": mask_sensitive(line),
+                    "snippet": mask_sensitive(line, policy),
                 })
+    if check_private_projects and PRIVATE_NICKNAME_RE.search(text):
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if PRIVATE_NICKNAME_RE.search(line):
+                findings.append({
+                    "rule": "PRIVATE_NICKNAME_LEAK",
+                    "severity": "HIGH",
+                    "file": rel_label,
+                    "line": lineno,
+                    "detail": "检出禁止回流公开包的私人角色昵称",
+                    "snippet": "",
+                })
+    if check_private_projects and policy:
+        for hit in ship_policy.scan_private_project_refs(text, policy):
+            findings.append({
+                "rule": hit["rule"],
+                "rule_id": hit["rule_id"],
+                "severity": hit["severity"],
+                "file": rel_label,
+                "line": hit["line"],
+                "detail": hit["detail"],
+                "snippet": "",
+            })
     return findings
 
 
@@ -307,7 +324,7 @@ def run_gitleaks_cmd(subcmd: str, extra_args: list[str], label: str) -> tuple[bo
 
 # 固定维护路径来自发布契约，禁止从待检目录反向登记。
 JEWELRY_SOURCE = set("""README.md pack.json templates/COLLECTION_BRIEF.md templates/FACTORY_TECH_PACK.json templates/HANDOFF.md
-references/3d-video-turntable-spec.md references/blender-mcp-discipline.md references/craft-standards-matrix.json
+references/3d-video-turntable-spec.md references/blender-mcp-discipline.md references/craft-standards-matrix.json references/standards-registry.json
 references/decision-checkpoints.md references/engineering-gates.json references/evidence-grounding.md references/factory-cad-boundary.md
 references/high-fidelity-media-lock.md references/jewelry-materials.json references/ppt-deck-blueprints.json
 references/ppt-layout-specs.md references/ppt-style-presets.json references/project-layout.md
@@ -448,6 +465,7 @@ references/v2/checks/G10.json
 references/v2/checks/channel.json
 references/v2/checks/strategy.json
 references/v2/index.json
+references/v2/roles.json
 references/v2/tiers.json
 references/v2/themes.json
 references/v2/shots.json
@@ -617,10 +635,11 @@ def scan_file_mode(
     mode: str,
     check_home: bool,
     regex_only: bool,
+    policy: dict | None = None,
 ) -> tuple[int, dict]:
     findings: list[dict] = []
     warnings: list[str] = []
-    checks_run = ["regex_tokens", "regex_private_sub"]
+    checks_run = ["regex_tokens", "regex_private_sub", "private_project_refs"]
     if check_home:
         checks_run.append("regex_home_path")
 
@@ -628,7 +647,7 @@ def scan_file_mode(
         return 1, {
             "mode": "file",
             "policy_mode": mode,
-            "target": mask_sensitive(str(file_path)),
+            "target": mask_sensitive(str(file_path), policy),
             "passed": False,
             "checks": checks_run,
             "warnings": [],
@@ -646,7 +665,7 @@ def scan_file_mode(
     if mode == "publish":
         check_export_finding(file_path.name, data, findings)
     text = data.decode("utf-8", errors="replace")
-    findings.extend(scan_text_content(text, file_path.name, check_home=check_home))
+    findings.extend(scan_text_content(text, file_path.name, check_home=check_home, policy=policy))
 
     is_publish = mode == "publish"
     if not regex_only or is_publish:
@@ -690,10 +709,11 @@ def scan_snapshot_mode(
     mode: str,
     check_home: bool,
     git_repo: Path | None = None,
+    policy: dict | None = None,
 ) -> tuple[int, dict]:
     findings: list[dict] = []
     warnings: list[str] = []
-    checks_run = ["snapshot_hygiene", "regex_tokens", "regex_private_sub"]
+    checks_run = ["snapshot_hygiene", "regex_tokens", "regex_private_sub", "private_project_refs"]
     if check_home:
         checks_run.append("regex_home_path")
 
@@ -701,7 +721,7 @@ def scan_snapshot_mode(
         return 1, {
             "mode": "snapshot",
             "policy_mode": mode,
-            "target": mask_sensitive(str(snap_dir)),
+            "target": mask_sensitive(str(snap_dir), policy),
             "passed": False,
             "checks": checks_run,
             "warnings": [],
@@ -774,7 +794,7 @@ def scan_snapshot_mode(
                         })
                 continue
             text = data.decode("utf-8", errors="replace")
-            findings.extend(scan_text_content(text, rel, check_home=check_home))
+            findings.extend(scan_text_content(text, rel, check_home=check_home, policy=policy))
 
     is_publish = mode == "publish"
     git_target = git_repo.resolve() if git_repo else (base_resolved if (base_resolved / ".git").exists() else None)
@@ -1022,6 +1042,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--stage", default=None, help="可选阶段标识（传入 publish 或 16-publish 时自动启用 publish 模式）")
     parser.add_argument("--workspace", default=None, help="工作区根目录（用于读取 local-profile.json 与导出快照）")
+    parser.add_argument("--profile", default=None, help="显式指定私有 local-profile.json 路径（缺失或损坏立即 Fail-Closed 阻断）")
     parser.add_argument("--no-home-check", action="store_true", help="跳过宿主机个人主目录路径残留检查")
     parser.add_argument("--regex-only", action="store_true", help="仅在 daily 单文件预检中跳过外部 gitleaks 子进程（<20ms 极速预检）")
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结构化扫描报告")
@@ -1034,17 +1055,41 @@ def main() -> int:
     args = parser.parse_args()
 
     ws = Path(args.workspace).expanduser().resolve() if args.workspace else SHIP_DEV_DIR.parent.resolve()
-    policy = load_local_policy(ws)
+    pol_res = load_local_policy_result(ws, explicit_profile=args.profile)
+    if not pol_res.is_ok:
+        err_rep = {
+            "mode": "policy",
+            "passed": False,
+            "policy_state": pol_res.state,
+            "error_code": pol_res.error_code,
+            "error_detail": pol_res.error_detail,
+            "findings": [{
+                "rule": pol_res.error_code or "POLICY_LOAD_FAILED",
+                "severity": "CRITICAL",
+                "file": pol_res.source_label,
+                "line": 0,
+                "detail": pol_res.error_detail or "私有策略配置加载失败（Fail-Closed）",
+                "snippet": "",
+            }],
+        }
+        if args.json:
+            print(json.dumps(err_rep, ensure_ascii=False, indent=2))
+        else:
+            print(f"[BLOCKED:{pol_res.error_code}] {pol_res.error_detail}", file=sys.stderr)
+        return 2
+
+    policy = pol_res.policy
+    env_prefs = policy.get("envPreferences", {})
 
     eff_mode = args.mode
     if args.stage in ("publish", "16-publish"):
         eff_mode = "publish"
-    if eff_mode == "publish" and not policy.get("requireGitleaksOnPublish", True):
+    if eff_mode == "publish" and not env_prefs.get("requireGitleaksOnPublish", True):
         # Even if profile overrides, CLI explicit --mode publish enforces fail-closed when requested
         if args.mode == "publish":
             eff_mode = "publish"
 
-    check_home = (not args.no_home_check) and bool(policy.get("blockHomePathLeak", True))
+    check_home = (not args.no_home_check) and bool(env_prefs.get("blockHomePathLeak", True))
 
     if args.audit_skill:
         rc, report = audit_skill_mode(Path(args.audit_skill).expanduser())
@@ -1057,7 +1102,7 @@ def main() -> int:
             print(f"[BLOCKED] {exc}", file=sys.stderr)
             return 2
         git_src = Path(args.git_repo).expanduser() if args.git_repo else ws
-        rc, report = scan_snapshot_mode(exported, eff_mode, check_home=check_home, git_repo=git_src)
+        rc, report = scan_snapshot_mode(exported, eff_mode, check_home=check_home, git_repo=git_src, policy=policy)
         if preflight_tree(exported) != approval:
             print("[BLOCKED] SNAPSHOT_DRIFT",file=sys.stderr)
             return 2
@@ -1067,6 +1112,7 @@ def main() -> int:
             eff_mode,
             check_home=check_home,
             regex_only=args.regex_only,
+            policy=policy,
         )
     elif args.snapshot_target:
         git_src = Path(args.git_repo).expanduser() if args.git_repo else None
@@ -1075,17 +1121,20 @@ def main() -> int:
             eff_mode,
             check_home=check_home,
             git_repo=git_src,
+            policy=policy,
         )
     elif args.target:
         tp = Path(args.target).expanduser()
         if tp.is_dir() and not tp.is_symlink():
             git_src = Path(args.git_repo).expanduser() if args.git_repo else None
-            rc, report = scan_snapshot_mode(tp, eff_mode, check_home=check_home, git_repo=git_src)
+            rc, report = scan_snapshot_mode(tp, eff_mode, check_home=check_home, git_repo=git_src, policy=policy)
         else:
-            rc, report = scan_file_mode(tp, eff_mode, check_home=check_home, regex_only=args.regex_only)
+            rc, report = scan_file_mode(tp, eff_mode, check_home=check_home, regex_only=args.regex_only, policy=policy)
     else:
         parser.print_help(sys.stderr)
         return 2
+
+    report["policy_summary"] = pol_res.to_safe_summary()
 
     if args.json:
         for w in report.get("warnings", []):

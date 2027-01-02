@@ -35,4 +35,4 @@ description: "SHIP jewelry-rd 阶段 2：珠宝系列产品规划、SKU 金字�
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_weight_bom.py --input bom-budget.json` 与 `python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 02`
 - 正式底稿落盘 `02-product-planning/02-product-planning.md`（附固定 5 段汇报摘要）与 `02-product-planning/bom-budget.json`（见 [project-layout.md](../../references/project-layout.md)），过程草稿隔离至 `_archive_and_scripts/`。
-- 算算刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），锁定每款净重上限与毛利底线；可选调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「02-系列商品规划与商业可行性方案」（`--deck-type product-planning`）。
+- 总控刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），锁定每款净重上限与毛利底线；可选调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「02-系列商品规划与商业可行性方案」（`--deck-type product-planning`）。

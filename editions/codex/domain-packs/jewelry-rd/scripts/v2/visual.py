@@ -119,6 +119,7 @@ def store_vi(x,root,vault=None,pin=None):
         return dict(context=ctx,choose=db["prototypes"],status="待定铺型",release=False)
     required(x,"variant purpose prototype")
     need(x["purpose"] in ("提案","选材","操作复核"),"用途不符")
+    need(x.get("method","photo-ai-3d")=="photo-ai-3d","VI 效果图禁止纯三维")
     proto=x["prototype"]
     shop=db["prototypes"][proto]
     inputs=x.get("inputs",{})
@@ -157,7 +158,7 @@ def store_vi(x,root,vault=None,pin=None):
         if group=="R13" and x["set"]=="first":
             shot["layout"]="只摆在售盒型，登记适用范围。"+shot["layout"]
         na="无寄递业务" if group=="R18" and x.get("shipping") is False else "无茶歇服务" if group=="R16" and x.get("tea") is False else ""
-        shot.update(shot=key,task="_".join((proto,key,x["variant"],str(x["rev"]))),scope=x["set"],
+        shot.update(render=db["render"],shot=key,task="_".join((proto,key,x["variant"],str(x["rev"]))),scope=x["set"],
                     purpose=x["purpose"],continuity=continuity,prototype=proto,object=x["object"],
                     name=g["name"],material=g["material"],components=g["links"],reject=g["reject"],
                     status="不适用" if na else "概念" if gaps else "待确认",reason=na,
@@ -182,6 +183,7 @@ def store_vi(x,root,vault=None,pin=None):
     for key,s in jobs.items():
         rec=review["shots"][key]
         files=x["files"][key]
+        fusion(root,ctx,rec["fusion"],evidence(root,files["preview"],["read","display"],ctx),"display")
         need(rec["view"]==s["view"] and rec["continuity"]==continuity,"机位或定位关系漂移")
         need(rec["counts"]==files["counts"] and rec["counts"] and all(count(i) for i in rec["counts"].values()),"物品数量不符")
         need(rec["notes"].keys()==db["inspect"].keys() and all(isinstance(i,str) and i.strip() and i not in ("通过","passed") for i in rec["notes"].values()),"缺五步校对记录")
@@ -388,7 +390,12 @@ def studio(x,root,vault=None,pin=None):
     else:
         stated=re.findall(r"\d+(?:\.\d+)?",form["实物锁定"]["尺寸毫米"])
         need(list(map(number,stated[:3]))==list(map(number,x["dimensions"][:3])),"尺寸槽与实测不符")
-    work=dict(context=context,direction=directives,background=db["backgrounds"][bg],suggestedL=LAB.get(bg),
+    role="wearing" if pose!="静物视角" or form["任务"]["用途"]=="佩戴尺度" else "scene"
+    if role=="scene" and x.get("role")=="display":
+        role="display"
+    simple=role=="scene" and bg.startswith("A") and x.get("renderScope")=="product-gradient"
+    need(simple or form["任务"]["方式"]=="生成式合成","真实场景或佩戴须摄影级 AI + 3D 锚定")
+    work=dict(render="product-gradient" if simple else db["render"],context=context,direction=directives,background=db["backgrounds"][bg],suggestedL=LAB.get(bg),
               lighting=db["lights"][light],pose=db["poses"].get(pose,{"support":x.get("support")}),
               wardrobe=db["wardrobe"].get(pose[0],[]) if pose!="静物视角" else [],
               material=db["materials"][x["material"]],camera=db["camera"][x["camera"]],frames=frames,
@@ -405,7 +412,10 @@ def studio(x,root,vault=None,pin=None):
     for ratio,cfg in x["targets"].items():
         rec=review["frames"][ratio]
         raw=evidence(root,x["outputs"][ratio],["read","display"],x)
-        img=png(raw)
+        img=delivery_pixels(raw)
+        if not simple:
+            fusion(root,context,rec["fusion"],raw,role)
+            need(number(rec["fusion"]["widthMm"]) in map(number,x["dimensions"]),"锚点与实测错版")
         need(rec["hash"]==digest(raw) and rec["profile"]=="sRGB" and srgb(raw) and rec["usage"]==form["任务"]["用途"],"交片版本、用途或颜色配置不符")
         need([img.width,img.height]==cfg["pixels"] and rec["displayPixels"]==cfg["pixels"],"使用场景尺寸不符")
         if rec["observedFacts"]!=form["实物锁定"]["不可改动"]:
@@ -445,3 +455,73 @@ def studio(x,root,vault=None,pin=None):
     return dict(status="可交付候选",frames=result,review=pin,release=False,
                 assets=[dict(ratio=k,kind="photo",object=x["object"],version=x["rev"],sourceHash=r["hash"],review=pin)
                         for k,r in result.items()])
+
+
+def delivery_pixels(raw,name=""):
+    """终稿专用。先跑完整 PNG 验证，内部遮罩、量尺、原片不走本判据。"""
+    img=png(raw)
+    need(not re.search(r"(?i)(?:^|[_ .-])(mask|depth|normal|alpha|ao|roughness|idpass|shadow|zpass|遮罩|法线|深度)(?:$|[_ .-])",name),"误交通道图")
+    if img.bit_depth==8 and not img.interlace and img.color_type in (0,2,4,6) and b"tRNS" not in raw:
+        rows=img.iter_rows_rgba()
+    else:
+        import shutil,subprocess
+        tool=shutil.which("ffmpeg")
+        need(tool,"此 PNG 须补充像素解码能力")
+        cmd=[tool,"-nostdin","-v","error","-xerror","-f","image2pipe","-c:v","png","-i","-",
+             "-frames:v","1","-pix_fmt","rgba","-f","rawvideo","-"]
+        result=subprocess.run(cmd,input=raw,capture_output=True,timeout=60)
+        need(result.returncode==0 and len(result.stdout)==img.width*img.height*4,"像素解码失败")
+        rows=[result.stdout]
+    colors=set()
+    maxima=[0]*3
+    visible=0
+    for row in rows:
+        for r,g,b,a in zip(row[::4],row[1::4],row[2::4],row[3::4]):
+            if a<4:
+                continue
+            visible+=1
+            if len(colors)<4:
+                colors.add((r,g,b,a))
+            maxima[0]=max(maxima[0],r)
+            maxima[1]=max(maxima[1],g)
+            maxima[2]=max(maxima[2],b)
+    need(visible>=2 and sum(v>0 for v in maxima)>=2,"全黑、全透明或纯色通道")
+    need(len(colors)>1 or visible<img.width*img.height,"空白单色")
+    need(visible<img.width*img.height or not all(r==g==b and r in (0,255) for r,g,b,a in colors),"二值遮罩")
+    return img
+
+
+def fusion(root,ctx,record,raw,role):
+    """同画布 1:1 锚层。实心区逐像素锁定，边缘和环境供独立审片。"""
+    from .motion import model_volume
+    need(record.get("method")=="photo-ai-3d" and record["output"]==digest(raw),"缺摄影级 AI 融合或换图")
+    need(identity(record)==identity(ctx) and record["role"]==role,"错款、错版或用途漂移")
+    model,anchor,plate=[evidence(root,record[k],["read","adapt"],ctx) for k in ("model","anchor","plate")]
+    model_volume(model)
+    need(record["model"].get("anchorHash")==digest(anchor),"模型未绑定锚层")
+    distinct(map(digest,(anchor,plate,raw)),"锚层、AI 底片和成图不得互代")
+    images=[delivery_pixels(b) for b in (anchor,plate,raw)]
+    w,h=images[0].width,images[0].height
+    need(images[0].color_type==6 and all((i.width,i.height)==(w,h) for i in images),"锚层须为同画布 RGBA")
+    left,right,locked,matched,changed=w,-1,0,0,0
+    for src,bg,out in zip(*(i.iter_rows_rgba() for i in images),strict=True):
+        for j in range(0,len(src),4):
+            if src[j+3]==255:
+                need(src[j:j+4]==out[j:j+4],"产品轮廓内像素漂移")
+                left=min(left,j//4)
+                right=max(right,j//4)
+                locked+=1
+                changed+=bg[j:j+4]!=out[j:j+4]
+            elif src[j+3]==0 and bg[j+3]==255 and bg[j:j+4]==out[j:j+4]:
+                matched+=1
+    need(min(locked,matched,changed)>=max(2,w*h//1000),"缺有效锚区或环境底片不符")
+    need(positive(record["widthMm"])*positive(record["pxPerMm"])==right-left+1,"1:1 标尺与轮廓不合")
+    notes=record["observations"]
+    fields=["contour","hiddenPassage","keyLight","contactShadow"]
+    if role=="wearing":
+        fields+=["skin","fabric"]
+    if role=="display":
+        fields+=["caseLight"]
+    need(all(isinstance(notes.get(k),str) and len(notes[k].strip())>=4 for k in fields),"缺逐项质感观察")
+    distinct(notes[k] for k in fields)
+    return dict(locked=locked,platePixels=matched,span=right-left+1,binding=digest(record))

@@ -27,6 +27,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+PRODUCT_COLLECTIONS=("COL_METAL_CAST","COL_HOLLOW_SKELETON","COL_FILIGREE_DECOR","COL_GEMS","COL_FINDINGS")
+
 ASPECT_PRESETS: dict[str, tuple[int, int]] = {
     "9:16": (1080, 1920),
     "16:9": (1920, 1080),
@@ -142,6 +144,17 @@ def _tier_output_subdir(out_dir: Path, tier: str, keyframes_only: bool) -> Path:
     return out_dir / tier
 
 
+def default_isolated_video_frames_dir() -> str:
+    """Return a per-project + per-session isolated /tmp path for Blender video frames."""
+    import hashlib
+    import os
+    anchor = str(Path.cwd().resolve())
+    pid_hash = hashlib.sha256(anchor.encode("utf-8")).hexdigest()[:12]
+    sess = re.sub(r"[^A-Za-z0-9._-]+", "-", os.environ.get("SHIP_SESSION_ID") or f"pid-{os.getpid()}")[:40]
+    base = Path(os.environ.get("SHIP_WORK_ROOT") or "/tmp/ship-work") / pid_hash / sess
+    return str(base / "jewelry-video-frames")
+
+
 def emit_blender_snippet(
     aspect: str = "9:16",
     lighting: str = "quiet-luxury-softbox",
@@ -150,11 +163,15 @@ def emit_blender_snippet(
     duration_sec: float = 15.0,
     fps: int = 30,
     keyframes_only: bool = False,
-    out_dir: str = "/tmp/jewelry-video-frames",
+    out_dir: str | None = None,
     target_collection: str = "COL_METAL_CAST",
     samples: int | None = None,
 ) -> str:
     """Return an original, compile()-clean Blender Python snippet for 15s product video rendering."""
+    if not out_dir:
+        out_dir = default_isolated_video_frames_dir()
+    if target_collection not in PRODUCT_COLLECTIONS:
+        raise ValueError("PRODUCT_ONLY")
     res_x, res_y = ASPECT_PRESETS[aspect]
     light_cfg = LIGHTING_PRESETS[lighting]
     total_frames = max(3, int(round(duration_sec * fps)))
@@ -260,10 +277,9 @@ def compute_subject_center_and_radius():
             if o.type == "MESH" and o.name not in seen and (not o.hide_render) and (not o.hide_viewport):
                 seen.add(o.name)
                 objs.append(o)
-    if not objs:
-        objs = [o for o in scene.objects if o.type == "MESH" and not o.name.startswith("REEL_")]
-    if not objs:
-        return Vector((0.0, 0.0, 0.0)), 12.0
+    if not objs or any(o.type in ("MESH","CURVE","FONT","VOLUME") and not o.hide_render
+                       and o.name not in seen and not o.name.startswith("REEL_") for o in scene.objects):
+        raise ValueError("PRODUCT_ONLY")
     bpy.context.view_layer.update()
     pts = []
     for o in objs:
@@ -505,6 +521,7 @@ def assemble_mp4(
     pattern: str = "frame_%04d.png",
     overwrite: bool = False,
     expected_frames: int | None = None,
+    sound=None, intermediate=False,
 ) -> tuple[int, dict]:
     env = detect_media_env()
     if not env["ffmpegAvailable"]:
@@ -527,13 +544,30 @@ def assemble_mp4(
     if frame_errors:
         return 1, {"passed": False, "errors": frame_errors}
 
+    audio=[]
+    if not intermediate:
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        from v2.common import read,parse,need
+        from v2.motion import sound_order
+        try:
+            need(not out_mp4.with_suffix(".audio.json").exists(),"回执已存在，换版后再合片")
+            need(sound and sound.parent.resolve()==out_mp4.parent.resolve(),"需要同目录声音工单 --sound")
+            order=parse(read(sound))
+            paths=sound_order(order,sound.parent)
+            for path in paths.values():
+                audio.extend(["-protocol_whitelist","file","-i",str(path)])
+            pads="".join(f"[{i+1}:a:0]" for i in range(len(paths)))
+            audio.extend(["-filter_complex",pads+f"amix=inputs={len(paths)}:normalize=0[mix]",
+                          "-map","0:v:0","-map","[mix]","-c:a","aac","-b:a","256k","-ar","48000"])
+        except (ValueError,KeyError,TypeError,OSError,AttributeError) as exc:
+            return 1,dict(passed=False,errors=[str(exc)])
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     input_spec = str(frames_dir / pattern)
     cmd = [
         str(env["ffmpegPath"]),
         "-y" if overwrite else "-n",
         "-framerate", str(int(fps)),
-        "-i", input_spec,
+        "-i", input_spec,*audio,
         "-c:v", "libx264",
         "-pix_fmt", "yuv420p",
         "-crf", str(int(crf)),
@@ -547,9 +581,23 @@ def assemble_mp4(
             "errors": [f"[FFMPEG_FAILED] ffmpeg 合片失败 (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[:400]}"],
         }
 
+    if not intermediate:
+        from v2.common import canonical,digest
+        from jewelry_media_audit import audit_video
+        order["master"]=digest(read(out_mp4))
+        receipt=out_mp4.with_suffix(".audio.json")
+        try:
+            with receipt.open("xb") as f:
+                f.write(canonical(order))
+        except OSError as exc:
+            return 1,dict(passed=False,errors=[str(exc)])
+        rc,report=audit_video(out_mp4,len(png_files)/fps,.05,require_ffprobe=True)
+        if rc:
+            return rc,report
     return 0, {
         "passed": True,
-        "status": "ASSEMBLED",
+        "deliveryReady": False,
+        "status": "SILENT_INTERMEDIATE" if intermediate else "ASSEMBLED",
         "outputPath": str(out_mp4),
         "bytes": out_mp4.stat().st_size,
         "frameCount": len(png_files),
@@ -574,6 +622,7 @@ def run_live_reel(args: argparse.Namespace) -> int:
             print(msg, file=sys.stderr)
         return 3
 
+    eff_out_dir = args.out_dir or default_isolated_video_frames_dir()
     snippet = emit_blender_snippet(
         aspect=args.aspect,
         lighting=args.lighting,
@@ -582,7 +631,7 @@ def run_live_reel(args: argparse.Namespace) -> int:
         duration_sec=args.duration_sec,
         fps=args.fps,
         keyframes_only=args.keyframes_only,
-        out_dir=args.out_dir,
+        out_dir=eff_out_dir,
         target_collection=args.target_collection,
         samples=args.samples,
     )
@@ -591,7 +640,7 @@ def run_live_reel(args: argparse.Namespace) -> int:
         if bpy.data.is_dirty or Path(bpy.data.filepath).resolve() != (args.preview_receipt.parent / receipt["scene"]["path"]).resolve():
             return 1
     exec(compile(snippet, "<blender-reel-live>", "exec"), {})
-    tier_dir = _tier_output_subdir(Path(args.out_dir).expanduser().resolve(), args.tier, args.keyframes_only)
+    tier_dir = _tier_output_subdir(Path(eff_out_dir).expanduser().resolve(), args.tier, args.keyframes_only)
     out_pngs = sorted(p for p in tier_dir.glob("*.png") if p.is_file() and p.stat().st_size > 0) if tier_dir.is_dir() else []
     if not out_pngs:
         rep = {"passed": False, "errors": [f"[LIVE_RENDER_NO_OUTPUT] live 渲染未产出任何非空 PNG：{tier_dir}"]}
@@ -622,6 +671,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--check-env", action="store_true", help="只读探测本机 Blender / ffmpeg / ffprobe 环境")
     parser.add_argument("--emit-blender-snippet", action="store_true", help="输出可 compile() 的 Blender 15s 轨道/布光/渲染代码")
+    parser.add_argument("--sound",type=Path,help="与输出同目录的分轨工单")
+    parser.add_argument("--intermediate",action="store_true",help="仅制作无声中间件")
     parser.add_argument("--assemble-mp4", action="store_true", help="校验连续帧并调用本机 ffmpeg 将 PNG 序列帧封装为 H.264 yuv420p MP4")
     parser.add_argument("--run-live", action="store_true", help="仅在 Blender 内置 Python 环境中执行真实渲染（无 bpy 优雅 exit 3）")
     parser.add_argument("--aspect", choices=list(ASPECT_PRESETS.keys()), default="9:16", help="视频画幅（默认 9:16）")
@@ -633,7 +684,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fps", type=int, default=30, help="帧率（默认 30）")
     parser.add_argument("--samples", type=int, default=None, help="可选覆写渲染采样数")
     parser.add_argument("--target-collection", default="COL_METAL_CAST", help="主体金属集合名（默认 COL_METAL_CAST）")
-    parser.add_argument("--out-dir", default="/tmp/jewelry-video-frames", help="Blender 序列帧根目录（自动按 preview/final 分目录）")
+    parser.add_argument("--out-dir", default=None, help="Blender 序列帧根目录（省略时自动按项目与会话隔离至 /tmp/ship-work/，并按 preview/final 分目录）")
     parser.add_argument("--frames-dir", type=Path, default=None, help="--assemble-mp4 输入 PNG 序列帧目录")
     parser.add_argument("--out", type=Path, default=None, help="--assemble-mp4 目标 .mp4 路径")
     parser.add_argument("--overwrite", action="store_true", help="允许 --assemble-mp4 覆盖已存在的目标 .mp4（默认拒绝覆盖）")
@@ -669,6 +720,9 @@ def validate_preview(args):
 
 def main() -> int:
     args = build_parser().parse_args()
+    if args.target_collection not in PRODUCT_COLLECTIONS:
+        print("[PRODUCT_ONLY] 仅限产品部件",file=sys.stderr)
+        return 2
 
     if args.tier == "final" or args.assemble_mp4:
         try:
@@ -744,6 +798,7 @@ for asset in {list((str((receipt.parent / payload[r]["path"]).resolve()),payload
             pattern=args.pattern,
             overwrite=args.overwrite,
             expected_frames=args.expected_frames,
+            sound=args.sound.resolve() if args.sound else None,intermediate=args.intermediate,
         )
         if args.json:
             print(json.dumps(rep, ensure_ascii=False, indent=2))

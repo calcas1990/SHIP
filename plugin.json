@@ -1,8 +1,8 @@
 {
   "name": "ship",
   "displayName": "SHIP · Software Development & Delivery",
-  "version": "1.0.0",
-  "description": "Language- and platform-agnostic 18-stage software engineering control plane with Fast/Standard/Deep routing, <1.5KB 8-slot cross-AI handoffs, and L0 deterministic safety gates.",
+  "version": "1.1.0",
+  "description": "Language- and platform-agnostic 18-stage software engineering control plane (SHIP core 1.1.0 / release v2.0.0) with Fast/Standard/Deep routing, Project Lock, <1.5KB 8-slot cross-session handoffs, and L0 deterministic safety gates.",
   "author": "calcas1990",
   "homepage": "https://github.com/calcas1990/SHIP",
   "repository": "https://github.com/calcas1990/SHIP",

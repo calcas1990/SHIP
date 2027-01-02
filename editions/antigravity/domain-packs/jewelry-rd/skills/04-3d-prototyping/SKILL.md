@@ -30,4 +30,6 @@ description: "SHIP jewelry-rd 阶段 4：本机 Blender + MCP 珠宝概念白模
 ## 验证与交接
 - 运行：`python3 -B scripts/blender_jewelry_audit.py --verify-report audit.json`、`--verify-tech-pack FACTORY_TECH_PACK.json --audit-report audit.json --bom-report bom.json --project-root <dir>`、`jewelry_weight_bom.py --input FACTORY_TECH_PACK.json` 与 `blender_video_reel.py --check-env --json`；实测克重或石数变动超 `±10%` 即跑 `--delta-check` 反推新 BOM 与建议零售价并申请确认。
 - 正式底稿落盘 `04-3d-cad/04-prototyping-review.md`（附固定 5 段汇报摘要），单款产物落盘 `04-3d-cad/<sku>/{blend,stl,studio_renders,media_anchors,videos}/`，终稿归集至 `DELIVERABLES/02-给工厂起版包/` 与 `DELIVERABLES/04-视觉与视频资产包/`（见 [project-layout.md](../../references/project-layout.md)），严禁留存 `.blend1`。
-- 经决策者拍板 6 视角精图与起版单后，交摘要由算算刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [05-collection-vi-packaging](../05-collection-vi-packaging/SKILL.md)；可选调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「04-产品工程与起版评审方案」（`--deck-type 3d-prototyping`，支持 `V1` 起版前/`V2` 样品回版双态，兼容别名 `design-3d-proposal`）。
+- 经决策者拍板 6 视角精图与起版单后，交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [05-collection-vi-packaging](../05-collection-vi-packaging/SKILL.md)；可选调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「04-产品工程与起版评审方案」（`--deck-type 3d-prototyping`，支持 `V1` 起版前/`V2` 样品回版双态，兼容别名 `design-3d-proposal`）。
+
+Blender 仅限工程建模、纯产品极简渐变棚图、透明或正交 1:1 尺寸与轮廓锚点、产品展示与结构拆解视频。产品展示、转台、拆解与 30 秒广告成片必备克制极简纯音乐或东方器乐 BGM，加动作同步金属与阻尼 Foley。默认关闭旁白，开启另交干净稿和低沉温润语音轨。无声仅限中间件。
