@@ -1,10 +1,25 @@
 """柜位版本独立评分、渠道冲突、跨柜资源与补货。"""
 from decimal import Decimal as D
 from itertools import combinations
-from .common import TIERS, axis, count, data, digest, distinct, need, number, positive, required
+from .common import (
+    TIERS,
+    V3_OPERATING_ROLES,
+    V3_PLANNING_SHEETS,
+    V3_PRODUCT_ATTRIBUTES,
+    axis,
+    count,
+    data,
+    digest,
+    distinct,
+    need,
+    number,
+    positive,
+    required,
+)
 
 WEIGHTS = dict(demand=25,difference=20,contribution=25,supply=15,cabinet=15)
 ROLES = ("couture","image","volume","traffic")
+LEGACY_TO_OPERATING_ROLE = {"couture": "主推款", "image": "主推款", "volume": "辅助款", "traffic": "促销款"}
 
 
 def mismatch(c):
@@ -91,7 +106,120 @@ def classify(observations):
                 action="bind" if leader else "split" if list(ranked.values()).count(2)==2 else "supplement")
 
 
+def plan_series_allocation(x):
+    """M1-M4 产品规划总表（8工作表）与配货去重计算：
+    - 系列总款数按唯一款号去重；每级渠道按入选款号去重，四级之和允许大于系列总款数；
+    - 经营角色统一用 主推款/辅助款/促销款（高定/形象/走量/引流仅作产品属性）；
+    - 单列预约款不虚增现货；专供款不得跨渠道混铺；
+    - 首批净生产需求 = max(0, 首铺 + 独立备货 - 可用库存 - 可按时到货数量)。
+    """
+    products = x.get("products") or []
+    allocations = x.get("allocations") or []
+    need(products and allocations, "产品规划与渠道配货不能为空")
+    catalog = {}
+    for p in products:
+        required(p, "sku name category unitCost retailPrice")
+        sku = str(p["sku"]).strip()
+        need(sku not in catalog, "产品规划存在重复款号：" + sku)
+        op_role = p.get("operatingRole") or LEGACY_TO_OPERATING_ROLE.get(p.get("role", ""), "")
+        need(op_role in V3_OPERATING_ROLES, f"款号 {sku} 经营角色须为主推款/辅助款/促销款")
+        attr = p.get("productAttribute")
+        if attr is not None:
+            need(attr in V3_PRODUCT_ATTRIBUTES, f"款号 {sku} 产品属性无效：{attr}")
+        if p.get("exclusiveTier") is not None:
+            need(p["exclusiveTier"] in TIERS, f"款号 {sku} 专供层级须为 CT-M1..CT-M4")
+        catalog[sku] = dict(p, sku=sku, operatingRole=op_role)
+
+    tier_rows = {}
+    seen_channel_sku = set()
+    appointment_skus = set()
+    shared_sku_tiers = {}
+    for row in allocations:
+        required(row, "sku mode stores perStoreQty")
+        tier = row.get("channelTier") or row.get("tier")
+        need(tier in TIERS, "未知渠道层级（须为 CT-M1..CT-M4）：" + str(tier))
+        sku = str(row["sku"]).strip()
+        need(sku in catalog, "配货引用未知款号：" + sku)
+        prod = catalog[sku]
+        exclusive_tier = prod.get("exclusiveTier")
+        if exclusive_tier:
+            need(exclusive_tier == tier, f"CT-03 专供款 {sku} 仅限 {exclusive_tier}，禁止混铺至 {tier}")
+        pair_key = (tier, sku)
+        need(pair_key not in seen_channel_sku, f"渠道 {tier} 重复登记款号 {sku}")
+        seen_channel_sku.add(pair_key)
+        shared_sku_tiers.setdefault(sku, []).append(tier)
+
+        role = row.get("operatingRole") or prod["operatingRole"]
+        need(role in V3_OPERATING_ROLES, f"渠道 {tier} 款号 {sku} 角色须为主推款/辅助款/促销款")
+        mode = row["mode"]
+        need(mode in ("sale", "appointment"), "渠道上柜模式须为 sale 或 appointment")
+        stores = count(row["stores"])
+        per_store = count(row["perStoreQty"])
+        reserve_qty = count(row.get("reserveQty", 0))
+        available_stock = count(row.get("availableStock", 0))
+        inbound_qty = count(row.get("inboundQty", 0))
+        moq = count(row.get("moq", 1), 1)
+        initial_launch = 0 if mode == "appointment" else stores * per_store
+        if mode == "appointment":
+            appointment_skus.add(sku)
+            net_production = 0
+        else:
+            raw_net = max(0, initial_launch + reserve_qty - available_stock - inbound_qty)
+            net_production = ((raw_net + moq - 1) // moq * moq) if raw_net > 0 else 0
+        unit_cost = number(prod["unitCost"])
+        invest = unit_cost * (initial_launch + reserve_qty)
+
+        bucket = tier_rows.setdefault(tier, {
+            "channelTier": tier,
+            "skus": [],
+            "spotSkus": [],
+            "appointmentSkus": [],
+            "roleCounts": {r: 0 for r in V3_OPERATING_ROLES},
+            "priceBandCounts": {},
+            "initialLaunchUnits": 0,
+            "reserveUnits": 0,
+            "netProductionUnits": 0,
+            "investment": D(0),
+            "packagingIds": [],
+            "materialIds": [],
+        })
+        bucket["skus"].append(sku)
+        if mode == "appointment":
+            bucket["appointmentSkus"].append(sku)
+        else:
+            bucket["spotSkus"].append(sku)
+        bucket["roleCounts"][role] += 1
+        band = str(row.get("priceBand") or prod.get("priceBand") or "未分档")
+        bucket["priceBandCounts"][band] = bucket["priceBandCounts"].get(band, 0) + 1
+        bucket["initialLaunchUnits"] += initial_launch
+        bucket["reserveUnits"] += reserve_qty if mode == "sale" else 0
+        bucket["netProductionUnits"] += net_production
+        bucket["investment"] += invest
+        if row.get("packagingId") and row["packagingId"] not in bucket["packagingIds"]:
+            bucket["packagingIds"].append(row["packagingId"])
+        for mid in row.get("materialIds", []):
+            if mid not in bucket["materialIds"]:
+                bucket["materialIds"].append(mid)
+
+    channel_sku_sum = sum(len(b["skus"]) for b in tier_rows.values())
+    shared_skus = {sku: tiers for sku, tiers in shared_sku_tiers.items() if len(tiers) > 1}
+    return {
+        "workbook": "04-产品规划/最终结果/产品规划总表.xlsx",
+        "sheets": list(V3_PLANNING_SHEETS),
+        "seriesUniqueSkuCount": len(catalog),
+        "channelSkuSum": channel_sku_sum,
+        "sharedSkus": shared_skus,
+        "appointmentSkus": sorted(appointment_skus),
+        "tiers": tier_rows,
+        "uncoveredTiers": [t for t in TIERS if t not in tier_rows],
+        "referenceOnlyPricing": True,
+        "binding": digest({"products": catalog, "tiers": tier_rows}),
+    }
+
+
 def diagnose(x):
+    if "products" in x and "allocations" in x:
+        return plan_series_allocation(x)
     axis(x)
     tiers=data("tiers")
     if "observations" in x:

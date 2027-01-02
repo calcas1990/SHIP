@@ -2409,6 +2409,81 @@ def verify_scope(root, approval_path=None, release=False):
         scope["verifiedFiles"] = files
     return scope
 
+def verify_v3_layout(project_root: Path) -> dict:
+    """校验新规范（3.0）中文目录骨架；若检测到旧 2.x 项目则只读兼容，不修改不迁移。"""
+    sys.path.insert(0, str(PACK_DIR / "scripts"))
+    from v2.common import (
+        LAYOUT_LEGACY,
+        LAYOUT_V3,
+        LEGACY_STAGE_MARKERS,
+        V3_PHASE_SUBDIRS,
+        V3_SKU_SUBDIRS,
+        V3_STAGE_DIRS,
+        V3_STORAGE_ONLY_STAGES,
+        detect_project_layout,
+    )
+
+    root = project_root.resolve()
+    layout = detect_project_layout(root)
+    if layout == LAYOUT_LEGACY:
+        return {
+            "passed": True,
+            "layoutVersion": LAYOUT_LEGACY,
+            "readOnlyLegacy": True,
+            "errors": [],
+            "warnings": ["[LEGACY_READONLY] 检测到旧版 2.x 项目目录，保持只读兼容，不原位迁移、不删除、不改写。"],
+        }
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    allowed_top = set(V3_STAGE_DIRS.values())
+    storage_only_names = {V3_STAGE_DIRS[k] for k in V3_STORAGE_ONLY_STAGES}
+
+    if not root.is_dir():
+        return {"passed": False, "layoutVersion": LAYOUT_V3, "errors": [f"[V3_ROOT_MISSING] 项目目录不存在：{root}"], "warnings": []}
+
+    for child in sorted(root.iterdir()):
+        if child.name.startswith("."):
+            continue
+        if child.name in LEGACY_STAGE_MARKERS or child.name in ("control", "_archive_and_scripts", "00-待老板确认"):
+            errors.append(f"[V3_LEGACY_DIR_FORBIDDEN] 新项目禁止生成旧英文目录/四大旧出口或根目录控制文件夹：{child.name}")
+            continue
+        if child.is_file() and child.name in ("COLLECTION_BRIEF.md", "HANDOFF.md", "truth.json", "project-scope.json"):
+            errors.append(f"[V3_ROOT_TECH_FILE_FORBIDDEN] 新项目技术与控制文件须隔离至 99-系统管理/，不得散放根目录：{child.name}")
+            continue
+        if child.is_dir() and child.name not in allowed_top:
+            errors.append(f"[V3_UNKNOWN_TOP_DIR] 新项目一级目录不在统一中文规范内：{child.name}")
+            continue
+        if child.is_dir():
+            sub_dirs = [d.name for d in sorted(child.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+            if child.name in storage_only_names:
+                if set(sub_dirs) & set(V3_PHASE_SUBDIRS):
+                    errors.append(f"[V3_STORAGE_TWO_LAYER_FORBIDDEN] {child.name} 为存储/管理区，不得套用 过程/最终结果 两层目录")
+            else:
+                invalid_phases = [d for d in sub_dirs if d not in V3_PHASE_SUBDIRS]
+                if invalid_phases:
+                    errors.append(f"[V3_PHASE_SUBDIR_INVALID] {child.name} 仅允许 过程/ 与 最终结果/ 两个直接子目录，发现：{', '.join(invalid_phases)}")
+
+    # 检查 05-产品设计/最终结果 下逐款目录命名与子目录
+    design_final = root / V3_STAGE_DIRS["05"] / "最终结果"
+    if design_final.is_dir():
+        sku_subdir_set = set(V3_SKU_SUBDIRS)
+        for item in sorted(design_final.iterdir()):
+            if not item.is_dir() or item.name.startswith(".") or item.name == "00-系列整体":
+                continue
+            for sub in sorted(item.iterdir()):
+                if sub.is_dir() and not sub.name.startswith(".") and sub.name not in sku_subdir_set:
+                    errors.append(f"[V3_SKU_SUBDIR_INVALID] 逐款目录 {item.name} 含非规范子目录：{sub.name}")
+
+    return {
+        "passed": len(errors) == 0,
+        "layoutVersion": LAYOUT_V3,
+        "readOnlyLegacy": False,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="jewelry_gate_check.py",
@@ -2442,6 +2517,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON 校验报告")
     parser.add_argument("--pre-mold", action="store_true")
     parser.add_argument("--scope-root", type=Path)
+    parser.add_argument("--check-v3-layout", type=Path, default=None, help="校验新规范 3.0 中文目录结构（旧 2.x 项目只读兼容）")
     parser.add_argument("--approval-list", type=Path)
     parser.add_argument("--release", action="store_true")
     return parser
@@ -2451,6 +2527,10 @@ def main() -> int:
     args = build_parser().parse_args()
     if args.release and not args.scope_root:
         return 2
+    if args.check_v3_layout:
+        rep = verify_v3_layout(args.check_v3_layout)
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+        return 0 if rep["passed"] else 1
     if args.scope_root:
         try:
             scope = verify_scope(args.scope_root.resolve(), args.approval_list, args.release)

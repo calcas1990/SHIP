@@ -95,6 +95,15 @@ STAGE_RANK = {
     "FINAL": 7,
 }
 
+V3_SIX_ANGLE_ROLES = (
+    ("01-正面.png", ("01-正面", "front"), "正面纯白正交"),
+    ("02-背面.png", ("02-背面", "back"), "背面纯白正交"),
+    ("03-左侧面.png", ("03-左侧面", "left"), "左侧面纯白正交"),
+    ("04-右侧面.png", ("04-右侧面", "right"), "右侧面纯白正交"),
+    ("05-顶面.png", ("05-顶面", "top"), "顶面纯白正交"),
+    ("06-底面.png", ("06-底面", "bottom"), "底面纯白正交"),
+)
+
 CANONICAL_ANGLE_ROLES = (
     ("01_hero_3q", ("01_", "hero", "3q"), "主视 3/4"),
     ("02_front_ortho", ("02_", "front"), "正视正交"),
@@ -106,6 +115,63 @@ CANONICAL_ANGLE_ROLES = (
 
 MAX_ACTION_TITLE_CJK = 18
 MAX_BULLET_CJK = 25
+
+
+def build_v3_proposal_plan(
+    series_name: str,
+    skus: list[dict],
+    channel_plan: dict | None = None,
+    representative_skus: list[str] | None = None,
+) -> dict:
+    """生成新规范（3.0）面向领导汇报的单份固定七章整体研发提案规划（同源 PPTX + PDF，建议 8–12 页灵活调整）：
+    每款独立三维结构平面图落盘业务目录 03-工程结构图/；PPT 第五章重点展示系列全貌、主推款、设计亮点与代表性结构图；
+    详细数据保留在对应业务文件夹；禁止额外生成长版、短版、阶段册及重复报告。
+    """
+    from v2.common import build_v3_delivery_plan
+    delivery = build_v3_delivery_plan(series_name, skus, scope="full")
+    sku_codes = [e["sku"] for e in delivery["skuDeliverables"]]
+    if representative_skus is not None:
+        rep_skus = [s for s in representative_skus if s in sku_codes]
+    else:
+        hero_skus = [
+            str(s.get("sku") or s.get("id") or "").strip()
+            for s in (skus or [])
+            if str(s.get("role") or s.get("operatingRole") or "").strip() == "主推款"
+        ]
+        rep_skus = [s for s in hero_skus if s in sku_codes][:2] or sku_codes[:1]
+    chapters = []
+    for ch in delivery["chapters"]:
+        item = dict(ch)
+        if ch["code"] == "04" and channel_plan:
+            item["seriesUniqueSkuCount"] = channel_plan.get("seriesUniqueSkuCount", len(sku_codes))
+            item["channelSkuSum"] = channel_plan.get("channelSkuSum", len(sku_codes))
+        if ch["code"] == "05":
+            item["focus"] = ["系列全貌", "主推款", "设计亮点", "代表性结构图"]
+            item["representativeDrawingSkus"] = rep_skus
+            item["engineeringDrawingSkus"] = rep_skus
+            item["engineeringDrawingDirs"] = {e["sku"]: e["engineeringDrawingDir"] for e in delivery["skuDeliverables"]}
+            item["sixViewCount"] = delivery["counts"]["sixViewWhiteRenders"]
+        if ch["code"] == "07":
+            item["marketingOutputs"] = delivery["marketingOutputs"]
+        chapters.append(item)
+    return {
+        "docType": "jewelry-v3-proposal-plan",
+        "layoutVersion": delivery["layoutVersion"],
+        "audience": "leadership",
+        "suggestedSlideRange": [8, 12],
+        "flexiblePagination": True,
+        "presentationStyle": "结论优先、大图为主、文字精简，避免大量数据和冗长分析",
+        "detailedDataLocation": "详细成本、商品规划、工程参数、市场调研、营销执行明细保留在对应业务文件夹",
+        "forbidExtraEditions": True,
+        "seriesName": series_name,
+        "proposalPptx": delivery["proposalPptx"],
+        "proposalPdf": delivery["proposalPdf"],
+        "chapters": chapters,
+        "chapter05RepresentativeDrawingSkus": rep_skus,
+        "chapter05DrawingSkus": rep_skus,
+        "requiredFolderDrawingSkus": sku_codes,
+        "counts": delivery["counts"],
+    }
 
 
 def load_presets() -> dict:

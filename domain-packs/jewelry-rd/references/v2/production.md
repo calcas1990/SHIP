@@ -33,7 +33,9 @@ M.samples 给 location、instrument、unit、values、aggregation 和 u。上下
 - 草图三案、背面、佩戴、近远距与剖面均需证据。三视图另附 sketchJob 及 previous_review 摘要。reviews 独立引用包含 cardHash、stage、reviewer、observations、scores。先否决再查证，十维分别计分。不得以总分抵销低项。
 - gtm.json 的 card 保留 G 输入输出格式。另给柜位波次、channelTier、series、standard，平台口径附 policy，按需读 PR、trust、KOS、CRM、calendar、gold。按试验和对照各自前后期净单复算。超容量候补，逾线停扩。直播记录限定运营者核验、审核、纠错。营销线索另看同意与删除期限。只输出复核状态，禁止代发。
 
-## 同源双版
+## 领导汇报提案（3.0 新项目默认）与旧项目双版兼容
+
+新项目（layoutVersion 3.0）完整系列默认仅输出一份面向领导汇报的可编辑 PPTX 及同源 PDF（固定七大章节，建议 8–12 页按内容灵活调整；结论优先、大图为主、文字精简，避免大量数据与冗长分析；产品设计章展示系列全貌、主推款、设计亮点及代表性结构图，每款独立三维结构平面图仍须落盘逐款 `03-工程结构图/` 但不要求全部塞进 PPT；详细成本、商品规划、工程参数、市场调研与营销明细保留在对应业务文件夹；禁止额外生成长版、短版、阶段册及重复报告）。以下双版规程仅适用于存量 2.x 历史项目只读兼容：
 
 先核对目标机激活字体。fontSet 默认 D，用 Noto Sans CJK SC 和 JetBrains Mono。macOS 可在首版前明确选 D-macOS，用 PingFang SC 和 Menlo。换字族重签两版，逐页回读字族、数值列右齐并重渲，不接受替换字体造成的页哈希漂移。
 

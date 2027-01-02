@@ -164,7 +164,7 @@ def quadrant(x,root):
 
 def compose(x,root):
     required(x,"conclusion data assets decision evidence audience book scopeRev")
-    need(x["book"] in ("01","02","03","04","05","06","custom"),"册号")
+    need(x["book"] in ("proposal","01","02","03","04","05","06","custom"),"册号")
     sources={}
     for source in x["evidence"]:
         need(source["id"] not in sources and x["audience"] in source["audiences"],"重复来源或受众越权")
@@ -180,6 +180,8 @@ def compose(x,root):
     for a in x["assets"]:
         required(a,"source type caption crop role alt parent")
         need(a["source"] in sources and a["parent"] in sources.values(),"图槽父件失配")
+        if a["role"]=="wearing":
+            need(a["type"] in ("wearing","ai_wearing","model_wearing"),"佩戴图槽须绑定真实 AI 佩戴图用途，禁止拿任意图片冒充")
     need(set(x["requiredSlots"])<=set(slots),"必选图槽缺件")
     locks={name:digest(x[name]) for name in ("plan","upstream","media","style","preview")}
     need(locks==x["locks"] and x["media"]==sources and x["upstream"]==digest([x[k] for k in ("conclusion","data","assets","decision","audience","scopeRev")]),"五锁漂移")
@@ -207,3 +209,35 @@ def compose(x,root):
         skin=chosen
     return dict(pptSkin=skin,palette=palette(skin),book=x["book"],slots=slots,locks=locks,backfill=backfill,source=digest(x),deliveryReady=False,
                 next=["jewelry_deck_plan.py","jewelry_pptx_build.py","jewelry_deck_qa.py","L2及编辑复验"])
+
+
+LEADERSHIP_DECK_RULES = {
+    "singleProposalDefault": True,
+    "requireSameSourcePdf": True,
+    "chaptersCount": 7,
+    "suggestedSlideRange": (8, 12),
+    "flexiblePagination": True,
+    "audience": "leadership",
+    "style": "结论优先、大图为主、文字精简，避免大量数据和冗长分析",
+    "chapter05Focus": ("系列全貌", "主推款", "设计亮点", "代表性结构图"),
+    "requirePerSkuDrawingInFolder": True,
+    "requireAllSkuDrawingsInPpt": False,
+    "forbidExtraEditions": True,
+}
+
+
+def check_v3_leadership_deck(spec):
+    """核验 3.0 领导汇报单份七章提案规则：禁长短版/阶段册/重复报告，每款业务目录有独立三维结构平面图，PPT 第五章仅需代表性结构图。"""
+    need(not spec.get("extraEditions") and not spec.get("stageDecks") and not spec.get("duplicateReports"),
+         "领导汇报禁止额外生成长版、短版、阶段册及重复报告")
+    need(spec.get("edition") not in ("short", "full"), "新项目禁止拆分为长版/短版，须输出单份可编辑 PPTX 与同源 PDF")
+    need(str(spec.get("proposalPptx") or "").endswith(".pptx") and str(spec.get("proposalPdf") or "").endswith(".pdf"),
+         "完整系列默认输出一份可编辑 PPTX 及同源 PDF")
+    from .editorial import validate_v3_proposal_chapters
+    res = validate_v3_proposal_chapters(
+        spec.get("chapters") or [],
+        spec.get("skus") or spec.get("requiredFolderDrawingSkus") or [],
+        sku_drawing_folders=spec.get("skuDrawingFolders"),
+        slide_count=spec.get("slideCount"),
+    )
+    return dict(res, rules=LEADERSHIP_DECK_RULES)

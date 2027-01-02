@@ -2,9 +2,10 @@
   "schemaVersion": "1.0.0",
   "name": "jewelry-rd",
   "version": "2.0.0",
+  "layoutVersion": "3.0",
   "kind": "domain-pack",
   "workflowMode": "standalone-domain-pipeline",
-  "summary": "SHIP 可选珠宝全链路研发领域包（市场调研→产品规划→产品设计→Blender MCP 3D预检起版→系列VI与包装→推广宣传，含 06 同源双版与默认黑白极简画册）",
+  "summary": "SHIP 可选珠宝全链路研发领域包（中文阶段目录、先规划后设计、M1-M4 配货去重、六面纯白图、15-20s 4K 纯音乐展示片、AI 商业视觉与单份七章 PPTX+同源 PDF，旧 2.x 项目只读兼容）",
   "appliesToStages": [
     "01-market-research",
     "02-product-planning",

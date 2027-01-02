@@ -264,9 +264,11 @@ def slots(x,db):
     light=form["布光配方"]["基础"]
     bg=form["背景"]["类型"]
     wear=pose!="静物视角"
+    allow_custom_creative = bool(x.get("customCreative", False))
     need((not wear and form["服装材质"]=="不适用" and form["品类景别与动作"]["佩戴"]=="不适用" and x.get("support"))
-         or (wear and pose in db["poses"] and light=="L4" and form["服装材质"]!="不适用" and form["品类景别与动作"]["佩戴"]!="不适用"),"佩戴、静物支点或人像光型")
-    need(bg in db["backgrounds"] and light in db["lights"] and (wear or light!="L4"),"背景或光型")
+         or (wear and (pose in db["poses"] or allow_custom_creative) and (light=="L4" or allow_custom_creative)
+             and form["服装材质"]!="不适用" and form["品类景别与动作"]["佩戴"]!="不适用"),"佩戴、静物支点或人像光型")
+    need((bg in db["backgrounds"] or allow_custom_creative) and (light in db["lights"] or allow_custom_creative) and (wear or light!="L4"),"背景或光型")
     need(len(x.get("fill",[]))<=1 and all(isinstance(i,str) and i.strip() for i in x.get("fill",[])),"只允许一个明确用途的局部补光")
     need(distinct(form["相机与输出"]["画幅"].replace("∶",":").split("/"))==list(x["targets"]),"交付画幅未逐一登记")
     return bg,pose,light

@@ -6,7 +6,31 @@ import re
 import sys
 import tempfile
 from pathlib import Path
-from .common import Block, MODES, ROOT, axis, canonical, data, digest, distinct, need, now, parse, read, required, safe, stamp, topo, TIERS, number
+from .common import (
+    Block,
+    LAYOUT_LEGACY,
+    LAYOUT_V3,
+    MODES,
+    ROOT,
+    TIERS,
+    V3_STAGE_DIRS,
+    axis,
+    canonical,
+    card_to_v3_stage,
+    data,
+    detect_project_layout,
+    digest,
+    distinct,
+    need,
+    now,
+    number,
+    parse,
+    read,
+    required,
+    safe,
+    stamp,
+    topo,
+)
 
 
 def load_roles():
@@ -303,6 +327,10 @@ def audit(doc,old,vault,pin,delivery=False,compat_legacy_roles=False,profile=Non
             sound=spec["sound"]
             need(sound in inputs,"成片缺同版音单")
             order_sheet=parse(read(root/sound))
+            if order_sheet.get("audioMode")=="pure-instrumental":
+                need(order_sheet.get("voice",False) is False and "voice" not in order_sheet.get("stems",{})
+                     and "foley" not in order_sheet.get("stems",{}) and set(order_sheet.get("stems",{}))=={"bgm"},
+                     "新规范展示片仅允许纯音乐，禁止人声、旁白与拟音")
             for stem in order_sheet["stems"].values():
                 for obj in (stem,stem["license"]):
                     need(inputs.get(obj["path"])==obj["sha256"],"分轨或授权未锁入真源")
@@ -366,7 +394,7 @@ def audit(doc,old,vault,pin,delivery=False,compat_legacy_roles=False,profile=Non
 DRAWERS=("01-market-research","02-product-planning","03-design","04-3d-cad","05-vi-packaging","06-marketing","07-deck")
 
 
-def legacy_projection(doc,scope):
+def legacy_projection(doc,scope,layout_version=LAYOUT_V3):
     def module(k):
         if k=="XDeck":
             return "07"
@@ -376,21 +404,21 @@ def legacy_projection(doc,scope):
     legacy=[]
     for row in doc["deliverables"]:
         k=row["card"]
-        item=dict(id=row["key"],module=module(k),audience=row["audience"],channel=row["channel"],purpose=row["purpose"],
-                  videoRequired=k in ("F06","F07"),turntableRequired=k=="F06",wearingRequired=k=="F02",
-                  displayRequired=k in ("E05","E06","E07"),sceneRequired=k=="F03")
+        item=dict(id=row["key"],module=module(k),stageDir=card_to_v3_stage(k),audience=row["audience"],channel=row["channel"],purpose=row["purpose"],
+                  videoRequired=k in ("F06","F07"),turntableRequired=False if layout_version==LAYOUT_V3 else k=="F06",
+                  wearingRequired=k=="F02",displayRequired=k in ("E05","E06","E07"),sceneRequired=k=="F03")
         if k=="XDeck":
             item["deck"]=scope["requires"][row["key"]]["deck"]
         legacy.append(item)
     maturity={r["object"]:r["engineeringMaturity"].removeprefix("ENG-") for r in scope.get("engineering",[])}
-    return dict(scopeRev=doc["scopeRev"],revision=doc["revision"],previousHash=doc["previousHash"],
+    return dict(layoutVersion=layout_version,scopeRev=doc["scopeRev"],revision=doc["revision"],previousHash=doc["previousHash"],
                 source=digest(doc),readOnly=True,modules=sorted({r["module"] for r in legacy}),preset="自由选",
                 engineeringMaturity=maturity,deliverables=legacy,inputs=scope["substitutes"],
                 skuIds=[r["id"] for r in doc["subjects"] if r["kind"]=="sku"],
                 selected=scope["cards"],accepted=[r["key"] for r in doc["deliverables"] if r["status"]=="accepted"])
 
 
-def commit(doc,project,vault,pin,delivery=False,compat_legacy_roles=False,profile=None):
+def commit(doc,project,vault,pin,delivery=False,compat_legacy_roles=False,profile=None,layout_version=None):
     root=safe(project)
     authority=safe(vault)
     need(root!=authority and root not in authority.parents and authority not in root.parents,"授权根必须独立")
@@ -398,12 +426,20 @@ def commit(doc,project,vault,pin,delivery=False,compat_legacy_roles=False,profil
     fd=os.open(root,os.O_RDONLY)
     try:
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        control=root/"control"
+        detected=detect_project_layout(root)
+        eff_layout=layout_version or (LAYOUT_LEGACY if detected==LAYOUT_LEGACY else LAYOUT_V3)
+        # 已有旧项目（control/truth.json）默认只读兼容，绝不原位迁移
+        if (root/"control"/"truth.json").exists():
+            eff_layout=LAYOUT_LEGACY
+        control=root/"control" if eff_layout==LAYOUT_LEGACY else root/V3_STAGE_DIRS["99"]
         current=safe(control/"truth.json")
         old=parse(read(current)) if current.exists() else None
         if delivery:
             need(old==doc,"旧版禁止交付")
-            return audit(doc,None,authority,pin,True,compat_legacy_roles=compat_legacy_roles,profile=profile)
+            res=audit(doc,None,authority,pin,True,compat_legacy_roles=compat_legacy_roles,profile=profile)
+            res["layoutVersion"]=eff_layout
+            res["readOnlyVerified"]=True
+            return res
         need(old or not any(root.iterdir()),"禁止在既有项目初始化")
         if old:
             need(read(control/digest(old)/"truth.json")==canonical(old),"旧控制指针异常")
@@ -414,15 +450,23 @@ def commit(doc,project,vault,pin,delivery=False,compat_legacy_roles=False,profil
         rows=doc["deliverables"]
         scope=parse(read(authority/doc["scopeRef"]["id"]))
         axis(scope.get("engineering",[]))
-        projection=legacy_projection(doc,scope)
+        projection=legacy_projection(doc,scope,layout_version=eff_layout)
         handoff="\n".join(f"{k} {v}" for k,v in zip(("项目","版本","模式","范围","真源","对象数","交付数","待处理"),
                  (doc["projectId"],doc["revision"],doc["mode"],doc["scopeRev"],digest(doc),len(doc["subjects"]),len(rows),len(rows)-len(projection["accepted"]))))
         need(len(handoff.encode())<=1536 and len(handoff.splitlines())<=40,"交接预算")
-        files={"truth.json":canonical(doc),"project-scope.json":canonical(projection),
-               "HANDOFF.md":handoff.encode(),"COLLECTION_BRIEF.md":("# 已签范围\n"+handoff).encode()}
-        files["_archive_and_scripts/control/project-scope.json"]=canonical(projection)
-        for r,legacy in zip(rows,projection["deliverables"]):
-            files[DRAWERS[int(legacy["module"])-1]+"/"+r["key"]+".json"]=canonical(r)
+        if eff_layout==LAYOUT_LEGACY:
+            files={"truth.json":canonical(doc),"project-scope.json":canonical(projection),
+                   "HANDOFF.md":handoff.encode(),"COLLECTION_BRIEF.md":("# 已签范围\n"+handoff).encode()}
+            files["_archive_and_scripts/control/project-scope.json"]=canonical(projection)
+            for r,legacy in zip(rows,projection["deliverables"]):
+                files[DRAWERS[int(legacy["module"])-1]+"/"+r["key"]+".json"]=canonical(r)
+        else:
+            files={"truth.json":canonical(doc),"project-scope.json":canonical(projection),
+                   "HANDOFF.md":handoff.encode(),"COLLECTION_BRIEF.md":("# 已签范围\n"+handoff).encode()}
+            for r in rows:
+                stage_dir=card_to_v3_stage(r["card"])
+                phase="最终结果" if r["status"]=="accepted" else "过程"
+                files[f"{stage_dir}/{phase}/{r['key']}.json"]=canonical(r)
         for rel,raw in files.items():
             path=stage/rel
             path.parent.mkdir(parents=True,exist_ok=True)
@@ -443,6 +487,8 @@ def commit(doc,project,vault,pin,delivery=False,compat_legacy_roles=False,profil
         os.chmod(f.name,0o400)
         os.replace(f.name,current)
         need(read(current)==canonical(doc),"控制指针回读")
+        result["layoutVersion"]=eff_layout
+        result["controlDir"]=control.name
         return result
     finally:
         os.close(fd)

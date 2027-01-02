@@ -53,6 +53,75 @@ CLAUSE_SPLIT_RE = re.compile(r"[，。；！？!?;\n]+")
 RESEARCH_SLIDE_HINT_RE = re.compile(r"(?:市场调研|市场分析|竞品拆解|社媒词频|痛点统计|客群画像|TAM|SAM|SOM)")
 
 
+def qa_v3_proposal_chapters(
+    plan: dict,
+    expected_skus: list[str],
+    folder_drawing_skus: list[str] | set[str] | None = None,
+    project_root: Path | None = None,
+) -> dict:
+    """校验新规范 3.0 领导汇报单份七章整体研发提案：
+    1. 固定七章顺序、同源 PPTX + PDF；
+    2. 禁止额外生成长版、短版、阶段册及重复报告；
+    3. 每款业务文件夹（03-工程结构图/）必须存在独立三维结构平面图；
+    4. PPT 第五章仅要求展示系列全貌、主推款、设计亮点与代表性结构图（>=1 款且属于有效款号），不强制把全部款塞进 PPT；
+    5. 建议 8–12 页，根据实际内容灵活调整（超出范围仅告警不阻断）。
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    expected_codes = ["01", "02", "03", "04", "05", "06", "07"]
+    chapters = plan.get("chapters") or []
+    actual_codes = [str(c.get("code") or "") for c in chapters]
+    if actual_codes != expected_codes:
+        errors.append(f"[V3_QA_CHAPTERS_MISMATCH] 提案章节须为固定七章 {expected_codes}，当前：{actual_codes}")
+    if plan.get("extraEditions") or plan.get("stageDecks") or plan.get("duplicateReports"):
+        errors.append("[V3_QA_EXTRA_EDITION_FORBIDDEN] 领导汇报禁止额外生成长版、短版、阶段册及重复报告")
+    ed = plan.get("edition")
+    if isinstance(ed, str) and ed in ("short", "full") or (isinstance(ed, dict) and ed.get("edition") in ("short", "full")):
+        errors.append("[V3_QA_LONG_SHORT_FORBIDDEN] 完整系列仅输出单份 PPTX 与同源 PDF，禁止拆分为长版/短版")
+    ch5 = next((c for c in chapters if str(c.get("code")) == "05"), {})
+    expected_set = set(expected_skus)
+    missing_folder_skus: list[str] = []
+    if project_root is not None:
+        dirs_map = ch5.get("engineeringDrawingDirs") or {}
+        for sku in sorted(expected_set):
+            rel = dirs_map.get(sku)
+            dpath = (Path(project_root) / rel) if rel else None
+            if not dpath or not dpath.is_dir() or not any(p.is_file() and p.stat().st_size > 0 for p in dpath.iterdir()):
+                missing_folder_skus.append(sku)
+    elif folder_drawing_skus is not None:
+        missing_folder_skus = sorted(expected_set - set(folder_drawing_skus))
+    elif isinstance(ch5.get("engineeringDrawingDirs"), dict):
+        missing_folder_skus = sorted(expected_set - set(ch5["engineeringDrawingDirs"].keys()))
+    if missing_folder_skus:
+        errors.append(f"[V3_QA_FOLDER_DRAWING_MISSING] 每款业务目录 03-工程结构图/ 须有独立三维结构平面图，缺失：{', '.join(missing_folder_skus)}")
+    rep_skus = list(
+        ch5.get("representativeDrawingSkus")
+        or ch5.get("engineeringDrawingSkus")
+        or plan.get("chapter05RepresentativeDrawingSkus")
+        or plan.get("chapter05DrawingSkus")
+        or []
+    )
+    if not rep_skus:
+        errors.append("[V3_QA_CH5_REPRESENTATIVE_DRAWING_MISSING] PPT 第五章须至少展示 1 款代表性三维结构平面图")
+    unknown_rep = sorted(set(rep_skus) - expected_set)
+    if unknown_rep:
+        errors.append(f"[V3_QA_CH5_UNKNOWN_SKU] PPT 第五章代表性结构图含未知款号：{', '.join(unknown_rep)}")
+    if not str(plan.get("proposalPptx") or "").endswith(".pptx") or not str(plan.get("proposalPdf") or "").endswith(".pdf"):
+        errors.append("[V3_QA_SAME_SOURCE_MISSING] 整体研发提案须同时输出同源 .pptx 与 .pdf")
+    slide_cnt = plan.get("slideCount") if plan.get("slideCount") is not None else (len(plan["slides"]) if isinstance(plan.get("slides"), list) else None)
+    if slide_cnt is not None and (int(slide_cnt) < 8 or int(slide_cnt) > 12):
+        warnings.append(f"[V3_QA_SLIDE_RANGE_ADVISORY] 当前 {slide_cnt} 页，领导汇报建议 8–12 页（可按实际内容灵活调整）")
+    return {
+        "passed": len(errors) == 0,
+        "errors": errors,
+        "warnings": warnings,
+        "chapters": actual_codes,
+        "suggestedSlideRange": [8, 12],
+        "representativeDrawingSkus": rep_skus,
+        "missingFolderDrawingSkus": missing_folder_skus,
+    }
+
+
 def load_presets() -> dict:
     return json.loads(PRESETS_PATH.read_text(encoding="utf-8"))
 

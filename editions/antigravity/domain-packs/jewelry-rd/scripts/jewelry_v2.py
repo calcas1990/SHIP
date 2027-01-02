@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from v2.common import axis, canonical, digest, need, parse, read, safe
+from v2.common import axis, build_v3_delivery_plan, canonical, digest, need, parse, read, safe
 from v2.router import bridge, load_card, route
 
 
@@ -92,7 +92,7 @@ def execute(job,root,vault=None,pin=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=["route","card","run","truth","recheck","bridge","migrate-roles"])
+    parser.add_argument("command",choices=["route","card","run","truth","recheck","bridge","migrate-roles","delivery-plan"])
     parser.add_argument("input",nargs="?",default=None,help="工作单 JSON 或原脚本文件名")
     parser.add_argument("--input",dest="input_opt",default=None,help="输入文件路径（可用于 migrate-roles）")
     parser.add_argument("--out",type=Path,default=None,help="输出文件路径（migrate-roles 可选，未传则仅打印 JSON）")
@@ -129,6 +129,8 @@ def main():
             compat_legacy_roles=args.compat_legacy_roles,
             profile=args.profile,
         )
+    elif args.command=="delivery-plan":
+        result=build_v3_delivery_plan(job["seriesName"],job.get("skus",[]),scope=job.get("scope","full"))
     elif args.command=="run":
         result=execute(job,f.parent,args.vault,args.pin)
     else:

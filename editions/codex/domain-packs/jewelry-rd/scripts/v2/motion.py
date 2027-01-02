@@ -141,16 +141,47 @@ def film(x,root):
     return result
 
 
+def audit_pure_music_record(record):
+    """新规范单条产品展示片校验：15-20s、30fps、16:9 4K、仅纯音乐，严禁人声、旁白、拟音与静音。"""
+    need(isinstance(record, dict), "视频记录必须为 JSON 对象")
+    dur = number(record.get("durationSec", 15))
+    commissioned_30 = bool(record.get("commissioned30sAd", False))
+    if commissioned_30:
+        need(dur == 30, "单独委托广告片时长须为 30 秒")
+    else:
+        need(15 <= dur <= 20, f"新规范产品展示片时长须在 15-20 秒区间，当前：{dur}s")
+    need(count(record.get("fps", 30), 1) == 30, "建议并默认采用 30fps")
+    need(record.get("width", 3840) == 3840 and record.get("height", 2160) == 2160, "产品展示片须为 16:9 4K (3840x2160)")
+    need(record.get("intermediate", False) is False and record.get("silent", False) is False, "禁止交付静音正式展示片")
+    need(record.get("voice", False) is False and not record.get("hasVoice", False), "新规范产品展示片严禁人声、吟唱或旁白")
+    need(record.get("foley", False) is False and not record.get("hasFoley", False), "新规范产品展示片严禁拟音或环境音")
+    stems = record.get("stems")
+    if isinstance(stems, dict):
+        need("voice" not in stems and "foley" not in stems and set(stems) == {"bgm"}, "音轨仅允许纯音乐 bgm，严禁人声或拟音分轨")
+    if record.get("cues"):
+        need(False, "新规范纯音乐展示片不得包含拟音动作 cues")
+    style = record.get("style", "minimal-instrumental")
+    need(style in ("minimal-instrumental", "eastern-instrumental"), "音轨仅限克制极简纯音乐或东方器乐")
+    return dict(passed=True, audioMode="pure-instrumental", durationSec=str(dur), resolution="3840x2160", fps=30)
+
+
 def sound_order(order,root):
-    """分轨是已做增益和淡入淡出的同起点干净交付件。"""
+    """分轨是已做增益和淡入淡出的同起点干净交付件。新规范默认纯音乐（仅 bgm，无人声、无拟音）；旧项目显式声明 legacyAudioCompat 时只读兼容。"""
     need(order.get("intermediate",False) is False,"无声中间件不得交付")
     need(order["style"] in ("minimal-instrumental","eastern-instrumental"),"仅克制极简纯音乐或东方器乐")
     voice=order.get("voice",False)
     need(type(voice) is bool,"旁白开关")
-    roles={"bgm","foley"} | ({"voice"} if voice else set())
-    need(set(order["stems"])==roles,"缺 BGM、拟音、旁白或混入未启用轨")
-    if voice:
-        need(order["tone"]=="低沉温润" and isinstance(order["script"],str) and order["script"].strip(),"缺干净旁白稿或音色规范")
+    legacy_mode = bool(order.get("legacyAudioCompat", False)) or order.get("audioMode") == "legacy-nine-shot"
+    if not legacy_mode:
+        need(voice is False, "新规范产品展示片严禁人声或旁白")
+        need(set(order["stems"]) == {"bgm"}, "新规范产品展示片仅允许纯音乐 bgm，严禁拟音或人声分轨")
+        need(not order.get("cues"), "新规范纯音乐展示片不得包含拟音 cues")
+        roles = {"bgm"}
+    else:
+        roles={"bgm","foley"} | ({"voice"} if voice else set())
+        need(set(order["stems"])==roles,"缺 BGM、拟音、旁白或混入未启用轨")
+        if voice:
+            need(order["tone"]=="低沉温润" and isinstance(order["script"],str) and order["script"].strip(),"缺干净旁白稿或音色规范")
     distinct(s["sha256"] for s in order["stems"].values())
     paths={}
     for role,s in order["stems"].items():
@@ -159,8 +190,9 @@ def sound_order(order,root):
         need(grant["source"]==s["sha256"] and grant["role"]==role and grant["holder"]
              and {"sync","adapt","distribute"}<=set(grant["rights"]),"分轨授权未绑定")
         paths[role]=root/s["path"]
-    need({c["kind"] for c in order["cues"]}=={"metal","damping"},"金属与阻尼拟音缺项")
-    distinct(count(c["frame"]) for c in order["cues"])
+    if legacy_mode:
+        need({c["kind"] for c in order["cues"]}=={"metal","damping"},"金属与阻尼拟音缺项")
+        distinct(count(c["frame"]) for c in order["cues"])
     return paths
 
 
@@ -207,18 +239,20 @@ def check_mix(path,streams,seconds,fps,order,root):
         if k=="bgm":
             for i in range(0,len(track)-36000+1,12000):
                 need(energy(track[i:i+36000])>36000*32**2,"配乐明显中断")
-    foley=stems["foley"]
-    for cue in order["cues"]:
-        i=round(cue["frame"]/fps*12000)*2
-        need(cue["action"].strip() and i<len(foley),"动作时间码越界")
-        lo,hi=max(0,i-1200),i+1200
-        burst=energy(foley[lo:hi])
-        need(burst>max(2400*80**2,2*energy(foley[max(0,lo-2400):lo]),4*energy(residual[lo:hi])),
-             "拟音瞬态未对齐动作")
+    if "foley" in stems:
+        foley=stems["foley"]
+        for cue in order.get("cues",[]):
+            i=round(cue["frame"]/fps*12000)*2
+            need(cue["action"].strip() and i<len(foley),"动作时间码越界")
+            lo,hi=max(0,i-1200),i+1200
+            burst=energy(foley[lo:hi])
+            need(burst>max(2400*80**2,2*energy(foley[max(0,lo-2400):lo]),4*energy(residual[lo:hi])),
+                 "拟音瞬态未对齐动作")
     cmd=[shutil.which("ffmpeg"),"-nostdin","-v","info","-xerror","-protocol_whitelist","file","-i",str(path),
          "-map","0:a:0","-af","ebur128=peak=true","-f","null","-"]
     log=subprocess.run(cmd,capture_output=True,check=True,timeout=90).stderr.decode(errors="replace").split("Summary:")[-1]
     loud=float(re.findall(r"I:\s+(-?[\d.]+) LUFS",log)[-1])
     peak=float(re.findall(r"Peak:\s+(-?[\d.]+) dBFS",log)[-1])
     need(math.isfinite(loud) and -30<=loud<=-12 and -60<peak<=-1,"响度超界或削波")
-    return dict(lufs=str(loud),truePeak=str(peak),frames=[c["frame"] for c in order["cues"]],voice=order.get("voice",False))
+    return dict(lufs=str(loud),truePeak=str(peak),frames=[c["frame"] for c in order.get("cues",[])],voice=order.get("voice",False),
+                audioMode="legacy-nine-shot" if "foley" in stems else "pure-instrumental")

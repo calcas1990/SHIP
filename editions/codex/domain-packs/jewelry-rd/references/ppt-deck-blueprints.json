@@ -1,7 +1,33 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "2.0.0",
   "docType": "jewelry-ppt-deck-blueprints",
-  "description": "SHIP jewelry-rd 6 份正式汇报 PPT 机器可读蓝图 SSOT（含 04 V1/V2 双态与 7 级工程成熟度、06 九章唯一归属去重与 10 类剔除项、10 级中文素材真实性分级、3 种出片状态、动态分页与旧 4 份兼容映射）",
+  "description": "SHIP jewelry-rd 汇报蓝图 SSOT：完整系列默认单份面向领导汇报的固定七章整体研发提案 PPTX + 同源 PDF（建议 8–12 页灵活调整，结论优先、大图为主、文字精简；每款独立三维结构平面图落盘业务目录 03-工程结构图/，PPT 第五章仅展系列全貌、主推款、设计亮点与代表性结构图；禁止长版、短版、阶段册及重复报告）；旧 6 份/4 份蓝图仅作历史项目只读兼容",
+  "v3ProposalBlueprint": {
+    "singleProposalDefault": true,
+    "requireSameSourcePdf": true,
+    "audience": "leadership",
+    "suggestedSlideRange": [8, 12],
+    "flexiblePagination": true,
+    "presentationStyle": "结论优先、大图为主、文字精简，避免大量数据和冗长分析",
+    "requirePerSkuEngineeringDrawingInFolder": true,
+    "requireAllSkusEngineeringDrawingInPpt": false,
+    "chapter05Focus": ["系列全貌", "主推款", "设计亮点", "代表性结构图"],
+    "detailedDataLocation": "详细成本、商品规划、工程参数、市场调研、营销执行明细保留在对应业务文件夹",
+    "forbidLongShortEditions": true,
+    "forbidStageDecksAndDuplicateReports": true,
+    "filenamePattern": "{seriesName}整体研发提案.pptx",
+    "pdfPattern": "{seriesName}整体研发提案.pdf",
+    "outputDir": "08-整体提案/最终结果",
+    "chapters": [
+      {"code": "01", "title": "研发目标", "stageDir": "01-研发目标", "deliverable": "产品研发任务书.xlsx"},
+      {"code": "02", "title": "市场研究", "stageDir": "02-市场调研", "deliverable": "竞品分析表.xlsx"},
+      {"code": "03", "title": "研发方向", "stageDir": "03-研发方向", "deliverable": "研发方向提案"},
+      {"code": "04", "title": "产品规划", "stageDir": "04-产品规划", "deliverable": "产品规划总表.xlsx"},
+      {"code": "05", "title": "产品设计与三维建模", "stageDir": "05-产品设计", "deliverable": "产品打样清单.xlsx与逐款03-工程结构图/（PPT展示系列全貌、主推款、设计亮点与代表性结构图）"},
+      {"code": "06", "title": "包装建议", "stageDir": "06-包装建议", "deliverable": "包装物料及成本清单.xlsx"},
+      {"code": "07", "title": "营销建议", "stageDir": "07-营销建议", "deliverable": "01-产品价值与内容/02-终端视觉陈列/03-新媒体传播/04-公关与活动"}
+    ]
+  },
   "formalStageDocs": {
     "01": "01-market-research/01-market-research.md",
     "02": "02-product-planning/02-product-planning.md",

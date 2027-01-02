@@ -38,6 +38,12 @@ SKU_CODE_RE = re.compile(r"\b(SKU-[A-Za-z0-9_-]+)\b")
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 FRIENDLY_VIEW_LABELS = {
+    "01-正面": "正面纯白正交视图",
+    "02-背面": "背面纯白正交视图",
+    "03-左侧面": "左侧面纯白正交视图",
+    "04-右侧面": "右侧面纯白正交视图",
+    "05-顶面": "顶面纯白正交视图",
+    "06-底面": "底面纯白正交视图",
     "01_hero_3q": "主视 3/4 构图留白区",
     "02_front_ortho": "正视正交构图留白区",
     "03_side_profile": "侧视轮廓构图留白区",
@@ -57,6 +63,19 @@ def sha256_bytes(data: bytes) -> str:
 
 def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
+
+
+def validate_v3_leadership_build_policy(plan: dict) -> list[str]:
+    """3.0 领导汇报出片策略守卫：仅允许单份可编辑 PPTX 与同源 PDF，禁止额外生成长版、短版、阶段册及重复报告。"""
+    if plan.get("layoutVersion") != "3.0" and plan.get("docType") != "jewelry-v3-proposal-plan":
+        return []
+    errs: list[str] = []
+    if plan.get("extraEditions") or plan.get("stageDecks") or plan.get("duplicateReports"):
+        errs.append("[V3_BUILD_EXTRA_EDITION_FORBIDDEN] 领导汇报禁止额外生成长版、短版、阶段册及重复报告")
+    ed = plan.get("edition")
+    if isinstance(ed, str) and ed in ("short", "full") or (isinstance(ed, dict) and ed.get("edition") in ("short", "full")):
+        errs.append("[V3_BUILD_LONG_SHORT_FORBIDDEN] 新项目仅输出单份领导汇报 PPTX + 同源 PDF，禁止拆分长版/短版")
+    return errs
 
 
 def detect_runtime_env(plan_path: str = "deck-plan.json", out_path: str = "collection-deck.pptx") -> dict:
@@ -1586,6 +1605,7 @@ def main() -> int:
     skipped_checks: list[str] = []
     warnings: list[str] = []
     errors: list[str] = []
+    errors.extend(validate_v3_leadership_build_policy(plan))
 
     # Gate 1: style-preview.lock.json SHA-256 verification (Decision 2A)
     lock_verified = False

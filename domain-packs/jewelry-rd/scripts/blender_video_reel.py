@@ -30,8 +30,9 @@ from pathlib import Path
 PRODUCT_COLLECTIONS=("COL_METAL_CAST","COL_HOLLOW_SKELETON","COL_FILIGREE_DECOR","COL_GEMS","COL_FINDINGS")
 
 ASPECT_PRESETS: dict[str, tuple[int, int]] = {
+    "16:9": (3840, 2160),
+    "16:9-1080p": (1920, 1080),
     "9:16": (1080, 1920),
-    "16:9": (1920, 1080),
     "3:4": (1080, 1440),
     "1:1": (1080, 1080),
 }
@@ -76,7 +77,8 @@ LIGHTING_PRESETS: dict[str, dict] = {
 }
 
 CAMERA_SCRIPTS: dict[str, str] = {
-    "orbit-360": "经典 360° 匀速环绕（精确 360*(N-1)/N 首尾无缝循环）",
+    "minimal-multi-shot": "极简多景别单条展示片（全貌→斜侧→局部/微距→完整定格，无人物实景与复杂道具，仅纯音乐）",
+    "orbit-360": "经典 360° 匀速环绕（兼容旧项目，新项目不再额外交单独转台片）",
     "hero-macro-push": "45° 英雄起幅 + 微距最近距离/最大焦距峰值推镜 + 缓拉收尾",
     "dual-beat-tilt": "双节拍俯仰展示（前 50% 15° 低仰环绕 + 后 50% 55° 俯视环绕）",
 }
@@ -156,9 +158,9 @@ def default_isolated_video_frames_dir() -> str:
 
 
 def emit_blender_snippet(
-    aspect: str = "9:16",
+    aspect: str = "16:9",
     lighting: str = "quiet-luxury-softbox",
-    camera_script: str = "orbit-360",
+    camera_script: str = "minimal-multi-shot",
     tier: str = "preview",
     duration_sec: float = 15.0,
     fps: int = 30,
@@ -398,7 +400,16 @@ def setup_camera_rig(studio_col, center, radius):
         cam_data.lens = lens_mm
         cam_data.keyframe_insert(data_path="lens", frame=frame)
 
-    if CAMERA_SCRIPT == "orbit-360":
+    if CAMERA_SCRIPT == "minimal-multi-shot":
+        f1 = max(2, int(round(TOTAL_FRAMES * 0.25)))
+        f2 = max(f1 + 1, int(round(TOTAL_FRAMES * 0.50)))
+        f3 = max(f2 + 1, int(round(TOTAL_FRAMES * 0.78)))
+        _set_cam_pose(1, 0.0, 18.0, 1.05, 65.0)
+        _set_cam_pose(f1, 38.0, 22.0, 0.96, 70.0)
+        _set_cam_pose(f2, 52.0, 16.0, 0.55, 95.0)
+        _set_cam_pose(f3, 15.0, 20.0, 0.88, 72.0)
+        _set_cam_pose(TOTAL_FRAMES, 0.0, 20.0, 1.02, 65.0)
+    elif CAMERA_SCRIPT == "orbit-360":
         _set_cam_pose(1, 0.0, 22.0, 1.0, 65.0)
         _set_cam_pose(TOTAL_FRAMES, end_yaw_deg, 22.0, 1.0, 65.0)
         if pivot.animation_data and pivot.animation_data.action:
@@ -675,9 +686,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--intermediate",action="store_true",help="仅制作无声中间件")
     parser.add_argument("--assemble-mp4", action="store_true", help="校验连续帧并调用本机 ffmpeg 将 PNG 序列帧封装为 H.264 yuv420p MP4")
     parser.add_argument("--run-live", action="store_true", help="仅在 Blender 内置 Python 环境中执行真实渲染（无 bpy 优雅 exit 3）")
-    parser.add_argument("--aspect", choices=list(ASPECT_PRESETS.keys()), default="9:16", help="视频画幅（默认 9:16）")
+    parser.add_argument("--aspect", choices=list(ASPECT_PRESETS.keys()), default="16:9", help="视频画幅（默认 16:9 4K）")
     parser.add_argument("--lighting", choices=list(LIGHTING_PRESETS.keys()), default="quiet-luxury-softbox", help="珠宝棚拍布光预设")
-    parser.add_argument("--camera-script", choices=list(CAMERA_SCRIPTS.keys()), default="orbit-360", help="15 秒运镜剧本")
+    parser.add_argument("--camera-script", choices=list(CAMERA_SCRIPTS.keys()), default="minimal-multi-shot", help="15-20s 极简多景别展示片运镜")
     parser.add_argument("--tier", choices=["preview", "final"], default="preview", help="渲染档位：preview(EEVEE快看) / final(Cycles精渲)")
     parser.add_argument("--keyframes-only", action="store_true", help="Phase 1 锁版模式：仅输出 0s / 7.5s / 15s 三张关键帧静图至 preview/keyframes/")
     parser.add_argument("--duration-sec", type=float, default=15.0, help="视频时长（秒，默认 15.0）")

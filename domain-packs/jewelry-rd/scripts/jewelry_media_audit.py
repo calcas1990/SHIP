@@ -3933,6 +3933,220 @@ def build_review_board(project_root: Path, spec_path: Path) -> dict:
     }
 
 
+V3_SIX_VIEW_ROLE_NAMES: tuple[str, ...] = (
+    "01-正面.png",
+    "02-背面.png",
+    "03-左侧面.png",
+    "04-右侧面.png",
+    "05-顶面.png",
+    "06-底面.png",
+)
+
+
+def audit_v3_project(
+    project_root: Path,
+    series_name: str,
+    skus: list[dict],
+    scope: str = "full",
+) -> dict:
+    """新规范 3.0 项目统一核验：中文目录、逐款结构图、六面白底图、纯音乐视频、AI 佩戴图用途、单份七章 PPTX + 同源 PDF；旧 2.x 只读兼容。"""
+    from v2.common import (
+        LAYOUT_LEGACY,
+        LAYOUT_V3,
+        V3_PROPOSAL_CHAPTERS,
+        V3_SIX_VIEW_FILES,
+        V3_STAGE_DIRS,
+        build_v3_delivery_plan,
+        detect_project_layout,
+        sku_folder_name,
+    )
+    from v2.motion import audit_pure_music_record
+    from jewelry_gate_check import verify_v3_layout
+
+    root = project_root.expanduser().resolve()
+    layout = detect_project_layout(root)
+    if layout == LAYOUT_LEGACY:
+        return {
+            "passed": True,
+            "layoutVersion": LAYOUT_LEGACY,
+            "readOnlyLegacy": True,
+            "errors": [],
+            "warnings": ["[LEGACY_READONLY] 检测到旧版 2.x 项目目录，保持只读兼容，不修改不迁移。"],
+        }
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    layout_rep = verify_v3_layout(root)
+    errors.extend(layout_rep.get("errors", []))
+    warnings.extend(layout_rep.get("warnings", []))
+
+    plan = build_v3_delivery_plan(series_name, skus, scope=scope)
+    if scope != "full":
+        return {
+            "passed": len(errors) == 0,
+            "layoutVersion": LAYOUT_V3,
+            "readOnlyLegacy": False,
+            "scope": scope,
+            "plan": plan,
+            "errors": errors,
+            "warnings": warnings,
+        }
+
+    sku_reports: list[dict] = []
+    drawing_hashes_all: dict[str, str] = {}
+    for entry in plan["skuDeliverables"]:
+        sku = entry["sku"]
+        sku_dir = root / entry["folder"]
+        six_hashes: dict[str, str] = {}
+
+        # 1. 工程结构图（每款必须独立存在，不能用六面图代替）
+        eng_dir = sku_dir / "03-工程结构图"
+        eng_files = [
+            f for f in sorted(eng_dir.iterdir())
+            if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in VALID_MEDIA_EXTS
+        ] if eng_dir.is_dir() else []
+        if not eng_files:
+            errors.append(f"[V3_ENGINEERING_DRAWING_MISSING] 款号 {sku} 缺少真实工程结构图（{entry['folder']}/03-工程结构图/ 为空或不存在）")
+        else:
+            for ef in eng_files:
+                drawing_hashes_all[sku] = _sha256_file(ef)
+
+        # 2. 六面纯白正交图（精确 6 张：正/背/左/右/顶/底；严禁缺背面图、严禁英雄/微距冒充、严禁镜像复用同图）
+        six_dir = sku_dir / "04-六面白底图"
+        missing_views: list[str] = []
+        if not six_dir.is_dir():
+            missing_views = list(V3_SIX_VIEW_FILES)
+            errors.append(f"[V3_SIX_VIEW_MISSING] 款号 {sku} 缺少 04-六面白底图/ 目录（缺失：{', '.join(missing_views)}）")
+        else:
+            for vname in V3_SIX_VIEW_FILES:
+                vp = six_dir / vname
+                if not vp.is_file():
+                    missing_views.append(vname)
+                    continue
+                ok_img, _, reason = _validate_image_file_and_wh(vp)
+                if not ok_img:
+                    errors.append(f"[V3_SIX_VIEW_INVALID] 款号 {sku} 六面图 {vname} 无法通过 PNG 像素校验：{reason}")
+                    continue
+                h = _sha256_file(vp)
+                if h in six_hashes.values():
+                    errors.append(f"[V3_SIX_VIEW_DUPLICATE] 款号 {sku} 六面图 {vname} 与其他视角文件内容完全相同（禁止复制或镜像补图）")
+                six_hashes[vname] = h
+            if missing_views:
+                errors.append(f"[V3_SIX_VIEW_MISSING] 款号 {sku} 六面纯白图缺项：{', '.join(missing_views)}")
+            # 拦截拿六面图冒充工程结构图
+            if sku in drawing_hashes_all and drawing_hashes_all[sku] in six_hashes.values():
+                errors.append(f"[V3_DRAWING_IS_RENDER] 款号 {sku} 工程结构图与六面图文件哈希一致（严禁用六面渲染代替工程结构图）")
+
+        # 3. 单条 15-20s 4K 16:9 纯音乐展示片（无人声、无拟音、无静音）
+        vid_path = root / entry["videoFile"]
+        audio_rec_path = vid_path.with_suffix(".audio.json")
+        if not vid_path.is_file() or vid_path.stat().st_size <= 0:
+            errors.append(f"[V3_VIDEO_MISSING] 款号 {sku} 缺少产品展示视频：{entry['videoFile']}")
+        if not audio_rec_path.is_file():
+            errors.append(f"[V3_VIDEO_AUDIO_RECORD_MISSING] 款号 {sku} 缺少纯音乐视频规格与声音记录：{audio_rec_path.name}")
+        else:
+            try:
+                rec = json.loads(audio_rec_path.read_text(encoding="utf-8"))
+                audit_pure_music_record(rec)
+            except (ValueError, OSError) as exc:
+                errors.append(f"[V3_VIDEO_AUDIO_FORBIDDEN] 款号 {sku} 视频音频记录不合格：{exc}")
+
+        # 4. 模特配搭图（佩戴图）按内容用途校验，拦截拿任意图片冒充佩戴图
+        wear_dir = sku_dir / "07-模特配搭图"
+        if wear_dir.is_dir():
+            wear_imgs = [
+                f for f in sorted(wear_dir.iterdir())
+                if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in VALID_IMAGE_EXTS
+            ]
+            if wear_imgs:
+                manifest_p = wear_dir / "wearing-manifest.json"
+                if not manifest_p.is_file():
+                    errors.append(f"[V3_WEARING_MISREPRESENTED] 款号 {sku} 07-模特配搭图/ 缺少用途核验清单 wearing-manifest.json（禁止拿任意图片冒充佩戴图）")
+                else:
+                    try:
+                        wm = json.loads(manifest_p.read_text(encoding="utf-8"))
+                        items = wm.get("items") if isinstance(wm, dict) else None
+                        if not isinstance(items, list) or not items:
+                            errors.append(f"[V3_WEARING_MISREPRESENTED] 款号 {sku} wearing-manifest.json 缺少有效条目")
+                        else:
+                            by_file = {str(it.get("file") or ""): it for it in items if isinstance(it, dict)}
+                            for wi in wear_imgs:
+                                meta = by_file.get(wi.name)
+                                if not meta:
+                                    errors.append(f"[V3_WEARING_MISREPRESENTED] 款号 {sku} 佩戴图 {wi.name} 未在 wearing-manifest.json 中登记")
+                                    continue
+                                if meta.get("purpose") != "wearing" or meta.get("sourceType") != "ai_generated":
+                                    errors.append(
+                                        f"[V3_WEARING_MISREPRESENTED] 款号 {sku} 图片 {wi.name} 用途或来源不合"
+                                        f"（须 purpose='wearing' 且 sourceType='ai_generated'，当前：{meta.get('purpose')}/{meta.get('sourceType')}）"
+                                    )
+                                if meta.get("sku") != sku:
+                                    errors.append(f"[V3_WEARING_MISREPRESENTED] 款号 {sku} 佩戴图 {wi.name} 错绑款号 {meta.get('sku')}")
+                                actual_h = _sha256_file(wi)
+                                if str(meta.get("sha256") or "").lower() != actual_h:
+                                    errors.append(f"[V3_WEARING_MISREPRESENTED] 款号 {sku} 佩戴图 {wi.name} 摘要与清单不符")
+                                if actual_h in six_hashes.values() or actual_h == drawing_hashes_all.get(sku):
+                                    errors.append(f"[V3_WEARING_MISREPRESENTED] 款号 {sku} 佩戴图 {wi.name} 复用六面图或工程图冒充佩戴图")
+                    except (ValueError, OSError) as exc:
+                        errors.append(f"[V3_WEARING_MISREPRESENTED] 款号 {sku} wearing-manifest.json 解析失败：{exc}")
+
+        sku_reports.append({
+            "sku": sku,
+            "engineeringDrawings": len(eng_files),
+            "sixViewsValid": len(six_hashes),
+            "missingViews": missing_views,
+        })
+
+    # 5. 整体提案：单份七章可编辑 PPTX + 同源 PDF
+    pptx_path = root / plan["proposalPptx"]
+    pdf_path = root / plan["proposalPdf"]
+    ok_pptx, slide_cnt, pptx_err = _inspect_ooxml_pptx(pptx_path) if pptx_path.is_file() else (False, 0, "文件不存在")
+    if not ok_pptx:
+        errors.append(f"[V3_PROPOSAL_PPTX_INVALID] 缺少有效七章整体研发提案 PPTX（{plan['proposalPptx']}）：{pptx_err}")
+    if not pdf_path.is_file() or pdf_path.stat().st_size < 16 or not pdf_path.read_bytes().startswith(b"%PDF-"):
+        errors.append(f"[V3_PROPOSAL_PDF_INVALID] 缺少同源整体研发提案 PDF（{plan['proposalPdf']}）")
+    manifest_prop = (root / V3_STAGE_DIRS["08"] / "最终结果" / "proposal-manifest.json")
+    if manifest_prop.is_file():
+        try:
+            pm = json.loads(manifest_prop.read_text(encoding="utf-8"))
+            expected_codes = [c for c, _, _ in V3_PROPOSAL_CHAPTERS]
+            actual_codes = [str(ch.get("code") or "") for ch in (pm.get("chapters") or [])]
+            if actual_codes != expected_codes:
+                errors.append(f"[V3_PROPOSAL_CHAPTERS_INVALID] 整体提案章节须固定七章 {expected_codes}，当前：{actual_codes}")
+            ch5_skus = pm.get("chapter05RepresentativeDrawingSkus") or pm.get("chapter05DrawingSkus") or []
+            expected_skus = [e["sku"] for e in plan["skuDeliverables"]]
+            if not ch5_skus:
+                errors.append("[V3_PROPOSAL_CH5_DRAWINGS_MISSING] 第五章须至少展示 1 款代表性三维结构平面图（每款完整结构图已核验落盘于逐款 03-工程结构图/）")
+            elif not set(ch5_skus) <= set(expected_skus):
+                errors.append(f"[V3_PROPOSAL_CH5_UNKNOWN_SKU] 第五章代表性结构图含未知款号：{sorted(set(ch5_skus) - set(expected_skus))}")
+            if pm.get("extraEditions") or pm.get("stageDecks") or pm.get("duplicateReports"):
+                errors.append("[V3_PROPOSAL_EXTRA_EDITION_FORBIDDEN] 领导汇报禁止额外生成长版、短版、阶段册及重复报告")
+            if ok_pptx and pm.get("pptxSha256") and str(pm["pptxSha256"]).lower() != _sha256_file(pptx_path):
+                errors.append("[V3_PROPOSAL_PDF_NOT_SAME_SOURCE] 同源清单 pptxSha256 与实际 PPTX 不一致")
+        except (ValueError, OSError) as exc:
+            errors.append(f"[V3_PROPOSAL_MANIFEST_INVALID] proposal-manifest.json 解析失败：{exc}")
+    prop_dir = root / V3_STAGE_DIRS["08"] / "最终结果"
+    if prop_dir.is_dir():
+        extra_decks = [
+            p.name for p in prop_dir.iterdir()
+            if p.is_file() and p.suffix.lower() == ".pptx" and p.name != pptx_path.name
+        ]
+        if extra_decks:
+            errors.append(f"[V3_PROPOSAL_EXTRA_PPTX_FORBIDDEN] 08-整体提案/最终结果 禁止额外生成长版/短版/阶段册：{', '.join(sorted(extra_decks))}")
+
+    return {
+        "passed": len(errors) == 0,
+        "layoutVersion": LAYOUT_V3,
+        "readOnlyLegacy": False,
+        "seriesName": series_name,
+        "plan": plan,
+        "skuReports": sku_reports,
+        "proposalSlides": slide_cnt,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="jewelry_media_audit.py",
@@ -3984,6 +4198,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--approval-list", type=Path)
     parser.add_argument("--inspect-inventory", action="store_true", help="历史结构核对，禁止交付")
     parser.add_argument("--scoped-acceptance", action="store_true")
+    parser.add_argument("--audit-v3", type=Path, default=None, help="按新规范 3.0 核验项目交付（传入含 seriesName 与 skus 的 JSON）")
     return parser
 
 
@@ -4410,6 +4625,16 @@ def verify_delivery_deck(root, path, item, partial, scope, revoked=None):
 
 def main() -> int:
     args = build_parser().parse_args()
+    if args.audit_v3 and args.project_root:
+        spec = json.loads(args.audit_v3.read_text(encoding="utf-8"))
+        rep = audit_v3_project(
+            args.project_root,
+            spec["seriesName"],
+            spec.get("skus", []),
+            scope=spec.get("scope", "full"),
+        )
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+        return 0 if rep["passed"] else 1
     release = args.formal_deliverables or args.scoped_acceptance
     if (release and args.inspect_inventory) or (args.formal_deliverables and args.scoped_acceptance) or ((release or args.inspect_inventory) and not args.project_root):
         return 2

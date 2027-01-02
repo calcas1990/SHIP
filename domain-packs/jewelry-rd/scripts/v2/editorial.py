@@ -659,6 +659,47 @@ def verify_plan(plan,root,z=None):
             inspect_slide(z,slide)
 
 
+def validate_v3_proposal_chapters(chapters, skus, *, sku_drawing_folders=None, extra_editions=None, slide_count=None):
+    """核对 3.0 领导汇报单份固定七章提案：每款业务目录须有独立三维结构平面图，PPT 第五章仅展系列全貌/主推款/设计亮点与代表性结构图，禁止长短版与阶段册。"""
+    from .common import V3_PROPOSAL_CHAPTERS
+    need(not extra_editions, f"禁止额外生成长版、短版、阶段册及重复报告：{extra_editions}")
+    expected = [c for c, _, _ in V3_PROPOSAL_CHAPTERS]
+    actual = [str(ch.get("code") or "") for ch in chapters]
+    need(actual == expected, f"整体提案章节须固定七章 {expected}，当前：{actual}")
+    expected_skus = [str(s["sku"] if isinstance(s, dict) else s) for s in skus]
+    need(expected_skus, "至少需要 1 款有效 SKU")
+    ch5 = next((ch for ch in chapters if str(ch.get("code")) == "05"), {})
+    if sku_drawing_folders is not None:
+        if isinstance(sku_drawing_folders, dict):
+            covered = {str(k) for k, v in sku_drawing_folders.items() if v}
+        else:
+            covered = {str(k) for k in sku_drawing_folders}
+        missing_folder = sorted(set(expected_skus) - covered)
+        need(not missing_folder, f"每款产品须在业务目录 03-工程结构图/ 输出独立三维结构平面图，缺失：{missing_folder}")
+    elif isinstance(ch5.get("engineeringDrawingDirs"), dict):
+        missing_dirs = sorted(set(expected_skus) - set(ch5["engineeringDrawingDirs"].keys()))
+        need(not missing_dirs, f"每款产品须声明独立 03-工程结构图/ 目录，缺失：{missing_dirs}")
+    rep_skus = list(ch5.get("representativeDrawingSkus") or ch5.get("engineeringDrawingSkus") or [])
+    need(len(rep_skus) >= 1, "第五章须至少展示 1 款代表性三维结构平面图")
+    unknown_rep = sorted(set(rep_skus) - set(expected_skus))
+    need(not unknown_rep, f"第五章代表性结构图含未知款号：{unknown_rep}")
+    note = None
+    if slide_count is not None:
+        sc = int(slide_count)
+        if sc < 8 or sc > 12:
+            note = f"当前 {sc} 页（建议 8–12 页，可按实际内容灵活调整）"
+    return dict(
+        passed=True,
+        chapters=expected,
+        suggestedSlideRange=[8, 12],
+        paginationNote=note,
+        chapter05RepresentativeDrawingSkus=rep_skus,
+        chapter05DrawingSkus=rep_skus,
+        requiredFolderDrawingSkus=expected_skus,
+        forbidExtraEditions=True,
+    )
+
+
 def pair(plans):
     need(len(plans)==2 and {p["edition"]["edition"] for p in plans}==set(ED),"06 缺同源双版")
     a,b=plans

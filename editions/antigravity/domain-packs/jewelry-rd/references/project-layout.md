@@ -1,59 +1,45 @@
-# 珠宝系列项目目录骨架与存量接盘规范
+# 珠宝系列项目统一中文文件结构与旧项目兼容规范
 
-本规范适用于 [jewelry-rd 领域包](../README.md) 全阶段落盘：统一编号抽屉与正式底稿、隔离过程废稿、收敛四大终稿出口、硬禁 `.blend1` 残留，并规范存量接盘与冲突前置裁决。
+本规范适用于 [jewelry-rd 领域包](../README.md) 新项目（`layoutVersion: "3.0"`）。新旧规范按项目版本明确区分：新项目默认启用统一中文目录与单源交付；旧 2.x 英文目录项目（含 `control/truth.json`、`DELIVERABLES/`）默认只读兼容，不原位迁移、不删除、不改签名或历史摘要。
 
-## 1. 统一编号目录骨架与正式底稿路径
+## 1. 新项目统一中文一级目录（`00..08` + `99-系统管理`）
 
-项目根目录仅留 `COLLECTION_BRIEF.md` 与 `HANDOFF.md`，其余按抽屉落盘，严禁根目录平铺草稿、散图或脚本：
+以正式系列名称作为项目根目录。阶段启用时仅建 `过程` 和 `最终结果` 两个直接子目录，不预建无用下级分类。`00-原始资料` 和 `99-系统管理` 为存储/管理区，不套两层。每件独立成果只存一处，取消常驻 `DELIVERABLES/` 四大旧出口与根目录散放技术文件。
 
-```text
-<collection-project-root>/
-├── COLLECTION_BRIEF.md  # 单一真相源（01→06 逐段冻结）
-├── HANDOFF.md  # 跨阶段/跨 AI 交接卡（<=40 行 / <=1536B / 8 槽位）
-├── 00-待老板确认/  # 滚动审阅暂存区（发 Gate 卡前清空刷新，仅放本轮副本 + 00-先看这里.html，结项清空）
-├── 00-reference-readonly/  # 存量接盘与参考原件只读仓（严禁改写）
-│   ├── raw_archive/  # 原始文件包原样解包留底
-│   ├── selected_hero_refs/  # 精选 3–6 张标杆图/实拍/标杆 .blend
-│   └── CONFLICT_DECISIONS.md  # 原稿冲突前置裁决表（开工前签字生效）
-├── 01-market-research/  # 阶段 1：01-market-research.md（含固定 5 段汇报摘要）
-├── 02-product-planning/  # 阶段 2：02-product-planning.md + bom-budget.json
-├── 03-design/  # 阶段 3：03-product-design.md + 按款号分抽屉 <sku>/
-│   └── <sku>/{sketches/, concept_renders/, tech_drawings/}  # 草图 / 3A 正交母图 / 3B 0.05mm 三视图
-├── 04-3d-cad/  # 阶段 4：04-prototyping-review.md + 按款号分抽屉 <sku>/（禁 .blend1）
-│   └── <sku>/{blend/, stl/, studio_renders/, media_anchors/, videos/}  # v01..v04 / STL+起版单+audit / 6视角 / 锚点 / 视频
-├── 05-vi-packaging/  # 阶段 5：05-vi-packaging.md + 分类资产
-│   └── {vi_system/, packaging/packaging-spec.json, display/<job-id>/}  # VI / 包装与国标 / 陈列(误差<=25%)
-├── 06-marketing/  # 阶段 6：06-marketing-promotion.md + 分类资产
-│   └── {copy_and_pr/, wearing_shots/<job-id>/, scene_shots/<job-id>/, videos/}  # 文案公关 / 佩戴 / 场景 / 短视频
-├── 07-deck/  # 阶段 7：6 份正式 .pptx、deck-plan.json、deck-outline.md、style-preview.html、style-preview.lock.json、qa-renders/
-├── DELIVERABLES/  # 四大终稿一键打包出口（仅放经审定全绿终稿）
-│   ├── 01-全套汇报PPT/  # 6 份正式 .pptx（01市场洞察..06系列总方案；兼容旧 4 份映射）
-│   ├── 02-给工厂起版包/  # FACTORY_TECH_PACK.json、*_ref_mm.stl、3B 工程图、打样清单、6 视角精渲
-│   ├── 03-给品牌与宣发包/  # VI 规范、packaging-spec.json、终端陈列图、合规文案与公关资料包
-│   └── 04-视觉与视频资产包/  # 终稿效果图、佩戴图、场景图、6 视角棚拍与视频成片
-└── _archive_and_scripts/  # 保护 control/project-scope.json，禁清理与外发
-```
+| 一级目录 | 过程 | 最终结果 |
+|---|---|---|
+| `00-原始资料` | 用户原件只读，保留原名，不改写不重复解包 | 按需分品牌资料、原始需求、产品资料、参考图片 |
+| `01-研发目标` | 必要的需求依据及测算 | `产品研发任务书.xlsx` |
+| `02-市场调研` | 有效资料与备选图片 | `竞品分析表.xlsx`、`竞品图片/品牌名`（结论入提案第二章） |
+| `03-研发方向` | 有保留价值的方向探索 | 文化与灵感图片、元素提取、概念草图、基本型设计、材质与工艺 |
+| `04-产品规划` | 必要的成本及经营测算 | `产品规划总表.xlsx`（8 张工作表：渠道规划至研发任务） |
+| `05-产品设计` | 设计探索、必要建模里程碑与修改依据 | `产品打样清单.xlsx`、`00-系列整体`、逐款文件夹 |
+| `06-包装建议` | 必要的包装探索 | `包装物料及成本清单.xlsx`、品牌视觉应用、首饰盒、手提袋、内托设计、随附卡证、包装组合效果图 |
+| `07-营销建议` | 实际采用的创意及策划依据 | `01-产品价值与内容`、`02-终端视觉陈列`、`03-新媒体传播`、`04-公关与活动` |
+| `08-整体提案` | 需要复用的排版资料 | `<系列名>整体研发提案.pptx`、`<系列名>整体研发提案.pdf`（面向领导汇报、固定七章、建议 8–12 页灵活调整、结论优先大图为主；第五章展系列全貌/主推款/亮点与代表性结构图；禁长短版、阶段册及重复报告） |
+| `99-系统管理` | 隔离范围、版本、真源指针、资产索引、授权与核验记录 | 不进入对外交付，不在根目录散放技术文件 |
 
-> 显式路径提示：`03-design/<sku>/` 下含 `sketches/`、`concept_renders/`、`tech_drawings/`；`04-3d-cad/<sku>/` 下含 `blend/`、`stl/`、`studio_renders/`、`media_anchors/`、`videos/`；`05-vi-packaging/` 下含 `vi_system/`、`packaging/`、`display/`；`06-marketing/` 下含 `copy_and_pr/`、`wearing_shots/`、`scene_shots/`、`videos/`。
+**过程留存与清理**：过程仅留继续编辑、回退或核实依据的内容；临时预览、渲染帧和工具缓存放临时位置，成功后仅清理本次生成的无用临时件。禁留 `*.blend1`/`*.blend2`/`*.blend@`、`*.tmp`、`.DS_Store`。
 
-## 2. 终稿交付窗口、过程隔离与 `.blend1` 硬禁令
+## 2. 产品设计的逐款唯一目录（`05-产品设计/最终结果/`）
 
-1. **四大终稿出口（`DELIVERABLES/`）**：过程迭代留存 `01`–`07` 溯源；仅经人工拍板且门禁全绿终稿归集至 `DELIVERABLES/` 下四大目录（`--formal-deliverables` 真核验 6 份真 OOXML PPTX，旧4份仅迁移）。
-2. **过程产物隔离（`_archive_and_scripts/`）**：临时脚本、否决白模截图、比例误差超 `25%` 打回 AI 图与过期草稿统一移入 `_archive_and_scripts/`，禁混入阶段主目录或 `DELIVERABLES/`。
-3. **自动备份硬禁令**：严禁工作目录保留 `*.blend1`/`*.blend2`/`*.blend@`、`*.tmp`、`.DS_Store`；`blend/` 仅留语义化里程碑（`v01_blockout..v04_render.blend`）。仅 `00-reference-readonly/raw_archive/` 历史备份按只读告警留痕。
+`00-系列整体/` 仅存系列主视觉、全家福、系列组合搭配等跨款成果。每款按 `序号-款号-产品名称` 建立唯一目录（序号不作款号），跨渠道共用同一份：
 
-## 3. 存量老项目接盘标准入口
+| 逐款子目录 | 内容与交付要求 |
+|---|---|
+| `01-设计图` | 定稿草图、产品设计效果图 |
+| `02-三维模型` | `最终可编辑模型.blend`、`毫米工程模型.stl`，必要分件随款 |
+| `03-工程结构图` | 真实三维结构平面图、尺寸图，必要时补剖面、局部放大、拆解及装配图（禁六面渲染冒充） |
+| `04-六面白底图` | `01-正面.png`、`02-背面.png`、`03-左侧面.png`、`04-右侧面.png`、`05-顶面.png`、`06-底面.png`（正交纯白，左右分渲禁镜像） |
+| `05-产品展示视频` | `<款号>-产品展示.mp4`（单条 15–20s 4K 16:9 30fps，仅纯音乐，无人声、无拟音、无静音） |
+| `06-商业效果图` | 经确认的 AI 商业主图及细节图 |
+| `07-模特配搭图` | AI 真人佩戴、服饰配搭（须带用途核验清单，禁任意图冒充） |
+| `08-静物场景图` | AI 静物及主题场景 |
+| `09-工厂起版资料` | 可读起版技术单、工艺要求及必要生产参数，复用本款模型和图纸 |
 
-1. 原件只读，获准才留副本于 `00-reference-readonly/raw_archive/`，改稿另存阶段抽屉，逐件记授权与父摘要。
-2. **精选参考夹（`selected_hero_refs/`）**：开工前精选 **`3–6` 张**标杆图/实拍放入 `00-reference-readonly/selected_hero_refs/`，按 `01_silhouette.*`、`02_finish.*`、`03_setting.*` 编号标注用途。
-3. **冲突前置裁决表（`CONFLICT_DECISIONS.md`）**：存量项目须在 `COLLECTION_BRIEF.md` 标 `模式：takeover` 并配此表；冲突项单选拍板签字后方可进 03A/04，无冲突须显式签署 `无冲突 / NO_CONFLICT` + 签字人与日期：
+工厂另需打包时按批准范围临时导出，排除内部毛利、渠道预算等无关资料；不常驻第二套交付目录。
 
-| 冲突编号 | 冲突维度 | 原稿既有值（附文件名） | 新需求 / 门禁要求 | 克重与 BOM 代价 | 拍板裁决（二选一） |
-|---|---|---|---|---|---|
-| `C-01` | 尺寸 / 石数 / 材质 / 工艺 | 例：原稿 14 颗副石、实心背 | 例：预算限 10 颗、需镂空减重 | 净重差 ±0.6g / BOM 差 ¥380 | `[ ] 以原稿为准` / `[ ] 以新需求为准` |
+## 3. 旧项目兼容与校验入口
 
-## 4. 滚动审阅暂存区（`00-待老板确认/`）与一屏看板
-
-1. **刷新副本**：停在 Gate 发决策卡前，运行 `python3 -B scripts/jewelry_media_audit.py --project-root <dir> --build-review-board <spec.json>` 清空刷新 `00-待老板确认/`，仅拷入本轮待审副本并改用中文编号名（如 `01-主推款白模4视角.png`、`02-市场调研与立项方案.pptx`），严禁改动 `01..07/` 原件。
-2. **纯离线一屏看板（`00-先看这里.html`）**：由上述子命令确定性生成零外链、零 CDN 离线 HTML，一屏含四段：本轮大白话摘要、克重/成本/毛利与风险卡片、相对路径图片网格与非图文件卡片、选择题通俗利弊对照表。
-3. **结项清空与门禁**：拍板进下一轮即覆盖刷新；终稿交付前运行 `--clear-review-staging` 清空，禁混入 `DELIVERABLES/`。常规 `--check-hygiene` 放行该目录（仍拦 `.blend1`/`.tmp`）；`--formal-deliverables` 默认硬阻断残留。
+- 新项目校验：`python3 -B scripts/jewelry_gate_check.py --check-v3-layout <dir>` 与 `python3 -B scripts/jewelry_media_audit.py --project-root <dir> --audit-v3 <spec.json>`。
+- 存量旧 2.x 项目（含 `01-market-research..07-deck`、`DELIVERABLES/`、`control/truth.json`）自动识别为 `layoutVersion: "2.x"`，保持只读兼容，原件只读不改写。

@@ -2,7 +2,20 @@
 import re
 import subprocess
 import sys
-from .common import ROOT, axis, data, need, parse, topo, MODES
+from .common import (
+    LAYOUT_LEGACY,
+    LAYOUT_V3,
+    ROOT,
+    V3_PROPOSAL_CHAPTERS,
+    axis,
+    card_to_v3_chapter,
+    card_to_v3_stage,
+    data,
+    need,
+    parse,
+    topo,
+    MODES,
+)
 
 EXT = {"channel":["B01","B03","B05","B07"], "store":["B02","B03","E05","E06","E07","G05","B07"],
        "display":["E05","E06","E07"],"film":["F06"],"strategy":["A01","A02","A03","A04","A05","A06","B01","XDeck"],
@@ -89,6 +102,8 @@ def route(x):
     if full_title and not explicit:
         explicit=[full_title]
     opts=x.get("package")
+    layout_version=x.get("layoutVersion",LAYOUT_V3)
+    need(layout_version in (LAYOUT_V3,LAYOUT_LEGACY),"未知项目布局版本")
     if not opts:
         positive=re.sub(r"(?:不要|不做|排除|无需|不含|别做|不用)(?:做|跑|开)?(?:全案|全流程|工厂提案|ODM|快反测款|电商测款|单品棚拍|极速打样起版|前期比稿提案|已有方案出大片)","",text,flags=re.I)
         matched=[k for k,v in PACKAGES.items() if re.search(v,positive,re.I)]
@@ -98,8 +113,8 @@ def route(x):
     if opts:
         need(opts in PACKAGES,"未知套餐")
         if opts=="full":
-            selected=[k for k in idx if k[0]<="E"]+"F01 F02 F03 F04 F05 G01 G07 XDeck".split()+x.get("channels",[])
-            books=["0"+str(i) for i in range(1,7)]
+            selected=[k for k in idx if k[0]<="E"]+"F01 F02 F03 F04 F05 F06 G01 G07 XDeck".split()+x.get("channels",[])
+            books=["0"+str(i) for i in range(1,7)] if layout_version==LAYOUT_LEGACY else ["proposal"]
         elif opts=="odm":
             selected="B02 B04 B05 B07 C02 C03 C06 D01 D02 D03 G09 XDeck".split()+x.get("applicable",[])
             books=["custom"]
@@ -171,6 +186,11 @@ def route(x):
     if not explicit and not opts and not ext and not re.search("珠宝|首饰|黄金|吊坠|项链|钻石|戒指|耳饰|配链|穿链|佩戴图|竞品|整店|柜位|审美锚|商业片|配托|婚嫁旅程|自戴旅程|[A-G]\\d\\d|XDeck",text,re.I) and not x.get("jewelry"):
         need(False,"请限定珠宝对象")
     edges={k:list(idx.get(k,{}).get("requires",[])) for k in selected}
+    # 新规范硬顺序：先规划（B）后逐款设计（D），研发方向（C）可在规划前完成母形与概念探索，但不提前批量画具体款
+    if layout_version==LAYOUT_V3 and "D01" in edges:
+        for plan_card in ("B01","B02","B03","B04"):
+            if plan_card in selected and plan_card not in edges["D01"]:
+                edges["D01"].append(plan_card)
     if "XDeck" in selected:
         edges["XDeck"]=[k for k in selected if k!="XDeck"]
     if "store" in ext and "B07" in edges:
@@ -184,19 +204,25 @@ def route(x):
     production={}
     for k in order:
         if k in ("F02","F03","F05","E02","E05","E06","E07","E08"):
-            production[k]="效果图仅摄影级 AI + 同款同版 3D 1:1 锚定与光影融合"
+            production[k]="商业视觉仅使用 AI 图像生成，复用已确认设计图与六面图锚定，严禁用三维人物或三维场景代替"
         elif k in ("D08","D09","F01","F04"):
-            production[k]="Blender 仅工程、纯产品极简渐变或透明正交锚点"
+            production[k]="真实三维模型仅负责产品与工程（结构平面图与正/背/左/右/顶/底六面纯白正交图）"
         elif k=="F06":
-            production[k]="产品或结构视频，成片必交 BGM 和动作拟音"
+            production[k]="单条 15-20s 4K 16:9 极简多景别产品展示片，仅纯音乐，无人声、无拟音、无静音"
     if re.search("纯3[Dd]|纯三维|只用[Bb]lender",text) and set(order)&{"F02","F03","F05"}:
         need(False,"场景与佩戴禁止纯三维，请改用摄影级 AI 与同版 3D 锚点")
+    stage_map={k:card_to_v3_stage(k) for k in order}
+    chapter_map={k:card_to_v3_chapter(k) for k in order}
+    editions=["short","full"] if (layout_version==LAYOUT_LEGACY and "06" in books) or "layout07" in ext else []
     return dict(production=production,state="rescope" if removed and (opts or explicit or ext) else "plan",cards=order,
+                layoutVersion=layout_version,planningBeforeDesign=layout_version==LAYOUT_V3,
+                stageMap=stage_map,chapterMap=chapter_map,
+                proposalChapters=[{"code":c,"title":t,"stageDir":d} for c,t,d in V3_PROPOSAL_CHAPTERS] if layout_version==LAYOUT_V3 and "XDeck" in order else [],
                 scenario="首店VI-SI" if "storeVI" in ext else "整店货盘与陈列" if "store" in ext else "单系列新品研发",
-                editions=["short","full"] if "06" in books else [],legacyMapping=mapping,
+                editions=editions,legacyMapping=mapping,
                 excluded=sorted(set(excluded)),removed=removed,extensions=ext,books=sorted(set(books)),
                 requires=edges,needSignedInputs=missing,package=opts,mode=MODES[x["mode"]] if "mode" in x else None,modeNeeded="mode" not in x,
-                handoff=[idx[k]["output"] if k in idx else "已授权册" for k in order])
+                handoff=[idx[k]["output"] if k in idx else "整体研发提案（七章 PPTX + 同源 PDF）" for k in order])
 
 
 def load_card(x):
