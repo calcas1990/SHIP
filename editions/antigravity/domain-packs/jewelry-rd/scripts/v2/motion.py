@@ -231,7 +231,7 @@ def sound_order(order,root):
     need(order["style"] in ("minimal-instrumental","eastern-instrumental"),"仅克制极简纯音乐或东方器乐")
     voice=order.get("voice",False)
     need(type(voice) is bool,"旁白开关")
-    legacy_mode = bool(order.get("legacyAudioCompat", False)) or order.get("audioMode") == "legacy-nine-shot"
+    legacy_mode = order.get("legacyAudioCompat") is True
     if not legacy_mode:
         need(voice is False, "新规范产品展示片严禁人声或旁白")
         need(set(order["stems"]) == {"bgm"}, "新规范产品展示片仅允许纯音乐 bgm，严禁拟音或人声分轨")

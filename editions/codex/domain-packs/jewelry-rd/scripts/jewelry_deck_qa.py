@@ -21,6 +21,16 @@ from pathlib import Path
 PACK_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACK_DIR / "scripts"))
 from v2 import backfill
+from v2.chart_png_utils import (
+    audit_charts,
+    chart_allowed,
+    chart_data,
+    chart_json,
+    chart_parts,
+    chart_sources,
+    check_chart_parts,
+    expand_presets_config,
+)
 GATES_PATH = PACK_DIR / "references/engineering-gates.json"
 PRESETS_PATH = PACK_DIR / "references/ppt-style-presets.json"
 BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
@@ -53,6 +63,30 @@ CLAUSE_SPLIT_RE = re.compile(r"[，。；！？!?;\n]+")
 RESEARCH_SLIDE_HINT_RE = re.compile(r"(?:市场调研|市场分析|竞品拆解|社媒词频|痛点统计|客群画像|TAM|SAM|SOM)")
 
 
+def _check_v3_font_availability(zh_font: str = "PingFang SC") -> str | None:
+    """跨平台检查主中文字体可用性（缺失 PingFang SC 时给出轻量回退建议，不阻断 CI）。"""
+    if sys.platform == "darwin":
+        candidates = (
+            Path("/System/Library/Fonts/PingFang.ttc"),
+            Path("/System/Library/Fonts/Supplemental/PingFang.ttc"),
+            Path("/System/Library/AssetsV2/com_apple_MobileAsset_Font7"),
+        )
+        if any(c.exists() for c in candidates):
+            return None
+    fc = shutil.which("fc-list")
+    if fc:
+        try:
+            proc = subprocess.run([fc, ":family"], capture_output=True, text=True, timeout=5, check=False)
+            if proc.returncode == 0 and zh_font.lower() in (proc.stdout or "").lower():
+                return None
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return (
+        f"[V3_FONT_FALLBACK_WARN] 当前环境未检测到「{zh_font}」字体，跨平台转 PDF/渲染可能回退字体导致折行变化；"
+        "建议安装 Noto Sans CJK SC 并在导出的 PDF 中复核折行余量"
+    )
+
+
 def inspect_v3_pptx_file(
     pptx_path: Path,
     plan: dict | None = None,
@@ -61,11 +95,11 @@ def inspect_v3_pptx_file(
     forbidden_values: list[str] | None = None,
 ) -> dict:
     """对真实生成的 3.0 黑白极简 PPTX 执行零外部依赖静态校验：
-    1) 图片真实嵌入（ppt/media + slide rels + <p:pic>）；
-    2) 文字与图框边界、无越界、无文本框重叠；
-    3) 原生对象可编辑性（<p:txBody> 与 <a:tbl>、数字右对齐、无彩色表头/斑马条/阴影渐变）；
-    4) 黑白主题色一致（#FFFFFF 背景）；
-    5) 对外受众（factory/channel）正文、表格、备注、隐藏页零泄露校验。
+    1) 图片真实嵌入（ppt/media + slide rels + <p:pic>，区分 brand_logo 与业务图）与纵横比畸变（<=3%）；
+    2) 文字与图框边界、无越界、无文本框重叠、无图文重叠与 68pt KPI 折行防撞；
+    3) 原生对象可编辑性（<p:txBody> 与 <a:tbl>、数字右对齐、表头 1.25pt 黑粗底锚线、无彩色表头/斑马条/阴影渐变）；
+    4) 黑白主题色一致（内容页 #FFFFFF，section_divider 纯黑 #0A0A0A 且右半锚定 x>=6.67in）；
+    5) 核心 L1 合规拦截（广告法违禁词、AI 模板腔、[UNKNOWN]/[NEED_UNLOCK]/TBD 占位符）及对外受众零泄露校验。
     """
     from v2.cooperation import audit_external_disclosure, normalize_audience
     from v2.editorial import (
@@ -80,12 +114,19 @@ def inspect_v3_pptx_file(
     errors: list[str] = []
     warnings: list[str] = []
     eff_aud = normalize_audience(audience or (plan or {}).get("audience"))
+    is_draft_plan = bool(isinstance(plan, dict) and plan.get("mode") == "draft")
+    gates = json.loads(GATES_PATH.read_text(encoding="utf-8")) if GATES_PATH.is_file() else {}
+    font_warn = _check_v3_font_availability("PingFang SC")
+    if font_warn:
+        warnings.append(font_warn)
     p = Path(pptx_path)
     if not p.is_file():
-        return {"passed": False, "errors": [f"[V3_PPTX_MISSING] 未找到待检文件：{p}"], "warnings": []}
+        return {"passed": False, "errors": [f"[V3_PPTX_MISSING] 未找到待检文件：{p}"], "warnings": warnings}
 
     embedded_media_files: list[str] = []
     pic_count = 0
+    business_pic_count = 0
+    logo_pic_count = 0
     table_count = 0
     text_box_count = 0
     all_texts: list[str] = []
@@ -94,7 +135,7 @@ def inspect_v3_pptx_file(
     with zipfile.ZipFile(p, "r") as zf:
         names = set(zf.namelist())
         if "ppt/presentation.xml" not in names:
-            return {"passed": False, "errors": ["[V3_PPTX_INVALID] 缺少 ppt/presentation.xml"], "warnings": []}
+            return {"passed": False, "errors": ["[V3_PPTX_INVALID] 缺少 ppt/presentation.xml"], "warnings": warnings}
         pres = ET.fromstring(zf.read("ppt/presentation.xml"))
         sz = pres.find("p:sldSz", NS)
         if sz is None or (sz.get("cx"), sz.get("cy")) != ("12192000", "6858000"):
@@ -109,6 +150,7 @@ def inspect_v3_pptx_file(
             errors.append("[V3_PPTX_NO_SLIDES] PPTX 无任何幻灯片")
 
         plan_slides_list = list((plan or {}).get("slides") or [])
+        slide_ctx = "public_copy" if eff_aud in ("factory", "channel") else "internal_review"
         for s_idx, s_name in enumerate(slide_files, 1):
             s_root = ET.fromstring(zf.read(s_name))
             if s_root.get("show") in ("0", "false"):
@@ -138,7 +180,7 @@ def inspect_v3_pptx_file(
                 if s_root.find(f".//{forbid_tag}", NS) is not None:
                     errors.append(f"[V3_PPTX_FORBIDDEN_EFFECT] 第 {s_idx} 页包含禁用装饰效果：{forbid_tag}")
 
-            # 校验图片关系真实存在
+            # 校验图片关系真实存在、纵横比畸变（>3%）并区分 brand_logo 与业务主图
             rel_name = f"ppt/slides/_rels/slide{s_idx}.xml.rels"
             rel_targets: dict[str, str] = {}
             if rel_name in names:
@@ -146,16 +188,60 @@ def inspect_v3_pptx_file(
                 for rel in r_root.findall("rel:Relationship", NS):
                     rel_targets[rel.get("Id", "")] = rel.get("Target", "")
 
+            business_pic_boxes_pt: list[tuple[float, float, float, float]] = []
             for pic in s_root.findall(".//p:pic", NS):
                 pic_count += 1
+                p_nv = pic.find("p:nvPicPr/p:cNvPr", NS)
+                p_name = (p_nv.get("name", "") if p_nv is not None else "").strip()
+                p_off = pic.find("p:spPr/a:xfrm/a:off", NS)
+                p_ext = pic.find("p:spPr/a:xfrm/a:ext", NS)
+                px_in = int(p_off.get("x", "0")) / EMU_PER_IN if p_off is not None else 0.0
+                py_in = int(p_off.get("y", "0")) / EMU_PER_IN if p_off is not None else 0.0
+                pw_in = int(p_ext.get("cx", "0")) / EMU_PER_IN if p_ext is not None else 0.0
+                ph_in = int(p_ext.get("cy", "0")) / EMU_PER_IN if p_ext is not None else 0.0
+                is_logo_pic = (
+                    p_name == "brand_logo"
+                    or (px_in >= 11.80 and py_in <= 0.60 and pw_in <= 0.80 and ph_in <= 0.80)
+                    or (is_section_divider and px_in <= 4.50 and pw_in <= 2.50)
+                )
+                if is_logo_pic:
+                    logo_pic_count += 1
+                else:
+                    business_pic_count += 1
+                    if pw_in > 0 and ph_in > 0:
+                        business_pic_boxes_pt.append((px_in * 72.0, py_in * 72.0, (px_in + pw_in) * 72.0, (py_in + ph_in) * 72.0))
+
                 blip = pic.find(".//a:blip", NS)
                 rid = blip.get(f"{{{NS['r']}}}embed") if blip is not None else None
                 target = rel_targets.get(rid or "", "")
                 resolved = f"ppt/{target.lstrip('../')}" if target else ""
                 if not rid or resolved not in names:
                     errors.append(f"[V3_PPTX_BROKEN_IMAGE] 第 {s_idx} 页图片引用断裂：{rid} -> {target}")
+                else:
+                    img_bytes = zf.read(resolved)
+                    wh = probe_image_bytes_wh(img_bytes)
+                    if wh and wh[1] > 0 and p_ext is not None:
+                        cx_e = int(p_ext.get("cx", "0"))
+                        cy_e = int(p_ext.get("cy", "0"))
+                        if cx_e > 0 and cy_e > 0:
+                            eff_w, eff_h = float(wh[0]), float(wh[1])
+                            src_rect = pic.find("p:blipFill/a:srcRect", NS)
+                            if src_rect is not None:
+                                cl = int(src_rect.get("l", "0")) / 100000.0
+                                cr = int(src_rect.get("r", "0")) / 100000.0
+                                ct = int(src_rect.get("t", "0")) / 100000.0
+                                cb = int(src_rect.get("b", "0")) / 100000.0
+                                eff_w = max(1.0, eff_w * max(0.01, 1.0 - cl - cr))
+                                eff_h = max(1.0, eff_h * max(0.01, 1.0 - ct - cb))
+                            nat_ratio = eff_w / eff_h
+                            box_ratio = cx_e / cy_e
+                            drift = abs(box_ratio - nat_ratio) / nat_ratio
+                            if drift > 0.03:
+                                errors.append(
+                                    f"[V3_PPTX_IMAGE_ASPECT_DISTORTED] 第 {s_idx} 页图片 {Path(resolved).name} 纵横比畸变 {round(drift * 100, 1)}%（上限 3%）"
+                                )
 
-            # 文本框边界、实算折行底边与重叠检测
+            # 文本框边界、L1 文本合规/占位符扫描、实算折行底边与重叠检测
             text_boxes: list[tuple[float, float, float, float]] = []
             text_records_in: list[dict] = []
             footer_top_in: float | None = None
@@ -171,6 +257,18 @@ def inspect_v3_pptx_file(
                 all_texts.append(txt)
                 nv = sp.find("p:nvSpPr/p:cNvPr", NS)
                 sp_name = (nv.get("name", "") if nv is not None else "").strip()
+
+                # 核心 L1 合规拦截（占位符 / NEED_UNLOCK / 广告法违禁词 / AI 腔）
+                p_errs, p_warns = _scan_placeholder_markers(txt, s_idx, is_draft_plan=is_draft_plan)
+                errors.extend(p_errs)
+                warnings.extend(p_warns)
+                if not is_draft_plan and NEED_UNLOCK_RE.search(txt):
+                    errors.append(f"[V3_PPTX_UNRESOLVED_CLAIM] 第 {s_idx} 页残留未解锁占位标签：[NEED_UNLOCK]")
+                if gates:
+                    c_errs, c_warns = _scan_slide_compliance(txt, s_idx, gates, slide_ctx)
+                    errors.extend(c_errs)
+                    warnings.extend(c_warns)
+
                 off = xf.find("a:off", NS)
                 ext = xf.find("a:ext", NS)
                 if off is not None and ext is not None:
@@ -190,6 +288,10 @@ def inspect_v3_pptx_file(
                         if boxes_overlap_pt(box, prev, tol=6.0):
                             errors.append(f"[V3_PPTX_TEXT_OVERLAP] 第 {s_idx} 页存在文本框重叠遮挡")
                     text_boxes.append(box)
+                    if not (sp_name in ("page_num", "page_mid", "page_folio") or sp_name.startswith("header_run_")):
+                        for pbox in business_pic_boxes_pt:
+                            if boxes_overlap_pt(box, pbox, tol=6.0):
+                                errors.append(f"[V3_PPTX_IMAGE_TEXT_OVERLAP] 第 {s_idx} 页文本框「{txt[:20]}」与业务图片重叠")
 
                     # 实算该文本框真实折行底边（英寸）
                     paras_txt: list[str] = []
@@ -209,7 +311,6 @@ def inspect_v3_pptx_file(
                         aft_el = p_el.find("a:pPr/a:spcAft/a:spcPts", NS)
                         if aft_el is not None and aft_el.get("val"):
                             spc_aft_pt = max(spc_aft_pt, int(aft_el.get("val")) / 100.0)
-                    # 取真实首字号（避免默认 11.5 高估 8.5pt 页脚）
                     first_rpr = tx.find(".//a:rPr", NS)
                     eff_sz_pt = (int(first_rpr.get("sz")) / 100.0) if (first_rpr is not None and first_rpr.get("sz")) else max_sz_pt
                     x1_in = x1_emu / EMU_PER_IN
@@ -234,12 +335,28 @@ def inspect_v3_pptx_file(
                             "text": txt[:40],
                         })
 
+            # 68pt KPI 巨数折行防撞校验（kpi_val_i 实算底边不得压住 kpi_lbl_i 顶边）
+            by_name_rec = {r["name"]: r for r in text_records_in if r.get("name")}
+            for r_name, rec in by_name_rec.items():
+                if r_name.startswith("kpi_val_"):
+                    idx_suf = r_name.removeprefix("kpi_val_")
+                    lbl_rec = by_name_rec.get(f"kpi_lbl_{idx_suf}")
+                    if lbl_rec and rec["y2_est"] > (lbl_rec["y1"] - 0.02):
+                        errors.append(
+                            f"[V3_PPTX_KPI_COLLISION] 第 {s_idx} 页 KPI 巨数({rec['text']})实算底边({rec['y2_est']:.2f}in)压住标签顶边({lbl_rec['y1']:.2f}in)"
+                        )
+
             if is_section_divider:
-                # 章节过渡页仅允许纯标题（禁止顶栏眉标、页脚、正文列表与表格），文字须为 #FFFFFF / #D0D0D0
+                # 章节过渡页仅允许纯标题（禁止顶栏眉标、页脚、正文列表与表格），文字须为 #FFFFFF / #D0D0D0 且右半锚定 x>=6.67in
                 if s_root.find(".//a:tbl", NS) is not None:
                     errors.append(f"[V3_PPTX_SECTION_DIVIDER_EXTRA] 第 {s_idx} 页 section_divider 禁止包含表格")
                 if len(text_boxes) > 1:
                     errors.append(f"[V3_PPTX_SECTION_DIVIDER_EXTRA] 第 {s_idx} 页 section_divider 仅允许标题（当前含 {len(text_boxes)} 个文本框）")
+                for rec in text_records_in:
+                    if rec["x1"] < 6.67:
+                        errors.append(
+                            f"[V3_PPTX_SECTION_DIVIDER_ANCHOR] 第 {s_idx} 页 section_divider 标题须右半锚定(x>=6.67in)，当前：{rec['x1']:.2f}in"
+                        )
                 for sp in s_root.findall(".//p:sp", NS):
                     nv = sp.find("p:nvSpPr/p:cNvPr", NS)
                     sp_name = (nv.get("name", "") if nv is not None else "").strip()
@@ -251,7 +368,7 @@ def inspect_v3_pptx_file(
                         if c_val not in ("FFFFFF", "D0D0D0"):
                             errors.append(f"[V3_PPTX_SECTION_DIVIDER_FG] 第 {s_idx} 页 section_divider 文字颜色须为 #FFFFFF/#D0D0D0，当前：#{c_val or 'NONE'}")
 
-            # 原生表格可编辑性、无彩色表头/斑马条、正文防压表头、表格防撞页脚/截底与整列纯数值对齐校验
+            # 原生表格可编辑性、无彩色表头/斑马条、精修表头黑粗锚线、正文防压表头、表格防撞页脚/截底与整列纯数值对齐校验
             for gf in s_root.findall(".//p:graphicFrame", NS):
                 tbl = gf.find(".//a:tbl", NS)
                 if tbl is None:
@@ -280,12 +397,26 @@ def inspect_v3_pptx_file(
                             f"[V3_PPTX_TEXT_COLLIDES_TABLE] 第 {s_idx} 页正文「{rec['text']}」实算底边({rec['y2_est']:.2f}in)压住或紧贴表格顶边({ty_in:.2f}in)"
                         )
 
-                # 读取列宽与逐行真实高度
+                # 读取列宽与逐行真实高度 + 校验表头黑粗底锚线（1.25pt / 15875 EMU）与单元格文本合规
                 grid_cols_in = [
                     int(gc.get("w", "0")) / EMU_PER_IN
                     for gc in tbl.findall("a:tblGrid/a:gridCol", NS)
                 ]
                 trs = tbl.findall("a:tr", NS)
+                if len(trs) >= 2:
+                    hdr_tcs = trs[0].findall("a:tc", NS)
+                    hdr_rules_ok = True
+                    for htc in hdr_tcs:
+                        ln_b = htc.find("a:tcPr/a:lnB", NS)
+                        b_clr = ln_b.find("a:solidFill/a:srgbClr", NS) if ln_b is not None else None
+                        b_w = int(ln_b.get("w", "0")) if (ln_b is not None and (ln_b.get("w") or "").isdigit()) else 0
+                        b_hex = (b_clr.get("val") or "").upper() if b_clr is not None else ""
+                        if b_w < 12700 or b_hex not in ("111111", "000000", "101010"):
+                            hdr_rules_ok = False
+                            break
+                    if hdr_tcs and not hdr_rules_ok:
+                        errors.append(f"[V3_PPTX_TABLE_HEADER_RULE] 第 {s_idx} 页表格表头缺少 1.25pt 纯黑底锚线（#111111）")
+
                 raw_rows: list[list[str]] = []
                 est_table_h_in = 0.0
                 for r_i, tr in enumerate(trs):
@@ -298,6 +429,16 @@ def inspect_v3_pptx_file(
                         row_vals.append(c_txt)
                         if c_txt:
                             all_texts.append(c_txt)
+                            loc_lbl = f"表格R{r_i+1}C{c_i+1}"
+                            p_errs, p_warns = _scan_placeholder_markers(c_txt, s_idx, is_draft_plan=is_draft_plan, location_label=loc_lbl)
+                            errors.extend(p_errs)
+                            warnings.extend(p_warns)
+                            if not is_draft_plan and NEED_UNLOCK_RE.search(c_txt):
+                                errors.append(f"[V3_PPTX_UNRESOLVED_CLAIM] 第 {s_idx} 页（{loc_lbl}）残留未解锁占位标签：[NEED_UNLOCK]")
+                            if gates:
+                                c_errs, c_warns = _scan_slide_compliance(c_txt, s_idx, gates, slide_ctx, location_label=loc_lbl)
+                                errors.extend(c_errs)
+                                warnings.extend(c_warns)
                         col_w_in = grid_cols_in[c_i] if c_i < len(grid_cols_in) and grid_cols_in[c_i] > 0 else (tw_in / max(1, len(tcs)))
                         rpr_el = tc.find(".//a:rPr", NS)
                         cell_sz_pt = (int(rpr_el.get("sz")) / 100.0) if (rpr_el is not None and rpr_el.get("sz")) else 8.8
@@ -346,7 +487,7 @@ def inspect_v3_pptx_file(
             if n_txt:
                 all_texts.append(n_txt)
 
-    # 核对规划要求的图片是否真实嵌入
+    # 核对规划要求的业务图片是否真实嵌入（严格扣除 brand_logo 槽位，防止 logo 掩盖缺图）
     if isinstance(plan, dict):
         expected_imgs = sum(
             1
@@ -354,8 +495,10 @@ def inspect_v3_pptx_file(
             for ref in (sl.get("imageRefs") or [])
             if isinstance(ref, dict) and ref.get("path") and Path(str(ref["path"])).is_file()
         )
-        if expected_imgs > 0 and pic_count < expected_imgs:
-            errors.append(f"[V3_PPTX_IMAGE_NOT_EMBEDDED] 规划含 {expected_imgs} 张实图，但 PPTX 仅嵌入 {pic_count} 张")
+        if expected_imgs > 0 and business_pic_count < expected_imgs:
+            errors.append(
+                f"[V3_PPTX_IMAGE_NOT_EMBEDDED] 规划含 {expected_imgs} 张业务实图，但 PPTX 仅嵌入 {business_pic_count} 张（已排除 {logo_pic_count} 张 brand_logo）"
+            )
 
     # 对外受众零泄露检查
     if eff_aud in ("factory", "channel"):
@@ -368,6 +511,8 @@ def inspect_v3_pptx_file(
         "slideCount": len(slide_files),
         "embeddedMediaCount": len(embedded_media_files),
         "embeddedPicCount": pic_count,
+        "businessPicCount": business_pic_count,
+        "logoPicCount": logo_pic_count,
         "nativeTableCount": table_count,
         "nativeTextBoxCount": text_box_count,
         "errors": errors,
@@ -384,10 +529,10 @@ def qa_v3_proposal_chapters(
     forbidden_values: list[str] | None = None,
 ) -> dict:
     """校验新规范 3.0 PPT 规划与实际生成文件：
-    - scope='full'（默认）：固定七章顺序、同源 PPTX + PDF、禁长短版/阶段册/重复报告、每款业务目录有独立三维结构平面图、第五章展示代表性结构图、建议 8–12 页；
+    - scope='full'（默认）：固定七章顺序、同源 PPTX + PDF、禁长短版/阶段册/重复报告、每款业务目录有独立三维结构平面图、第四章展示代表性结构图、建议 8–12 页；
     - scope='stage'：仅校验委托的指定阶段章节、不强制七章、不强制 PDF、不反向触发其他阶段；
     - scope='cooperation'：仅校验合作报价方案与对外零泄露；
-    - 传入 pptx_path 时，直接核验真实文件的图片嵌入、文字边界、可编辑性、黑白主题与对外字段零泄露。
+    - 传入 pptx_path 时，直接核验真实文件的图片嵌入、纵横比、合规违禁词、文字边界、可编辑性、黑白主题与对外字段零泄露。
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -415,6 +560,7 @@ def qa_v3_proposal_chapters(
             "passed": len(errors) == 0,
             "scope": "cooperation",
             "audience": plan.get("audience", "internal"),
+            "chapters": [],
             "requireSameSourcePdf": False,
             "fullProposalTriggered": False,
             "errors": errors,
@@ -502,7 +648,7 @@ def qa_v3_proposal_chapters(
 
 
 def load_presets() -> dict:
-    return json.loads(PRESETS_PATH.read_text(encoding="utf-8"))
+    return expand_presets_config(json.loads(PRESETS_PATH.read_text(encoding="utf-8")))
 
 
 def _resolve_deck_type_for_qa(pptx_path: Path, plan: dict | None) -> str | None:
@@ -798,236 +944,7 @@ def _extract_txbody_text(tx_elem: ET.Element) -> str:
     ).strip()
 
 
-# Only signed, field-limited extracts are eligible. Never infer numbers from prose.
-def chart_allowed(item, deck, audience):
-    from datetime import date
-    return (item.get("permission") == "extract" and item.get("fields") == ["label","values"]
-            and "chart" in item.get("allowedPurposes", []) and deck in item.get("decks", [])
-            and audience in item.get("audiences", []) and item.get("privateOriginal") is False
-            and item.get("revoked") is False and date.fromisoformat(item["expires"]) >= date.today())
-
-
-def chart_data(data):
-    from datetime import date, timedelta
-    from decimal import Decimal
-    topic,rows = data["topic"],data["rows"]
-    units = {"price":["元"],"weight":["克"],"gold":["元/克"],"cost":["元"],"position":["元","%"]}
-    if set(data)!={"topic","rows","units","basis","asOf"} or not data["basis"] or data["units"]!=units[topic]:
-        return None
-    if date.fromisoformat(data["asOf"])!=date.today():
-        raise ValueError("CHART_STALE")
-    low,high = {"gold":(3,12),"cost":(1,7),"position":(3,8)}.get(topic,(5,7))
-    if not low<=len(rows)<=high:
-        return None
-    labels = [r["label"] for r in rows]
-    if len(set(labels))!=len(rows) or len({r["key"] for r in rows})!=len(rows):
-        raise ValueError("CHART_DUPLICATE")
-    count = len(rows[0]["values"])
-    if count not in {"gold":(1,), "cost":(2,), "position":(2,)}.get(topic,(1,2)):
-        return None
-    numbers = []
-    for r in rows:
-        if (set(r)!=({"key","label","values","total"} if topic=="cost" else {"key","label","values"})
-                or not re.fullmatch(r"[一-鿿A-Za-z0-9][一-鿿A-Za-z0-9-]{0,9}",r["label"])
-                or re.search(r"最[佳好高]|第一|绝对|顶级|唯一|国家级|UNKNOWN|TBD",r["label"],re.I)
-                or not r["key"] or len(r["values"])!=count or not isinstance(r["values"],list)
-                or any(not isinstance(v,str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,2})?",v)
-                       for v in r["values"])):
-            return None
-        vals = list(map(Decimal,r["values"]))
-        if topic=="cost":
-            if sum(vals)!=Decimal(r["total"]):
-                raise ValueError("CHART_COST")
-            if min(vals)<=0 or min(vals)*10<sum(vals):
-                return None
-        elif vals[0]<=0 or (topic=="position" and vals[1]>100) or (topic!="position" and vals!=sorted(vals)):
-            return None
-        numbers.append(vals)
-    if topic=="gold":
-        days = list(map(date.fromisoformat,labels))
-        if days[-1]!=date.today() or any(b-a!=timedelta(days=1) for a,b in zip(days,days[1:])):
-            return None
-    if topic=="position":
-        if any(len(set(axis))<2 for axis in zip(*numbers)):
-            return None
-        for i,(x,y) in enumerate(numbers):
-            if any(abs(x-u)*6<max(v[0] for v in numbers) and abs(y-vv)*8<max(v[1] for v in numbers)
-                   for u,vv in numbers[:i]):
-                return None
-    kind = {"gold":"line","cost":"stack","position":"xy"}.get(topic,
-            "column" if len(rows)<=5 and max(map(len,labels))<=6 else "bar")
-    return dict(data,kind=kind,box=[.75,1.78,11.83,4.78],style="swiss",
-                series={"gold":["金价"],"cost":["成本","毛利额"],"position":labels}.get(topic,
-                        ["下限","上限"] if count==2 else ["实测"]))
-
-
-def chart_json(path):
-    def unique(items):
-        if len(dict(items))!=len(items):
-            raise ValueError("CHART_DUPLICATE")
-        return dict(items)
-    return json.loads(path.read_bytes(),object_pairs_hook=unique)
-
-
-def chart_sources(root, scope, deck):
-    if not any(x.get("purpose")=="chart" and deck in x.get("decks",[]) for x in scope["inputs"]):
-        return []
-    audience, = {x["audience"] for x in scope["deliverables"] if x.get("deck")==deck}
-    found = {}
-    for item in scope["inputs"]:
-        if item.get("purpose")!="chart" or deck not in item.get("decks",[]) or item.get("permission")!="extract":
-            continue
-        if item.get("revision")!=scope["revision"] or not item.get("approvedBy") or not item.get("reviewer"):
-            raise ValueError("CHART_REVISION")
-        parent = item
-        seen = set()
-        while True:
-            path = root/parent["path"]
-            if (not chart_allowed(parent,deck,audience) or parent["sha256"] in seen
-                    or path.resolve()!=path or root not in path.parents or path.stat().st_nlink!=1
-                    or hashlib.sha256(path.read_bytes()).hexdigest()!=parent["sha256"]):
-                raise ValueError("CHART_RIGHTS")
-            seen.add(parent["sha256"])
-            if not parent.get("derived"):
-                break
-            parent, = [x for x in scope["inputs"] if x["sha256"]==parent["parentHash"]]
-        data = chart_json(root/item["path"])
-        topic = data["topic"]
-        stage = "02" if topic=="cost" else "01"
-        if deck not in (stage,"06") or stage not in scope["modules"] or topic in found:
-            raise ValueError("CHART_SCOPE")
-        spec = chart_data(data)
-        if spec:
-            gates = [g for g in scope["gates"] if g["stage"]==stage]
-            if not gates or any(g["status"]!="PASS" or g["revision"]!=scope["revision"]
-                    or g["scopeHash"]!=scope["approval"]["scopeHash"] or g["author"]==g["reviewer"]
-                    or item["sha256"] not in g.get("chartHashes",[]) for g in gates):
-                raise ValueError("CHART_EVIDENCE")
-            if topic=="cost" and [r["key"] for r in spec["rows"]]!=scope["skuIds"]:
-                raise ValueError("CHART_SKU")
-            if topic=="cost":
-                import subprocess,sys
-                from decimal import Decimal
-                base=scope["scenarioSources"]["1"]
-                budget=root/base["path"]
-                if budget.resolve()!=budget or root not in budget.parents or hashlib.sha256(budget.read_bytes()).hexdigest()!=base["sha256"]:
-                    raise ValueError("CHART_BOM_SOURCE")
-                run=subprocess.run([sys.executable,"-B",str(PACK_DIR/"scripts/jewelry_weight_bom.py"),
-                                    "--input",str(budget),"--json"],capture_output=True)
-                bom=json.loads(run.stdout,parse_float=Decimal)
-                if run.returncode or not bom["passed"] or bom["bomSourceSha256"]!=base["sha256"]:
-                    raise ValueError("CHART_BOM")
-                for result,row in zip(bom["results"],spec["rows"],strict=True):
-                    actual=result["bom"]
-                    if (row["key"]!=result["skuCode"] or actual["pricingMode"]!="fixed_price"
-                            or Decimal(row["total"])!=actual["retailPrice"]
-                            or Decimal(row["values"][0])!=actual["bomTotal"]):
-                        raise ValueError("CHART_COST_DRIFT")
-            if topic=="gold" and any(g["quotes"]["raw"]["tradeDate"]!=spec["rows"][-1]["label"]
-                    or g["quotes"]["raw"]["sampledOn"]!=data["asOf"]
-                    or str(g["quotes"]["raw"]["value"])!=spec["rows"][-1]["values"][0] for g in gates):
-                raise ValueError("CHART_QUOTE_DRIFT")
-            if topic in ("price","weight"):
-                for gate in gates:
-                    by_id={c["id"]:c[topic] for c in gate["competitors"]}
-                    if by_id!={r["key"]:r["values"] for r in spec["rows"]}:
-                        raise ValueError("CHART_COMPETITOR")
-            found[topic]=dict(spec,deck=deck,source=item["id"],digest=item["sha256"],audience=audience,
-                              revision=scope["revision"])
-    return [found[k] for k in ("price","weight","cost","gold","position") if k in found]
-
-
-def chart_parts(spec):
-    """Deterministic five-part workbook and explicit DrawingML. No workbook metadata."""
-    import io, zipfile
-    from xml.sax.saxutils import escape
-    rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-    pkg="http://schemas.openxmlformats.org/package/2006/relationships"
-    sheet="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-    drawing="http://schemas.openxmlformats.org/drawingml/2006/"
-    kind, rows = spec["kind"],spec["rows"]
-    xy, stack, line = kind=="xy",kind=="stack",kind=="line"
-    cells = {}
-    def ref(col, start, values, numeric=False):
-        letter=chr(65+col)
-        formula=f"Sheet1!${letter}${start}"
-        if len(values)>1:
-            formula+=f":${letter}${start+len(values)-1}"
-        t="num" if numeric else "str"
-        cache="<c:formatCode>General</c:formatCode>" if numeric else ""
-        cache+=f'<c:ptCount val="{len(values)}"/>'
-        for i,value in enumerate(values):
-            v=escape(value)
-            address=f"{letter}{start+i}"
-            cells[start+i,col]=(f'<c r="{address}" t="n"><v>{v}</v></c>' if numeric else
-                                f'<c r="{address}" t="inlineStr"><is><t>{v}</t></is></c>')
-            cache+=f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>'
-        return f"<c:{t}Ref><c:f>{formula}</c:f><c:{t}Cache>{cache}</c:{t}Cache></c:{t}Ref>"
-
-    def fill(color):
-        return f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
-    def font(size,color="181818"):
-        return (f'<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{size}">{fill(color)}'
-                '<a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/></a:defRPr></a:pPr></a:p></c:txPr>')
-    tag="scatterChart" if xy else "lineChart" if line else "barChart"
-    setup=('<c:scatterStyle val="marker"/>' if xy else '<c:grouping val="standard"/>' if line else
-           f'<c:barDir val="{"bar" if kind=="bar" else "col"}"/><c:grouping val="{"stacked" if stack else "clustered"}"/>')
-    series=""
-    for i,name in enumerate(spec["series"]):
-        col=2*i+1 if xy else i+1
-        color=("0C0C0C","666666")[i%2]
-        series+=f'<c:ser><c:idx val="{i}"/><c:order val="{i}"/><c:tx>{ref(col,1,[name])}</c:tx>'
-        if line or xy:
-            stroke="<a:noFill/>" if xy else fill(color)
-            series+=f'<c:spPr><a:ln w="19050">{stroke}</a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>{fill(color)}<a:ln>{fill(color)}</a:ln></c:spPr></c:marker>'
-        else:
-            body=fill("FFFFFF" if i and not stack else color)
-            series+=f'<c:spPr>{body}<a:ln w="12700">{fill(color)}</a:ln></c:spPr>'
-        if xy:
-            x,y=rows[i]["values"]
-            series+=f'<c:xVal>{ref(col-1,2,[x],True)}</c:xVal><c:yVal>{ref(col,2,[y],True)}</c:yVal>'
-        else:
-            series+=f'<c:cat>{ref(0,2,[r["label"] for r in rows])}</c:cat><c:val>{ref(col,2,[r["values"][i] for r in rows],True)}</c:val>'
-        if line or xy:
-            series+='<c:smooth val="0"/>'
-        series+="</c:ser>"
-    pos="ctr" if stack else "t" if line or xy else "outEnd"
-    labels=(f'<c:dLbls>{font(1100,"FFFFFF" if stack else "181818")}<c:dLblPos val="{pos}"/>'
-            f'<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="{int(xy)}"/></c:dLbls>')
-    gap="" if line or xy else f'<c:gapWidth val="90"/><c:overlap val="{100 if stack else 0}"/>'
-    axes=""
-    for i in range(2):
-        axis="valAx" if i or xy else "catAx"
-        side=("lb" if kind=="bar" else "bl")[i]
-        scale='<c:min val="0"/>' if axis=="valAx" else ""
-        axes+=(f'<c:{axis}><c:axId val="{i+1}"/><c:scaling><c:orientation val="minMax"/>{scale}</c:scaling>'
-               f'<c:delete val="0"/><c:axPos val="{side}"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/>'
-               f'<c:tickLblPos val="nextTo"/><c:spPr><a:ln w="6350">{fill("666666")}</a:ln></c:spPr>'
-               f'{font(1050)}<c:crossAx val="{2-i}"/><c:crosses val="autoZero"/></c:{axis}>')
-    legend="" if xy or len(spec["series"])==1 else f'<c:legend><c:legendPos val="b"/><c:overlay val="0"/>{font(1100)}</c:legend>'
-    xml=(f'<c:chartSpace xmlns:c="{drawing}chart" xmlns:a="{drawing}main" xmlns:r="{rel}"><c:chart><c:autoTitleDeleted val="1"/>'
-         f'<c:plotArea><c:layout/><c:{tag}>{setup}<c:varyColors val="0"/>{series}{labels}{gap}<c:axId val="1"/><c:axId val="2"/></c:{tag}>'
-         f'{axes}</c:plotArea>{legend}<c:plotVisOnly val="1"/></c:chart><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>'
-         '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>')
-    body="".join(f'<row r="{i}">'+''.join(cells[k] for k in sorted(cells) if k[0]==i)+'</row>' for i in sorted({k[0] for k in cells}))
-    stream=io.BytesIO()
-    with zipfile.ZipFile(stream,"w") as book:
-        def put(path,text):
-            book.writestr(zipfile.ZipInfo(path),text.encode())
-        put("[Content_Types].xml",'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
-        for path,role,target in (("_rels/.rels","officeDocument","xl/workbook.xml"),("xl/_rels/workbook.xml.rels","worksheet","worksheets/sheet1.xml")):
-            put(path,f'<Relationships xmlns="{pkg}"><Relationship Id="rId1" Type="{rel}/{role}" Target="{target}"/></Relationships>')
-        put("xl/workbook.xml",f'<workbook xmlns="{sheet}" xmlns:r="{rel}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>')
-        put("xl/worksheets/sheet1.xml",f'<worksheet xmlns="{sheet}"><sheetData>{body}</sheetData></worksheet>')
-    return xml.encode(), stream.getvalue()
-
-
-def check_chart_parts(spec,xml,book):
-    # Positive byte allowlist includes references, caches, workbook headers and ZIP trailer.
-    expected,workbook=chart_parts(spec)
-    header=b"<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n"
-    if xml not in (expected,header+expected) or book!=workbook or len(book)>262144:
-        raise ValueError("CHART_PAYLOAD")
+# chart_allowed / chart_data / chart_json / chart_sources / chart_parts / check_chart_parts 已统一收敛至 v2.chart_png_utils 并于顶部重导出。
 
 
 def verify_editorial_charts(z, plan, root, pages, audience):
@@ -1107,133 +1024,7 @@ def verify_editorial_charts(z, plan, root, pages, audience):
     return spacing
 
 
-def audit_charts(z, plan_path, project=None, audience=None, *, title_spacing=None):
-    from pathlib import PurePosixPath
-    ns=dict(a="http://schemas.openxmlformats.org/drawingml/2006/main",
-            p="http://schemas.openxmlformats.org/presentationml/2006/main",
-            c="http://schemas.openxmlformats.org/drawingml/2006/chart",
-            r="http://schemas.openxmlformats.org/officeDocument/2006/relationships")
-    def require(ok):
-        if not ok:
-            raise ValueError("CHART_BINDING")
-    def rid(node):
-        return node.attrib["{"+ns["r"]+"}id"]
-    def read(path):
-        raw=z.read(path)
-        require(b"<!" not in raw and b"\x00" not in raw)
-        return ET.fromstring(raw)
-    names=z.namelist()
-    plan=chart_json(plan_path) if plan_path else {}
-    pages=[(i,x) for i,x in enumerate(plan.get("slides",[]),1) if "chartSpec" in x]
-    members={n for n in names if n.lower().startswith(("ppt/charts/","ppt/embeddings/"))}
-    if not members and not pages:
-        return set()
-    require(pages and len(names)==len(set(n.casefold() for n in names)) and len(names)<=10000
-            and sum(i.file_size for i in z.infolist())<=500000000)
-    for info in z.infolist():
-        require(info.file_size<=100000000 and not info.extra and not info.comment and not info.flag_bits&1
-                and info.filename==str(PurePosixPath(info.filename)) and not re.search(r"[%\\:]|^/|\.\.",info.filename))
-    root=plan_path.resolve().parents[1]
-    require(project is None or project==root)
-    control=root/"_archive_and_scripts/control/project-scope.json"
-    require(control.resolve()==control and plan["inputHashes"][str(control)]==hashlib.sha256(control.read_bytes()).hexdigest())
-    scope=chart_json(control)
-    gate=subprocess.run([sys.executable,"-B",str(PACK_DIR/"scripts/jewelry_gate_check.py"),
-                         "--scope-root",str(root),"--json"],capture_output=True)
-    require(gate.returncode==0 and json.loads(gate.stdout)["passed"])
-    require(plan["previewLockGate"].get("lockFileName","style-preview.lock.json")=="style-preview.lock.json")
-    lock=chart_json(plan_path.parent/"style-preview.lock.json")
-    from datetime import date
-    require(date.fromisoformat(lock["approvedDate"])<=date.today())
-    if plan["mode"]=="final":
-        require(not lock.get("synthetic") and not lock["approvedBy"].startswith("TEST-"))
-    deck={"master-proposal":"06","market-research":"01","product-planning":"02"}[plan["deckType"]]
-    specs=chart_sources(root,scope,deck)
-    require(len(pages)==len(specs))
-    for spec in specs:
-        item,=[x for x in scope["inputs"] if x["id"]==spec["source"]]
-        require(plan["inputHashes"][str(root/item["path"])]==spec["digest"]
-                and (audience is None or spec["audience"]==audience))
-    result=subprocess.run([sys.executable,"-B",str(PACK_DIR/"scripts/jewelry_pptx_build.py"),
-                           "--plan",str(plan_path),"--verify-lock-only","--json"],capture_output=True)
-    require(result.returncode==0 and json.loads(result.stdout)["passed"])
-    try:
-        editorial_charts=verify_editorial_charts(z,plan,root,pages,audience)
-    except (ValueError,KeyError,IndexError,AttributeError,TypeError,ArithmeticError,OSError) as exc:
-        raise ValueError("CHART_BINDING") from exc
-    ct=read("[Content_Types].xml")
-    types={x.get("PartName",x.get("Extension")):x.get("ContentType") for x in ct}
-    require(len(types)==len(ct) and types["xlsx"]=="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-    def rels(path):
-        nodes=read(path)
-        links={x.attrib["Id"]:(x.attrib["Type"],x.attrib["Target"]) for x in nodes}
-        require(len(links)==len(nodes) and all(set(x.attrib)=={"Id","Type","Target"} for x in nodes))
-        return links
-    order=read("ppt/presentation.xml").findall("p:sldIdLst/p:sldId",ns)
-    links=rels("ppt/_rels/presentation.xml.rels")
-    require(len(order)==len(plan["slides"]) and all(links[rid(x)]==(ns["r"]+"/slide",f"slides/slide{i}.xml")
-                                                 for i,x in enumerate(order,1)))
-    allowed=set()
-    used=set()
-    edges=set()
-    for n,(i,page) in enumerate(pages,1):
-        spec=page["chartSpec"]
-        require(page["title"]=={"price":"竞品价格（元）","weight":"竞品克重（克）","cost":"成本与毛利额（元）",
-                                 "gold":"金价走势（元/克）","position":"单价（元）与客群渗透率（%）"}[spec["topic"]])
-        require(spec in specs and spec["topic"] not in used and page["slideNo"]==i and page["layoutType"]=="native_chart")
-        used.add(spec["topic"])
-        slide=read(f"ppt/slides/slide{i}.xml")
-        require(page["title"] in [x.text for x in slide.findall(".//a:t",ns)])
-        require(not any(e.get("hidden") in ("1","true") or e.get("show")=="0" for e in slide.iter()))
-        frame,=slide.findall(".//p:graphicFrame",ns)
-        data=frame.find("a:graphic/a:graphicData",ns)
-        require(len(data)==1 and data.get("uri")==ns["c"] and data[0].tag=="{"+ns["c"]+"}chart")
-        xfrm=frame.find("p:xfrm",ns)
-        require(not xfrm.attrib and [int(xfrm[k].attrib[v]) for k,v in ((0,"x"),(0,"y"),(1,"cx"),(1,"cy"))]
-                ==[int(v*914400) for v in spec["box"]])
-        require(not slide.findall(".//p:pic",ns) and not slide.findall(".//p:grpSp",ns))
-        if not editorial_charts:
-            require(len(slide.findall(".//p:sp",ns))==3)
-        for shape in slide.findall(".//p:sp",ns):
-            off=shape.find("p:spPr/a:xfrm/a:off",ns)
-            ext=shape.find("p:spPr/a:xfrm/a:ext",ns)
-            require(int(off.get("y"))>=6.56*914400 or int(off.get("y"))+int(ext.get("cy"))<=1.78*914400)
-        chart=f"ppt/charts/chart{n}.xml"
-        book=f"ppt/embeddings/Microsoft_Excel_Sheet{n}.xlsx"
-        cr=f"ppt/charts/_rels/chart{n}.xml.rels"
-        sr=f"ppt/slides/_rels/slide{i}.xml.rels"
-        require(rels(sr)[rid(data[0])]==(ns["r"]+"/chart","../charts/chart%d.xml"%n))
-        require(rels(cr)=={"rId1":(ns["r"]+"/package","../embeddings/Microsoft_Excel_Sheet%d.xlsx"%n)})
-        require(types["/"+chart]=="application/vnd.openxmlformats-officedocument.drawingml.chart+xml" and "/"+book not in types)
-        edges.update(((sr,rid(data[0])),(cr,"rId1")))
-        check_chart_parts(spec,z.read(chart),z.read(book))
-        allowed.update((chart,book,cr))
-    require(allowed==members)
-    # Reject trailing data and local-header gaps, including hidden extra records.
-    import struct
-    fp=z.fp
-    fp.seek(-22,2)
-    require(fp.read(4)==b"PK\x05\x06" and not z.comment)
-    offset=0
-    for info in sorted(z.infolist(),key=lambda x:x.header_offset):
-        require(info.header_offset==offset and not info.flag_bits&8 and info.compress_type in (0,8))
-        fp.seek(offset)
-        head=fp.read(30)
-        size,extra=struct.unpack_from("<HH",head,26)
-        require(not extra and fp.read(size)==info.filename.encode() and head[:4]==b"PK\x03\x04"
-                and struct.unpack_from("<III",head,14)==(info.CRC,info.compress_size,info.file_size))
-        offset=fp.tell()+info.compress_size
-    require(offset==z.start_dir)
-    for name in names:
-        if name.endswith(".rels"):
-            for link in read(name):
-                if re.search(r"charts/|embeddings/|\.xlsx",link.get("Target",""),re.I) or link.get("Type","").endswith(("/package","/chart")):
-                    require((name,link.get("Id")) in edges)
-        if name.startswith("ppt/slides/slide") and name.endswith(".xml"):
-            require(len(read(name).findall(".//c:chart",ns))==int(any(name==f"ppt/slides/slide{i}.xml" for i,_ in pages)))
-    if title_spacing is not None:
-        title_spacing.update(editorial_charts)
-    return {n for n in allowed if n.endswith(".xlsx")}
+# audit_charts 已统一收敛至 v2.chart_png_utils 并于顶部重导出。
 
 
 def audit_package_members(zf, plan_path=None):
@@ -1946,31 +1737,44 @@ def main() -> int:
             print("[ERROR] --v3-proposal 模式需要提供有效的 --plan JSON", file=sys.stderr)
             return 2
         expected_skus = list(plan_obj.get("requiredFolderDrawingSkus") or [])
-        v3_rep = qa_v3_proposal_chapters(
-            plan_obj,
-            expected_skus,
-            project_root=args.project_root.expanduser().resolve() if args.project_root else None,
-            pptx_path=args.pptx.expanduser().resolve() if args.pptx else None,
-        )
-        pptx_check = None
-        if args.pptx:
-            pptx_p = args.pptx.expanduser().resolve()
-            if not pptx_p.is_file():
-                v3_rep["passed"] = False
-                v3_rep["errors"].append(f"[V3_QA_PPTX_MISSING] PPTX 文件不存在：{pptx_p}")
-            else:
-                pptx_sha = hashlib.sha256(pptx_p.read_bytes()).hexdigest()
-                plan_sha = hashlib.sha256(plan_path.read_bytes()).hexdigest() if plan_path else ""
-                cache_hit = False
-                if args.cache_file and args.cache_file.is_file():
-                    try:
-                        cached = json.loads(args.cache_file.read_text(encoding="utf-8"))
-                        if cached.get("passed") and cached.get("pptxSha256") == pptx_sha and cached.get("planSha256") == plan_sha:
-                            pptx_check = dict(cached["pptxCheck"], cacheReused=True)
-                            cache_hit = True
-                    except (OSError, ValueError):
-                        pass
-                if not cache_hit:
+        proj_root = args.project_root.expanduser().resolve() if args.project_root else None
+        pptx_p = args.pptx.expanduser().resolve() if args.pptx else None
+        plan_sha = hashlib.sha256(plan_path.read_bytes()).hexdigest() if (plan_path and plan_path.is_file()) else ""
+        pptx_sha = hashlib.sha256(pptx_p.read_bytes()).hexdigest() if (pptx_p and pptx_p.is_file()) else ""
+
+        # 先核对 --cache-file 命中，避免重复扫描
+        v3_rep = None
+        if args.cache_file and args.cache_file.is_file() and plan_sha and (not pptx_p or pptx_sha):
+            try:
+                cached = json.loads(args.cache_file.read_text(encoding="utf-8"))
+                if (
+                    cached.get("passed")
+                    and cached.get("planSha256") == plan_sha
+                    and cached.get("pptxSha256", "") == pptx_sha
+                    and cached.get("projectRoot") == (str(proj_root) if proj_root else None)
+                    and isinstance(cached.get("report"), dict)
+                ):
+                    v3_rep = dict(cached["report"])
+                    v3_rep["cacheReused"] = True
+                    if isinstance(v3_rep.get("pptxCheck"), dict):
+                        v3_rep["pptxCheck"] = dict(v3_rep["pptxCheck"], cacheReused=True)
+            except (OSError, ValueError):
+                v3_rep = None
+
+        if v3_rep is None:
+            v3_rep = qa_v3_proposal_chapters(
+                plan_obj,
+                expected_skus,
+                project_root=proj_root,
+                pptx_path=pptx_p,
+            )
+            pptx_check = None
+            if pptx_p is not None:
+                if not pptx_p.is_file():
+                    v3_rep["passed"] = False
+                    if not any("[V3_PPTX_MISSING]" in e for e in v3_rep["errors"]):
+                        v3_rep["errors"].append(f"[V3_QA_PPTX_MISSING] PPTX 文件不存在：{pptx_p}")
+                else:
                     try:
                         with zipfile.ZipFile(pptx_p) as zf:
                             slide_files = [n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]
@@ -1987,19 +1791,36 @@ def main() -> int:
                         v3_rep["passed"] = False
                         v3_rep["errors"].append(f"[V3_QA_PPTX_CORRUPT] PPTX 不是合法 OOXML 压缩包：{pptx_p}")
                         pptx_check = {"validOoxml": False}
-                if v3_rep["passed"] and args.cache_file and pptx_check and pptx_check.get("validOoxml"):
-                    args.cache_file.parent.mkdir(parents=True, exist_ok=True)
-                    args.cache_file.write_text(
-                        json.dumps({"passed": True, "pptxSha256": pptx_sha, "planSha256": plan_sha, "pptxCheck": pptx_check}, ensure_ascii=False, indent=2) + "\n",
-                        encoding="utf-8",
+            v3_rep["pptxCheck"] = pptx_check
+            v3_rep["cacheReused"] = False
+            if v3_rep["passed"] and args.cache_file:
+                args.cache_file.parent.mkdir(parents=True, exist_ok=True)
+                args.cache_file.write_text(
+                    json.dumps(
+                        {
+                            "passed": True,
+                            "pptxSha256": pptx_sha,
+                            "planSha256": plan_sha,
+                            "projectRoot": str(proj_root) if proj_root else None,
+                            "pptxCheck": pptx_check,
+                            "report": v3_rep,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
                     )
-        v3_rep["pptxCheck"] = pptx_check
+                    + "\n",
+                    encoding="utf-8",
+                )
+
         if args.json:
             print(json.dumps(v3_rep, ensure_ascii=False, indent=2))
         else:
             tag = "[OK]" if v3_rep["passed"] else "[BLOCKED]"
-            print(f"{tag} 3.0 提案 QA：scope={v3_rep['scope']} | chapters={len(v3_rep['chapters'])} | errors={len(v3_rep['errors'])}")
-            for e in v3_rep["errors"]:
+            print(
+                f"{tag} 3.0 提案 QA：scope={v3_rep.get('scope', 'full')} | "
+                f"chapters={len(v3_rep.get('chapters') or [])} | errors={len(v3_rep.get('errors') or [])}"
+            )
+            for e in v3_rep.get("errors") or []:
                 print(f"  [FAIL] {e}", file=sys.stderr)
         return 0 if v3_rep["passed"] else 1
 

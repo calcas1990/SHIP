@@ -59,8 +59,13 @@ def _sheet_xml(headers: list[str], rows: list[list]) -> bytes:
             if isinstance(val, dict) and "formula" in val:
                 f_str = escape(str(val["formula"]).lstrip("="))
                 cached = val.get("value")
-                v_tag = f"<v>{escape(format(cached, 'f') if isinstance(cached, Decimal) else str(cached))}</v>" if cached is not None else ""
-                lines.append(f'<c r="{ref}"><f>{f_str}</f>{v_tag}</c>')
+                if cached is None:
+                    lines.append(f'<c r="{ref}"><f>{f_str}</f></c>')
+                elif _is_numeric(cached):
+                    s_cached = format(cached, "f") if isinstance(cached, Decimal) else str(cached)
+                    lines.append(f'<c r="{ref}"><f>{f_str}</f><v>{escape(s_cached)}</v></c>')
+                else:
+                    lines.append(f'<c r="{ref}" t="str"><f>{f_str}</f><v>{escape(str(cached))}</v></c>')
             elif isinstance(val, str) and val.startswith("=") and len(val) > 1:
                 lines.append(f'<c r="{ref}"><f>{escape(val[1:])}</f></c>')
             elif _is_numeric(val):
@@ -240,6 +245,52 @@ def init_v3_layout(
     }
 
 
+def init_design_exploration_manifest(project_root: Path, data: dict | None = None) -> dict:
+    """初始化 04-产品设计/过程/design-exploration-manifest.json，结构化登记竞品去背横排、14/35/18/26 类排雷、矢量线稿与每类 AI >=10 款探索。"""
+    root = Path(project_root).expanduser().resolve()
+    if root.exists() and detect_project_layout(root) == LAYOUT_LEGACY:
+        return {
+            "passed": False,
+            "layoutVersion": LAYOUT_LEGACY,
+            "readOnlyLegacy": True,
+            "errors": ["[LEGACY_READONLY] 旧 2.x 项目保持只读兼容，不写入 3.0 设计前置清单"],
+        }
+    payload = data if isinstance(data, dict) else {}
+    target = root / V3_STAGE_DIRS["04"] / "过程" / "design-exploration-manifest.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "schema": "jewelry-v3-design-exploration-v1",
+        "seriesName": str(payload.get("seriesName") or ""),
+        "competitorCutoutBoard": payload.get("competitorCutoutBoard") or {
+            "path": "",
+            "sampledDate": "",
+            "competitorCount": 0,
+            "notes": "市面同类基本型实拍抠图透明背景统一尺度横排对比",
+        },
+        "ipClearance": payload.get("ipClearance") or {
+            "trademarkClasses": ["14", "35", "18", "26"],
+            "designPatentChecked": True,
+            "checkedDate": "",
+            "conclusion": "",
+            "evidenceRefs": [],
+        },
+        "vectorLineArt": payload.get("vectorLineArt") or {
+            "basicFormPath": "",
+            "auxiliaryGraphicsPaths": [],
+            "goldenRatioGridNotes": "",
+        },
+        "aiExplorationCategories": list(payload.get("aiExplorationCategories") or []),
+    }
+    target.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {
+        "passed": True,
+        "layoutVersion": LAYOUT_V3,
+        "manifestPath": str(target),
+        "relativePath": str(target.relative_to(root)),
+        "manifest": manifest,
+    }
+
+
 def _load_existing_json(root: Path, rel_candidates: tuple[str, ...]) -> dict:
     for rel in rel_candidates:
         p = root / rel
@@ -289,87 +340,75 @@ def _build_competitor_sheets(data: dict) -> list[tuple[str, list[str], list[list
 
 
 def _build_planning_sheets(root: Path, data: dict) -> list[tuple[str, list[str], list[list]]]:
-    """生成固定 8 张工作表的《产品规划总表.xlsx》，直接复用已有 JSON/channel.py/bom 数据，不重复计算。"""
-    planning_json = _load_existing_json(
-        root,
-        (
-            f"{V3_STAGE_DIRS['05']}/过程/planning-data.json",
-            f"{V3_STAGE_DIRS['05']}/过程/channel-allocation.json",
-        ),
-    )
-    bom_json = _load_existing_json(
-        root,
-        (
-            f"{V3_STAGE_DIRS['05']}/过程/bom-budget.json",
-            "02-product-planning/bom-budget.json",
-        ),
-    )
-    merged = {**planning_json, **(data.get("planning") or data)}
-    channel_plan = merged.get("channelPlan") or merged.get("allocation") or {}
-    skus = merged.get("skus") or bom_json.get("skus") or []
+    """生成固定 8 张工作表的《产品规划总表.xlsx》，通过 planning_ssot 单一事实源适配器统一读数。"""
+    from .planning_ssot import normalize_planning_snapshot
+
+    snap = normalize_planning_snapshot(data, project_root=root)
+    skus = snap["skus"]
 
     # 1. 渠道规划
-    tier_rows = []
-    for tier_code, info in (channel_plan.get("tiers") or merged.get("channels") or {}).items():
-        if isinstance(info, dict):
-            tier_rows.append([
-                tier_code,
-                info.get("label", ""),
-                info.get("uniqueSkuCount", len(info.get("skus") or [])),
-                info.get("spotUnits", ""),
-                info.get("appointmentCount", ""),
-                info.get("pricingMode", ""),
-            ])
+    tier_rows = [
+        [
+            tier_code,
+            info.get("label", ""),
+            info.get("uniqueSkuCount", len(info.get("skus") or [])),
+            info.get("initialLaunchUnits", 0),
+            info.get("appointmentCount", 0),
+            info.get("pricingMode", ""),
+        ]
+        for tier_code, info in snap["tiers"].items()
+    ]
     # 2. 产品规划
-    prod_rows = []
-    for s in skus:
-        prod_rows.append([
-            s.get("sku") or s.get("skuCode") or s.get("id") or "",
+    prod_rows = [
+        [
+            s.get("sku", ""),
             s.get("name", ""),
             s.get("category", ""),
-            s.get("operatingRole") or s.get("role") or "",
-            s.get("attribute") or s.get("productAttribute") or "",
+            s.get("operatingRole", ""),
+            s.get("productAttribute", ""),
             s.get("material", ""),
-            s.get("targetWeightG") or s.get("maxWeightG") or s.get("weightG") or "",
-            s.get("retailPriceCny") or s.get("priceCny") or "",
+            s.get("targetWeightG", ""),
+            s.get("retailPrice", ""),
             s.get("exclusiveTier", ""),
-        ])
-    # 3. 渠道配货（直接复用 channelPlan.allocations 或 perSkuSummary，不重复计算）
-    alloc_rows = []
-    for row in (channel_plan.get("allocations") or merged.get("allocations") or []):
-        alloc_rows.append([
+        ]
+        for s in skus
+    ]
+    # 3. 渠道配货
+    alloc_rows = [
+        [
             row.get("tier", ""),
             row.get("sku", ""),
-            row.get("mode", "spot"),
+            row.get("mode", "sale"),
             row.get("stores", ""),
             row.get("perStore", ""),
             row.get("reserve", ""),
             row.get("netProduction", ""),
-        ])
+        ]
+        for row in snap["allocations"]
+    ]
     # 4. 价格规划
     price_rows = [
         [
-            s.get("sku") or s.get("skuCode") or "",
+            s.get("sku", ""),
             s.get("name", ""),
             s.get("priceTier", ""),
             s.get("pricingMode", ""),
-            s.get("retailPriceCny") or s.get("priceCny") or "",
+            s.get("retailPrice", ""),
         ]
         for s in skus
     ]
-    # 5. 成本利润（直接复用 bom / costRows）
-    cost_src = merged.get("costProfit") or bom_json.get("skus") or skus
+    # 5. 成本利润
     cost_rows = [
         [
-            c.get("sku") or c.get("skuCode") or "",
+            c.get("sku", ""),
             c.get("name", ""),
-            c.get("bomCostCny") or c.get("totalCostCny") or "",
-            c.get("retailPriceCny") or c.get("priceCny") or "",
+            c.get("bomTotal", ""),
+            c.get("retailPrice", ""),
             c.get("grossMarginPct", ""),
             c.get("stressGoldPlus15MarginPct", ""),
             c.get("stressGoldMinus15MarginPct", ""),
         ]
-        for c in cost_src
+        for c in skus
     ]
     # 6. 销售预测（显式分列四层数量口径，严禁混用或等同）
     forecast_rows = [
@@ -383,7 +422,7 @@ def _build_planning_sheets(root: Path, data: dict) -> list[tuple[str, list[str],
             f.get("forecastRevenueCny", ""),
             f.get("bepUnits", ""),
         ]
-        for f in (merged.get("salesForecast") or [])
+        for f in snap["salesForecast"]
     ]
     # 7. 上市计划
     launch_rows = [
@@ -394,15 +433,15 @@ def _build_planning_sheets(root: Path, data: dict) -> list[tuple[str, list[str],
             l.get("firstBatchUnits", ""),
             l.get("packagingLeadDays", ""),
         ]
-        for l in (merged.get("launchPlan") or [])
+        for l in snap["launchPlan"]
     ]
     # 8. 研发任务
     rd_rows = [
         [
-            s.get("sku") or s.get("skuCode") or "",
+            s.get("sku", ""),
             s.get("name", ""),
-            s.get("targetWeightG") or s.get("maxWeightG") or "",
-            s.get("bomCostCny") or s.get("costCapCny") or "",
+            s.get("targetWeightG", ""),
+            s.get("costCapCny", ""),
             s.get("dueDate", ""),
             s.get("owner", ""),
         ]
@@ -474,8 +513,22 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
     from .cooperation import compute_three_party_economics, evaluate_sku_unit_economics
 
     coop_in = data.get("cooperation") or data
-    econ = compute_three_party_economics(coop_in) if ("settlement" in coop_in or "ourSide" in coop_in or "factorySide" in coop_in) else {}
-    unit_res = evaluate_sku_unit_economics(coop_in["unitEconomics"]) if "unitEconomics" in coop_in else {}
+    already_computed = bool(
+        isinstance(coop_in, dict)
+        and (coop_in.get("calculationOrder") or coop_in.get("feeEvidence") or coop_in.get("feasibilityAssessment"))
+    )
+    if already_computed:
+        econ = coop_in
+    elif isinstance(coop_in, dict) and ("settlement" in coop_in or "ourSide" in coop_in or "factorySide" in coop_in):
+        econ = compute_three_party_economics(coop_in)
+    else:
+        econ = {}
+    if isinstance(data.get("skuEconomics"), dict) and "skus" in data["skuEconomics"]:
+        unit_res = data["skuEconomics"]
+    elif isinstance(coop_in, dict) and "unitEconomics" in coop_in:
+        unit_res = evaluate_sku_unit_economics(coop_in["unitEconomics"])
+    else:
+        unit_res = {}
     settlement = econ.get("settlement") or {}
     our = econ.get("ourSide") or {}
     fac = econ.get("factorySide") or {}
@@ -518,6 +571,9 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
         ["四层口径-消费者实际购买量", vol_layers.get("consumerRetailSales", "未知"), "件", "底向上/实销口径"],
         ["我方人员工时成本小计", rd_bd.get("knownStaffTotal", "未知"), "元", rd_bd.get("costLabel") or "未知"],
         ["我方外部支出小计", rd_bd.get("knownExternalTotal", "未知"), "元", rd_bd.get("costLabel") or "未知"],
+        ["我方变动成本总额", our.get("variableCost", 0), "元", "单件变动成本×累计净售"],
+        ["其他已确认收入", our.get("otherConfirmedRevenue", 0), "元", "已确认其他收入"],
+        ["按件计费模式", settlement.get("pricingMode", terms.get("pricingMode", "uniform")), "模式", "uniform/marginal_tiers/per_sku"],
     ]
 
     # 2. 工费三层口径表（按克/按件/特艺附加费 + 生产成本/出厂工费/零售工费严格分离 + 活公式）
@@ -556,7 +612,7 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
             f"{mr.get('market', '')} {mr.get('craftCategory', '')} {mr.get('source', '')} {mr.get('researchedAt', '')}".strip(),
         ])
 
-    # 3. 产品成本表（输入 + 活公式 + 报价状态）
+    # 3. 产品成本表（输入 + 活公式百分数口径 + 报价状态）
     cost_rows = []
     for idx, s in enumerate(unit_res.get("skus") or [], 2):
         cost_rows.append([
@@ -564,7 +620,7 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
             s["qty"],
             s["netRetailPrice"],
             s["unitCostBase"],
-            {"formula": f"(C{idx}-D{idx})/C{idx}", "value": s["grossMarginBasePct"]},
+            {"formula": f"IF(C{idx}>0,ROUND((C{idx}-D{idx})/C{idx}*100,2),0)", "value": s["grossMarginBasePct"]},
             s["allowableGoldWeightG"],
             s["actualWeightG"],
             {"formula": f"F{idx}-G{idx}", "value": s["weightHeadroomG"]},
@@ -583,13 +639,48 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
             st.get("firstBatchCapital", 0),
         ])
 
-    # 5. 合作结算表（活公式联动参数!$B$2/$B$3）
+    # 5. 合作结算表（适配 uniform / marginal_tiers / per_sku 活公式联动）
+    pricing_mode = str(settlement.get("pricingMode") or terms.get("pricingMode") or "uniform")
+    tiers_cfg = list(terms.get("tiers") or settlement.get("tiers") or [])
+
+    def _tier_excel_formula(cell_ref: str) -> str:
+        parts: list[str] = []
+        prev_cap = 0
+        for idx_t, t in enumerate(tiers_cfg):
+            rate = str(t.get("rate", 0))
+            cap = t.get("upTo")
+            if cap is None or idx_t == len(tiers_cfg) - 1 and cap is None:
+                parts.append(f"MAX(0,{cell_ref}-{prev_cap})*{rate}")
+                break
+            cap_i = int(cap)
+            parts.append(f"MAX(0,MIN({cell_ref},{cap_i})-{prev_cap})*{rate}")
+            prev_cap = cap_i
+            if idx_t == len(tiers_cfg) - 1:
+                parts.append(f"MAX(0,{cell_ref}-{prev_cap})*{rate}")
+        return "+".join(parts) if parts else f"{cell_ref}*参数!$B$3"
+
+    mode_note = {
+        "uniform": "均一单价(联动参数!B3)",
+        "marginal_tiers": "超额累进阶梯公式",
+        "per_sku": "分款按单序汇总(按期增量累计)",
+    }.get(pricing_mode, pricing_mode)
+
     settle_rows = []
     for idx, p in enumerate(settlement.get("periods") or [], 2):
         cum_formula = f"B{idx}-C{idx}" if idx == 2 else f"D{idx-1}+B{idx}-C{idx}"
         bill_formula = f"MAX(0,D{idx}-参数!$B$2)"
-        acc_formula = f"E{idx}*参数!$B$3"
-        delta_formula = f"F{idx}" if idx == 2 else f"F{idx}-F{idx-1}"
+        if pricing_mode == "marginal_tiers":
+            acc_formula = _tier_excel_formula(f"E{idx}")
+            delta_cell = {"formula": f"F{idx}" if idx == 2 else f"F{idx}-F{idx-1}", "value": p["periodFeeDelta"]}
+        elif pricing_mode == "per_sku":
+            acc_formula = f"SUM($G$2:G{idx})"
+            delta_cell = p["periodFeeDelta"]
+        else:
+            acc_formula = f"E{idx}*参数!$B$3"
+            delta_cell = {"formula": f"F{idx}" if idx == 2 else f"F{idx}-F{idx-1}", "value": p["periodFeeDelta"]}
+        adj_v = p.get("approvedAdjustment", 0)
+        rec_base = f"G{idx}-H{idx}" if idx == 2 else f"I{idx-1}+G{idx}-H{idx}"
+        rec_formula = f"{rec_base}+{adj_v}" if adj_v else rec_base
         settle_rows.append([
             p["period"],
             p["soldUnits"],
@@ -597,28 +688,39 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
             {"formula": cum_formula, "value": p["cumulativeNetUnits"]},
             {"formula": bill_formula, "value": p["cumulativeBillableUnits"]},
             {"formula": acc_formula, "value": p["cumulativeAccruedFee"]},
-            {"formula": delta_formula, "value": p["periodFeeDelta"]},
+            delta_cell,
             p["periodCashReceived"],
-            p["endingReceivableBalance"],
+            {"formula": rec_formula, "value": p["endingReceivableBalance"]},
+            mode_note,
         ])
 
-    # 6. 投入回收表（强顺序活公式：B2-B5 先算工厂真实利润与打版回收周期，B6-B9 再反推我方合理收费上限与可行性，B10-B15 联动合作结算与我方贡献）
+    # 6. 投入回收表（强顺序活公式：B2-B5 先算工厂真实利润与扣费后打版回收周期，B6-B9 先判免收门槛再反推区间，B10-B16 补扣变动成本并纳入其他已确认收入）
     last_r = max(2, len(settle_rows) + 1)
+    rq_status_label = {
+        "FEASIBLE": "可行",
+        "NOT_TRIGGERED": "不可行-未达免收门槛",
+        "FACTORY_INFEASIBLE": "不可行-工厂无承受空间",
+        "NO_INTERSECTION": "不可行-区间不相交",
+    }.get(str(rq.get("status") or ""), str(rq.get("status") or "待核实"))
+    payback_units_formula = (
+        "IF(参数!B8<=0,0,IF(B2<=0,0,IF(B2*参数!B2>=参数!B8,ROUNDUP(参数!B8/B2,0),"
+        "IF(B2-参数!B3>0,参数!B2+ROUNDUP((参数!B8-B2*参数!B2)/(B2-参数!B3),0),0))))"
+    )
     roi_rows = [
         ["工厂扣费前单件贡献", {"formula": "参数!B6-参数!B7", "value": fac.get("freePeriodUnitContribution", 0)}, "元/件"],
-        ["工厂打版回收件数(扣费前)", {"formula": "IF(B2>0,ROUNDUP(参数!B8/B2,0),0)", "value": fac.get("preFeePaybackUnits", 0) or 0}, "件"],
-        ["工厂预计打版回收周期", {"formula": "IF(AND(B3>0,参数!B9>0),B3/参数!B9,0)", "value": fac.get("paybackMonths", 0) or 0}, "月"],
-        ["工厂扣费前总利润", {"formula": "B2*参数!B12-参数!B8", "value": fac.get("totalPreFeeContribution", 0)}, "元"],
+        ["工厂打版回收件数(扣费后)", {"formula": payback_units_formula, "value": fac.get("paybackUnits", 0) or 0}, "件"],
+        ["工厂预计打版回收周期", {"formula": "IF(AND(B3>0,参数!B9>0),ROUND(B3/参数!B9,2),0)", "value": fac.get("paybackMonths", 0) or 0}, "月"],
+        ["工厂扣费前总利润", {"formula": "IF(ISNUMBER(参数!B14),B2*参数!B14-参数!B8,B2*参数!B12-参数!B8)", "value": fac.get("totalPreFeeContribution", 0)}, "元"],
         ["预计计费件数", {"formula": "MAX(0,参数!B12-参数!B2)", "value": rq.get("expectedBillableUnits", 0)}, "件"],
-        ["我方合理收费上限(基于工厂真实利润)", {"formula": "IF(AND(B6>0,B5>参数!B10),(B5-参数!B10)/B6,0)", "value": rq.get("factoryMaxUnitFee", 0) or 0}, "元/件"],
-        ["我方最低可接受单价", {"formula": "IF(B6>0,MAX(0,参数!B4+参数!B11-参数!B5)/B6,0)", "value": rq.get("minAcceptableUnitFee", 0) or 0}, "元/件"],
-        ["工厂承受空间与可行性判定", {"formula": 'IF(B5<=参数!B10,"不可行-工厂无承受空间",IF(B8<=B7,"可行","不可行-区间不相交"))', "value": rq.get("status", "")}, "判定"],
+        ["我方合理收费上限(基于工厂真实利润)", {"formula": "IF(AND(B6>0,B5>参数!B10),ROUND((B5-参数!B10)/B6,2),0)", "value": rq.get("factoryMaxUnitFee", 0) or 0}, "元/件"],
+        ["我方最低可接受单价", {"formula": "IF(B6>0,ROUND(MAX(0,参数!B4+参数!B20+参数!B11-参数!B5-参数!B21)/B6,2),0)", "value": rq.get("minAcceptableUnitFee", 0) or 0}, "元/件"],
+        ["工厂承受空间与可行性判定", {"formula": 'IF(B6<=0,"不可行-未达免收门槛",IF(B5<=参数!B10,"不可行-工厂无承受空间",IF(B8<=B7,"可行","不可行-区间不相交")))', "value": rq_status_label}, "判定"],
         ["工厂累计应计费", {"formula": f"合作结算!F{last_r}" if settle_rows else "0", "value": our.get("factoryAccruedFee", 0)}, "元"],
         ["已确认渠道服务费", {"formula": "参数!B5", "value": our.get("confirmedChannelFee", 0)}, "元"],
-        ["项目累计应计收入", {"formula": "B10+B11", "value": our.get("totalAccruedRevenue", 0)}, "元"],
-        ["我方固定投入", {"formula": "参数!B4", "value": our.get("fixedCost", 0)}, "元"],
+        ["项目累计应计收入", {"formula": "B10+B11+参数!B21", "value": our.get("totalAccruedRevenue", 0)}, "元"],
+        ["我方总投入(固定+变动)", {"formula": "参数!B4+参数!B20", "value": our.get("totalCost", 0)}, "元"],
         ["项目贡献", {"formula": "B12-B13", "value": our.get("projectContribution", 0)}, "元"],
-        ["无渠道费基准贡献", {"formula": "B10-B13", "value": (our.get("baselineWithoutChannelFee") or {}).get("projectContribution", 0)}, "元"],
+        ["无渠道费基准贡献", {"formula": "B10+参数!B21-B13", "value": (our.get("baselineWithoutChannelFee") or {}).get("projectContribution", 0)}, "元"],
         ["报价核实状态", {"formula": "参数!B13", "value": quote_label}, "标记"],
     ]
 
@@ -635,9 +737,9 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
             ],
             labor_rows,
         ),
-        ("产品成本", ["款号", "数量", "净售价(元)", "基准成本(元)", "毛利率", "允许金重(g)", "实际金重(g)", "克重余量(g)", "报价状态"], cost_rows),
+        ("产品成本", ["款号", "数量", "净售价(元)", "基准成本(元)", "毛利率(%)", "允许金重(g)", "实际金重(g)", "克重余量(g)", "报价状态"], cost_rows),
         ("渠道批次", ["门店", "渠道层级", "采购模式", "资金承担方", "首批件数", "首批资金(元)"], batch_rows),
-        ("合作结算", ["周期", "当期售出", "有效退货", "累计净售", "累计计费件", "累计应计费(元)", "本期变动(元)", "本期到账(元)", "期末应收(元)"], settle_rows),
+        ("合作结算", ["周期", "当期售出", "有效退货", "累计净售", "累计计费件", "累计应计费(元)", "本期变动(元)", "本期到账(元)", "期末应收(元)", "计费口径说明"], settle_rows),
         ("投入回收", ["指标", "数值", "单位"], roi_rows),
     ]
 

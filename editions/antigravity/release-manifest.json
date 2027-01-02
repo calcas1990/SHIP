@@ -303,18 +303,18 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B04.md",
-        "sha256": "84de322229bd49fc1abb1c158900399c000133ffc6b9cd26969a22b85f69c899",
-        "bytes": 3730
+        "sha256": "22ab89c32a1604c8603e685e82b130bc3accb564ed43607cb76c8fad365524f7",
+        "bytes": 4209
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B05.md",
-        "sha256": "59ab9860206a7694bfb1e14396aae5824b688d4fd72bc8bce802272cab84bf1a",
-        "bytes": 3852
+        "sha256": "4093a1d93603cf36f91bba53d581062099d530e727b443caefc65ee83f79d22b",
+        "bytes": 4187
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B06.md",
-        "sha256": "5797f585ba0c7dae09b413f1cd6166ec472fc15bdb452d2a4279b271e4181524",
-        "bytes": 3422
+        "sha256": "0b9f0c139484e7de731b00eb619a8374a3af89a328f1d992a9c0af8502378547",
+        "bytes": 3625
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B07.md",
@@ -413,13 +413,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E01.md",
-        "sha256": "9c02924937946c6e98e22a6a412ff00809c543d07dca87d9b11cd39a921b2a68",
-        "bytes": 3110
+        "sha256": "405dbc689b46f9c3cf1cbb828618209fcd82df92067bb8d9e760c4c923e6d03d",
+        "bytes": 3258
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E02.md",
-        "sha256": "48abad9b9affffc6fe6e0a9c39a67912db99ea089ea211f508d219a91511908c",
-        "bytes": 2890
+        "sha256": "4719ad85781411d88ebb31a58979dd4109c69abf4e06d3ffce466f1f0e1956d3",
+        "bytes": 3038
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E03.md",
@@ -428,58 +428,58 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E04.md",
-        "sha256": "45c5514d439261903e98de0f8cdf52921030d7ac72b0601a548a4bfb89cf72fd",
-        "bytes": 2728
+        "sha256": "22aee250402296eeff132794af3133ca828979067a5c33d1fd5b2e4fb17914e0",
+        "bytes": 2800
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E05.md",
-        "sha256": "a399a495af52d9e4b5125e5f20a2a0765ddaecbb15f51e256f3d01bd3a24fbfa",
-        "bytes": 3124
+        "sha256": "97b52a591b20e20ea19a30496f2ea91f73c7f23da166be2678d32505e85983fd",
+        "bytes": 3272
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E06.md",
-        "sha256": "d77e2ded1d978eab55f4619ca0e8ea5a4974fc23afdff73efea0babe8af835a3",
-        "bytes": 3155
+        "sha256": "ac5d68bef29b2e5832c6c686ea2ede8c4d38bcafee6fcb4546e9a094ad6c0020",
+        "bytes": 3303
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E07.md",
-        "sha256": "095bd5092dfd1d7ba5de41dcf1801388fadbe93b28016e9a10b07f8807ba56c4",
-        "bytes": 3046
+        "sha256": "b947853942b946c4ae00badaa46df8ecc86068e91cbd24512888113b956404e3",
+        "bytes": 3194
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E08.md",
-        "sha256": "89643ed4fb30484a57cd27eae820c82e16a3c2dd2f06ae4ccf8692e334021653",
-        "bytes": 2871
+        "sha256": "4486a493be655fe5d0e07c9fab2dbf192e6e1dc720ad16395e31af8336e04f19",
+        "bytes": 3019
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F01.md",
-        "sha256": "8e5403c8621bec2b34a6166c30a485f7c74dc830cad3cc18776ee5e4f2d892d0",
-        "bytes": 3439
+        "sha256": "bea918d50e60477215c501257de899b793d321371dc076427853f361951a8574",
+        "bytes": 3635
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
-        "bytes": 4348
+        "sha256": "78f3f09beb16d48700706142efb0059d6353063e5e6fd81c93e960e68c37325a",
+        "bytes": 4509
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
-        "bytes": 4033
+        "sha256": "466096b4c6562c7d533b285528ded633ea6f62bb356aa7e9c521f329dc00c83b",
+        "bytes": 4229
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F04.md",
-        "sha256": "9170b7508fbc30c17dda5ec44f87f39f213490df08606cea869b0c362ea18e81",
-        "bytes": 3554
+        "sha256": "48f0fd450402a3799cda42f82fb44d0b087fa0a9a4ae6ea71c1ebc9fff0ed896",
+        "bytes": 3750
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F05.md",
-        "sha256": "88ffa05109906a2de8bc4dee6566d7f78e700c1e9e85267e2bfe5b7039ea38a8",
-        "bytes": 3448
+        "sha256": "6d20630bb2b21fd32b65248d44a409053dc40d259067c98cf19f72f15c0b8e5f",
+        "bytes": 3757
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F06.md",
-        "sha256": "d6bdf1252812737af3192c619f78564347213bb34e420b9218c33572fedb501e",
-        "bytes": 3507
+        "sha256": "c2f2a0a6d2157afd3aacb1be3c2a04706e3f617287dabf05df0eb1293794fe08",
+        "bytes": 3516
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F07.md",
@@ -523,8 +523,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/G08.md",
-        "sha256": "6930c5aaa46b3003ad6b24cb6706a1fb845409ee0042ae809c189068bcc4c164",
-        "bytes": 2832
+        "sha256": "9406a7e2251e945d91a264cc3e852aa7876de87192d51f3e1ebf1ba98a5ef755",
+        "bytes": 2947
       },
       {
         "path": "domain-packs/jewelry-rd/cards/G09.md",
@@ -573,13 +573,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/entry/L0.md",
-        "sha256": "3e33b4252d1e3995a2f6d698be65ae4971c0853774e148c3b9ba1f44ed470a38",
-        "bytes": 9423
+        "sha256": "3c323e1224841313b774c79b72e0a87222880bcaf8b20b1e8a2e1d94b90d9d63",
+        "bytes": 6300
       },
       {
         "path": "domain-packs/jewelry-rd/pack.json",
-        "sha256": "e48c7d973923d3c9674626b240673c2d76b5a370c55f38d955df96c5dfaff88d",
-        "bytes": 3640
+        "sha256": "7799b8c674e2aeca89c6c97f525773f1246af42ded70f8386d1bc1fb3bdb8e3f",
+        "bytes": 3712
       },
       {
         "path": "domain-packs/jewelry-rd/references/3d-video-turntable-spec.md",
@@ -588,8 +588,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/blender-mcp-discipline.md",
-        "sha256": "d6fe6d348d21f3e7d6384715011c839d8cf723226bdfbd470e8197be61895661",
-        "bytes": 4269
+        "sha256": "a8d049271d52714d97c2fbde6cdbe8db2c2381662aa889d5c011b98aeea275c1",
+        "bytes": 4687
       },
       {
         "path": "domain-packs/jewelry-rd/references/craft-standards-matrix.json",
@@ -613,8 +613,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/factory-cad-boundary.md",
-        "sha256": "5867ebfa0d539ee923afbe1e900c3dfa16dbed257aedf94c6db0e62d9f078bf5",
-        "bytes": 2479
+        "sha256": "60ba95e0b306154d2733f41b2f1bd8aee8a10a213cea4a6e56b3b8de4c6593d9",
+        "bytes": 2868
       },
       {
         "path": "domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
@@ -628,18 +628,18 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/ppt-deck-blueprints.json",
-        "sha256": "a95c64788942f580dc62a0af62b692761d71b12186486862bbfda1a51e5b776b",
-        "bytes": 29219
+        "sha256": "aef78bd4693da89c7ca7731e0bec4bf5866dc664c94e25f3b8262b0924e3dd7b",
+        "bytes": 30685
       },
       {
         "path": "domain-packs/jewelry-rd/references/ppt-layout-specs.md",
-        "sha256": "ede96dcc2ae76fb00d2317263e8d2b22ea064f4477ae13e6c612909db95cc9d6",
-        "bytes": 5647
+        "sha256": "fb97f36bfa0aafe1cb79504764623052c4678f449d57f00360e62c8441d484d2",
+        "bytes": 4232
       },
       {
         "path": "domain-packs/jewelry-rd/references/ppt-style-presets.json",
-        "sha256": "4ddab9eff1e07a3c7032ec9f7215d9cfc9a30ef771d61db59e008053d79bdf23",
-        "bytes": 9608
+        "sha256": "15d555519c4bd1eecab91368743e469d0c351d7484892c53bde694ca8bcd423b",
+        "bytes": 6900
       },
       {
         "path": "domain-packs/jewelry-rd/references/project-layout.md",
@@ -838,13 +838,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E01.json",
-        "sha256": "0158db118523c9e25865ebbe74c9a81f34b5565fb794cc7d717f88493e7236e0",
-        "bytes": 2703
+        "sha256": "5ec17b146efed713e93a6cd7edba8b7cb0c501f20256cb0d0e97e949f70a9666",
+        "bytes": 2851
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E02.json",
-        "sha256": "635bf2876ecabbb1225b032b8e13b2ff0ff7a11405f2b4e8816f8b91b2845495",
-        "bytes": 3001
+        "sha256": "edcdd77efe971669d43a392974b8d4330b86f776615cffb20258c9564d1684bb",
+        "bytes": 3149
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E03.json",
@@ -858,23 +858,23 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E05.json",
-        "sha256": "5a5dd1528e89c3774b0dbb7ad3b4626a54e513bba8fe0f28f3faa5c436a6eb40",
-        "bytes": 2005
+        "sha256": "2c59e37afa6cc1ff0fea7547d88e21ea5a223329da24dcf998ee1ee819f15e51",
+        "bytes": 2153
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E06.json",
-        "sha256": "181dd8a4d48e4961b38e9bcb888f767176272e39acad0a754fd8793a543527a8",
-        "bytes": 2840
+        "sha256": "f62725dc48f32f82db1be6d9e994ee8e6a51141a42b826296b30bd2425e97d8f",
+        "bytes": 2988
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E07.json",
-        "sha256": "7b1427de453aaa05ebf0ba9c244464d72e69750d6fe75fac06ca063e2f03a702",
-        "bytes": 2459
+        "sha256": "7a60dd37a940af0509882f31dd211d51e452b20c08fd2b4dc9c9ed21f75c18d1",
+        "bytes": 2607
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E08.json",
-        "sha256": "0e9f6ecf8f9823520c941d935c572ae4da0545760028b1a8ba4f45813da0113c",
-        "bytes": 2279
+        "sha256": "7242bd7e897b416489038886159999ee459a869ac678cdaa185e4210956a12f1",
+        "bytes": 2427
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F01.json",
@@ -883,13 +883,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F02.json",
-        "sha256": "e46030f38038bc05742713e73831b427dd2688586e0a18a894672385bc71f9d6",
-        "bytes": 4509
+        "sha256": "7da0e62f4b229f58db6d089f2bd8806de9c1ab4938710b55843b6216536a7745",
+        "bytes": 4657
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F03.json",
-        "sha256": "5beecf7db647f6afbf90b6c87d013e3bf7095a5e29933874a2f64720538708d7",
-        "bytes": 4560
+        "sha256": "4b25409b270844ccd2ab89b6cf67a7dc9d8124931fc86caed43e53d41e86594d",
+        "bytes": 4708
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F04.json",
@@ -898,8 +898,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F05.json",
-        "sha256": "952d25ddda827375a1498b2b7caad653bf9a00661d00531925e75ce9006894ae",
-        "bytes": 4007
+        "sha256": "c2be63c8371f6a9e6431e17907c0a95c95934adf9a1fa2b6c91e3fb0acceda52",
+        "bytes": 4155
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F06.json",
@@ -948,8 +948,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/G08.json",
-        "sha256": "6fc67fa7fc7fd4cda5ea201b384e5faf22669fa6388212a19911ded615ef7c5c",
-        "bytes": 1324
+        "sha256": "2b60bb7a9c53d29ab25120257e7007d94890af967c88333fd421f6f5840198ce",
+        "bytes": 1331
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/G09.json",
@@ -973,8 +973,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/craft.json",
-        "sha256": "a19f5264801816487965c53de77d8600e7b9728f99c5a2440f13cd91e47605f4",
-        "bytes": 121060
+        "sha256": "e2b870ebebb26bde8f1d4371b99a4fcbe976311b4a720308aed5af21e246cb06",
+        "bytes": 121192
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/design.json",
@@ -983,13 +983,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/gtm.json",
-        "sha256": "1a3840b4e96a3ddb66c97620042fffc056f38eb29117d176bf6d73a2a47878e0",
-        "bytes": 56979
+        "sha256": "a4884970221da010bb6b2ae1a729a21fb9840d04db9f4c412694da9d5646e309",
+        "bytes": 57040
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/index.json",
-        "sha256": "338040d88f1544c85d8d8b3f633f58c82540810d0011e276734768c3d9fef6ec",
-        "bytes": 21612
+        "sha256": "27f356029ea68595d1a022175e898f219f1036abf09a74270509c64552ddff25",
+        "bytes": 21729
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/layout.json",
@@ -998,8 +998,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/production.md",
-        "sha256": "054e49684542da4c414ca41eba63f7251b796777f7f55ac6762a7d9e844a5e86",
-        "bytes": 8478
+        "sha256": "afbec9020d965ef10c3506f533b7e0b755543a1062c2bdec7fa80f3f97441286",
+        "bytes": 5117
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/roles.json",
@@ -1008,8 +1008,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/shots.json",
-        "sha256": "883f685223291c33bc3f78f7282088666bfd25b2ba34faee45ad5efeab6b143b",
-        "bytes": 2015
+        "sha256": "3f9ec914a07140a0fe48f283fb907a24cda3a2b3a9ea03fd25a183b94310586b",
+        "bytes": 2032
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/themes.json",
@@ -1043,8 +1043,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/visual-risks.json",
-        "sha256": "98207e66f58d9c28ee45779beb3989c5fe49c9f2560337527b5a9487478004ef",
-        "bytes": 19585
+        "sha256": "baf37cf01424052faee85ffc895c04536d95f964ad9da5ec68f87dc836177a81",
+        "bytes": 19770
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/visual.md",
@@ -1053,23 +1053,23 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
-        "sha256": "a336b811ab263c40998aba7aca51baf58f6642e1c70cd2d43de9ece161ecf99f",
-        "bytes": 86596
+        "sha256": "db5731a96abbb283fede6093dde6ce762dca90566299cc56741bb35c76754973",
+        "bytes": 88730
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/blender_video_reel.py",
-        "sha256": "09d21b16a3e19f91ccc52e2c181c2c80c97f3bca2ea3c5dcb1b3d1fb0df8ba0d",
-        "bytes": 40915
+        "sha256": "2946638df21f46bd941077d981272364a8cfa19872a276d037b1835abdd4ccba",
+        "bytes": 41444
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_deck_plan.py",
-        "sha256": "8db2c5a026d46f2bb832000362be6c58c9ea9c8cf51d4a2fa21aa8761d074bc0",
-        "bytes": 270771
+        "sha256": "607993d615f5a95cd22c6483b31a21474a751bfac8e2f508dc2cd696aebfcf5f",
+        "bytes": 274563
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_deck_qa.py",
-        "sha256": "77045b309c7ecd8241629172b3624ab3b552adeec9afbc048d5488db30ebadf1",
-        "bytes": 113257
+        "sha256": "a775226d07e45ddc41f215b315503e36ab204d463c953bb376ab196bfc9fe9d4",
+        "bytes": 101696
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_gate_check.py",
@@ -1078,23 +1078,23 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_media_audit.py",
-        "sha256": "bf80bba0660e33e61039522e365e83b12da11809a1f64c00cc342f8c4b2dfb3c",
-        "bytes": 255728
+        "sha256": "c22559fcc43a88c9bbd68b11ab1a35c3ed762a2c6dc429658582925fbbfd7360",
+        "bytes": 209169
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_pptx_build.py",
-        "sha256": "0ecaf6ed9b6c168b750ea689a23a602a5254c2bfa532683eba9361dc6d9d899f",
-        "bytes": 138739
+        "sha256": "c047c92fccb8094bdd98c59b72ed549c77c23d3789c92547b45c60ee20a736e9",
+        "bytes": 134867
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_v2.py",
-        "sha256": "2df766c372964334136c9ddc3aff50254255b6aed5faa067a0c4a7423747ce83",
-        "bytes": 14186
+        "sha256": "e1758734f3acfceab200be95374961fac56d1f7ce20f45add3a115ed5eb782fd",
+        "bytes": 14465
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_weight_bom.py",
-        "sha256": "d64c81ff5cd657632a00508057f94286e2a072acbb65f92540c30788394bdb32",
-        "bytes": 63812
+        "sha256": "d03b0ae89e25d5c22e08268ed05c5d2eaca86360c955f74340615d0b73fd710f",
+        "bytes": 63356
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/__init__.py",
@@ -1103,8 +1103,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/backfill.py",
-        "sha256": "0a0d95181290305cafa879956bf326454865eefa228d0b27addc0fb7fbb170ab",
-        "bytes": 22658
+        "sha256": "eb199d19bfc3f83f7a52510be32188abf29099c9191e2c1d3210d2ea98f94f47",
+        "bytes": 23074
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/cad.py",
@@ -1113,38 +1113,48 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/cards.py",
-        "sha256": "2eaccf20a5259828cbabfb979ea2185aa50e6e0718cdb6090c486fd511687235",
-        "bytes": 20557
+        "sha256": "5449617db2fceb415924470039781f81e40241470fbe3e13a0cec78ae1501ee7",
+        "bytes": 22207
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/channel.py",
-        "sha256": "a4449c910655c44ea36d05e2dc82704d7b679da551f6fbf1a81d2d416ebd686a",
-        "bytes": 25801
+        "sha256": "26037a99ff1371d9b21075bf3225051395a250de15dc4ca401036b38de18c6ab",
+        "bytes": 26741
+      },
+      {
+        "path": "domain-packs/jewelry-rd/scripts/v2/chart_png_utils.py",
+        "sha256": "14401d757a41b8402b5f547a51dcfc03dfb1e49cca621a5c706f6fa8fbd0cc82",
+        "bytes": 27587
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/common.py",
-        "sha256": "bbc00e39c5b905508951df67732c54a4b287f23f9a7246eb483eb2f8e8e39686",
-        "bytes": 12058
+        "sha256": "a14274c5260ecfc15e652da94bdd32c277152e3b0e9212b87e7abe61bc56f118",
+        "bytes": 12081
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/cooperation.py",
-        "sha256": "81af28697c94c2b33c1c2fdfc7806a5d48ce6d2dfe3de6fd65b6e25f7c4ff673",
-        "bytes": 83984
+        "sha256": "1b039c1758fbaf802729a79832df8df55fe29210030dadf5912971c8fc571fda",
+        "bytes": 90051
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/deck.py",
-        "sha256": "28c58e24b1e1327d304e7d4e0d3bffc6191e954041656f5622e317d07440bcd3",
-        "bytes": 17978
+        "sha256": "94d47928783a980d77f491e6b27f4cd984078c4e0abad66029ee983491b15297",
+        "bytes": 14135
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/editorial.py",
-        "sha256": "7b3399d4b5a9a788fd0f14c0c712dad73784a097b8e2eab9acc484f5d7b495b4",
-        "bytes": 53366
+        "sha256": "297c3908dfb6567e1d84e1cefbdb5384162e24bc3bd25074ef6cf5f637f56c56",
+        "bytes": 53898
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/motion.py",
-        "sha256": "ef3f67951dce04521619942bcafc3d65adc8fcacdc851785eb7d5317637c2bfd",
-        "bytes": 18779
+        "sha256": "c833dc7ab697477f3579921052e71b42d211f2a9d7e7830edd9abf031db6b6c2",
+        "bytes": 18726
+      },
+      {
+        "path": "domain-packs/jewelry-rd/scripts/v2/planning_ssot.py",
+        "sha256": "3cdda2965610f026977994e722510593b1fb0bbfd3d1cc2ff7fa0ef82453bfcd",
+        "bytes": 17037
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/production.py",
@@ -1153,8 +1163,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/router.py",
-        "sha256": "bb898a4376476de6327f648a21400011c1b9ecbc04104b2c67f66a5e6b99281b",
-        "bytes": 19973
+        "sha256": "f3bce7511700163d1241e76aad8c1ba0872b8c28dfd0aaa57d350c7751baee67",
+        "bytes": 26091
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/store.py",
@@ -1163,38 +1173,38 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/strategy.py",
-        "sha256": "f67349723d1b5c431968d67f50b8bc4b216489fe3579e30d8dac440105695c6d",
-        "bytes": 18261
+        "sha256": "20de767d9210604f6a0eaf600a84bba936640f67ab8626f20d30b3ac36cbbecd",
+        "bytes": 18754
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/truth.py",
-        "sha256": "6840446f5bae9cb27c67378d1ed78bdeb0f930cc15088f2fc5cbc60f81e818e3",
-        "bytes": 27515
+        "sha256": "1dd8968bb18db74bf48511043668d720e9998ef0549c0f5dfba3499c7e039b67",
+        "bytes": 27145
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/visual.py",
-        "sha256": "627167ae3d42224d3b95dfebba9120f09c63b2c1ec60df79a32bfd31e5567778",
-        "bytes": 32846
+        "sha256": "feef49caa6febdd24858300b1004bd36adc09c19efd4c6def8a8bb3024333bb4",
+        "bytes": 34378
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/workspace_tools.py",
-        "sha256": "634e40627c704e0ac14e5a4fe2461439bce96af39e461be5e7bc1fc16047a4f6",
-        "bytes": 33046
+        "sha256": "11c9f9fc3440f499e94271b931490a5d9cdba6e13f7f020c7a8766f990c4f998",
+        "bytes": 37517
       },
       {
         "path": "domain-packs/jewelry-rd/skills/01-market-research/SKILL.md",
-        "sha256": "34371fe206e94ea447ae38bc6d80de24d52f3a974a7f4928affa45ea15e44a44",
-        "bytes": 5475
+        "sha256": "fac605dc88f02534e395e45ad95654af2b52f803cee59551b4cac5a9b75febee",
+        "bytes": 5608
       },
       {
         "path": "domain-packs/jewelry-rd/skills/02-product-planning/SKILL.md",
-        "sha256": "23e641f8a90847e240703bb218b2b33451268e78c2dba0938cb4b9a7c1890ce9",
-        "bytes": 4408
+        "sha256": "5f050e521c3c51bd7763ed1da60bdbdffbacc501fc1c7133bee4e7784de0c5b6",
+        "bytes": 4777
       },
       {
         "path": "domain-packs/jewelry-rd/skills/03-product-design/SKILL.md",
-        "sha256": "9001393510e7f61a8cfbbe23ee9edb95342f2a555a651bd40fc82805e9982523",
-        "bytes": 5555
+        "sha256": "b3b4714c2335d483b4b226f18bbb1158be8204029f4d23034baccc6ea12c659a",
+        "bytes": 6044
       },
       {
         "path": "domain-packs/jewelry-rd/skills/04-3d-prototyping/SKILL.md",
@@ -1203,13 +1213,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/skills/05-collection-vi-packaging/SKILL.md",
-        "sha256": "2aa317855b0713d1ed50956d629040a61ecbcdc4f72030a0c8c93f54dc2efbbf",
-        "bytes": 5735
+        "sha256": "8bdcd9420387712c1cad6c3283f302428862d402970963cbfc3da0a10db663ef",
+        "bytes": 5808
       },
       {
         "path": "domain-packs/jewelry-rd/skills/06-marketing-promotion/SKILL.md",
-        "sha256": "4b94cd2c79453de3c782226e08dd9698bfdf701fdf29b854a0fc32f3de9e112d",
-        "bytes": 6024
+        "sha256": "3c35a6a58b77d54c1616267215bb8360ea6388b6d85c0a87c91d399bbb807a25",
+        "bytes": 6119
       },
       {
         "path": "domain-packs/jewelry-rd/skills/07-deck-composer/SKILL.md",
@@ -1218,18 +1228,18 @@
       },
       {
         "path": "domain-packs/jewelry-rd/templates/COLLECTION_BRIEF.md",
-        "sha256": "a353ac32c52292cadcf33d28ee2a599eb1f7f2d96d22007386af1069faf530a8",
-        "bytes": 3951
+        "sha256": "c7e1db6df5f8705c430e02dae298c19e90327e461b91390d4829419130e125e6",
+        "bytes": 4668
       },
       {
         "path": "domain-packs/jewelry-rd/templates/FACTORY_TECH_PACK.json",
-        "sha256": "9631f721aebb3fb7fac4baaa7c6ca5ff4a9349b6aea9b7444ad27baa992424f2",
-        "bytes": 3476
+        "sha256": "d7fa83c1d80907eeea156e55f784162c70b6b0a741921695df33a1c245f01dc6",
+        "bytes": 3836
       },
       {
         "path": "domain-packs/jewelry-rd/templates/HANDOFF.md",
-        "sha256": "5eae7bdf2d27a425a908bb116a44c71e9b873d091e13a065edc9ff433459c959",
-        "bytes": 1517
+        "sha256": "795b065874f425d13b742be406bb308f46626babda7e2c8dd668e7d037161e37",
+        "bytes": 1641
       },
       {
         "path": "domain-packs/macos-swift/README.md",
@@ -1368,18 +1378,18 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/B04.md",
-        "sha256": "84de322229bd49fc1abb1c158900399c000133ffc6b9cd26969a22b85f69c899",
-        "bytes": 3730
+        "sha256": "22ab89c32a1604c8603e685e82b130bc3accb564ed43607cb76c8fad365524f7",
+        "bytes": 4209
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/B05.md",
-        "sha256": "59ab9860206a7694bfb1e14396aae5824b688d4fd72bc8bce802272cab84bf1a",
-        "bytes": 3852
+        "sha256": "4093a1d93603cf36f91bba53d581062099d530e727b443caefc65ee83f79d22b",
+        "bytes": 4187
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/B06.md",
-        "sha256": "5797f585ba0c7dae09b413f1cd6166ec472fc15bdb452d2a4279b271e4181524",
-        "bytes": 3422
+        "sha256": "0b9f0c139484e7de731b00eb619a8374a3af89a328f1d992a9c0af8502378547",
+        "bytes": 3625
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/B07.md",
@@ -1478,13 +1488,13 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/E01.md",
-        "sha256": "9c02924937946c6e98e22a6a412ff00809c543d07dca87d9b11cd39a921b2a68",
-        "bytes": 3110
+        "sha256": "405dbc689b46f9c3cf1cbb828618209fcd82df92067bb8d9e760c4c923e6d03d",
+        "bytes": 3258
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/E02.md",
-        "sha256": "48abad9b9affffc6fe6e0a9c39a67912db99ea089ea211f508d219a91511908c",
-        "bytes": 2890
+        "sha256": "4719ad85781411d88ebb31a58979dd4109c69abf4e06d3ffce466f1f0e1956d3",
+        "bytes": 3038
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/E03.md",
@@ -1493,58 +1503,58 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/E04.md",
-        "sha256": "45c5514d439261903e98de0f8cdf52921030d7ac72b0601a548a4bfb89cf72fd",
-        "bytes": 2728
+        "sha256": "22aee250402296eeff132794af3133ca828979067a5c33d1fd5b2e4fb17914e0",
+        "bytes": 2800
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/E05.md",
-        "sha256": "a399a495af52d9e4b5125e5f20a2a0765ddaecbb15f51e256f3d01bd3a24fbfa",
-        "bytes": 3124
+        "sha256": "97b52a591b20e20ea19a30496f2ea91f73c7f23da166be2678d32505e85983fd",
+        "bytes": 3272
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/E06.md",
-        "sha256": "d77e2ded1d978eab55f4619ca0e8ea5a4974fc23afdff73efea0babe8af835a3",
-        "bytes": 3155
+        "sha256": "ac5d68bef29b2e5832c6c686ea2ede8c4d38bcafee6fcb4546e9a094ad6c0020",
+        "bytes": 3303
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/E07.md",
-        "sha256": "095bd5092dfd1d7ba5de41dcf1801388fadbe93b28016e9a10b07f8807ba56c4",
-        "bytes": 3046
+        "sha256": "b947853942b946c4ae00badaa46df8ecc86068e91cbd24512888113b956404e3",
+        "bytes": 3194
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/E08.md",
-        "sha256": "89643ed4fb30484a57cd27eae820c82e16a3c2dd2f06ae4ccf8692e334021653",
-        "bytes": 2871
+        "sha256": "4486a493be655fe5d0e07c9fab2dbf192e6e1dc720ad16395e31af8336e04f19",
+        "bytes": 3019
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F01.md",
-        "sha256": "8e5403c8621bec2b34a6166c30a485f7c74dc830cad3cc18776ee5e4f2d892d0",
-        "bytes": 3439
+        "sha256": "bea918d50e60477215c501257de899b793d321371dc076427853f361951a8574",
+        "bytes": 3635
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
-        "bytes": 4348
+        "sha256": "78f3f09beb16d48700706142efb0059d6353063e5e6fd81c93e960e68c37325a",
+        "bytes": 4509
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
-        "bytes": 4033
+        "sha256": "466096b4c6562c7d533b285528ded633ea6f62bb356aa7e9c521f329dc00c83b",
+        "bytes": 4229
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F04.md",
-        "sha256": "9170b7508fbc30c17dda5ec44f87f39f213490df08606cea869b0c362ea18e81",
-        "bytes": 3554
+        "sha256": "48f0fd450402a3799cda42f82fb44d0b087fa0a9a4ae6ea71c1ebc9fff0ed896",
+        "bytes": 3750
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F05.md",
-        "sha256": "88ffa05109906a2de8bc4dee6566d7f78e700c1e9e85267e2bfe5b7039ea38a8",
-        "bytes": 3448
+        "sha256": "6d20630bb2b21fd32b65248d44a409053dc40d259067c98cf19f72f15c0b8e5f",
+        "bytes": 3757
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F06.md",
-        "sha256": "d6bdf1252812737af3192c619f78564347213bb34e420b9218c33572fedb501e",
-        "bytes": 3507
+        "sha256": "c2f2a0a6d2157afd3aacb1be3c2a04706e3f617287dabf05df0eb1293794fe08",
+        "bytes": 3516
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F07.md",
@@ -1588,8 +1598,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/G08.md",
-        "sha256": "6930c5aaa46b3003ad6b24cb6706a1fb845409ee0042ae809c189068bcc4c164",
-        "bytes": 2832
+        "sha256": "9406a7e2251e945d91a264cc3e852aa7876de87192d51f3e1ebf1ba98a5ef755",
+        "bytes": 2947
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/G09.md",
@@ -1638,13 +1648,13 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/entry/L0.md",
-        "sha256": "3e33b4252d1e3995a2f6d698be65ae4971c0853774e148c3b9ba1f44ed470a38",
-        "bytes": 9423
+        "sha256": "3c323e1224841313b774c79b72e0a87222880bcaf8b20b1e8a2e1d94b90d9d63",
+        "bytes": 6300
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/pack.json",
-        "sha256": "e48c7d973923d3c9674626b240673c2d76b5a370c55f38d955df96c5dfaff88d",
-        "bytes": 3640
+        "sha256": "7799b8c674e2aeca89c6c97f525773f1246af42ded70f8386d1bc1fb3bdb8e3f",
+        "bytes": 3712
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/3d-video-turntable-spec.md",
@@ -1653,8 +1663,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/blender-mcp-discipline.md",
-        "sha256": "d6fe6d348d21f3e7d6384715011c839d8cf723226bdfbd470e8197be61895661",
-        "bytes": 4269
+        "sha256": "a8d049271d52714d97c2fbde6cdbe8db2c2381662aa889d5c011b98aeea275c1",
+        "bytes": 4687
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/craft-standards-matrix.json",
@@ -1678,8 +1688,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/factory-cad-boundary.md",
-        "sha256": "5867ebfa0d539ee923afbe1e900c3dfa16dbed257aedf94c6db0e62d9f078bf5",
-        "bytes": 2479
+        "sha256": "60ba95e0b306154d2733f41b2f1bd8aee8a10a213cea4a6e56b3b8de4c6593d9",
+        "bytes": 2868
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
@@ -1693,18 +1703,18 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/ppt-deck-blueprints.json",
-        "sha256": "a95c64788942f580dc62a0af62b692761d71b12186486862bbfda1a51e5b776b",
-        "bytes": 29219
+        "sha256": "aef78bd4693da89c7ca7731e0bec4bf5866dc664c94e25f3b8262b0924e3dd7b",
+        "bytes": 30685
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/ppt-layout-specs.md",
-        "sha256": "ede96dcc2ae76fb00d2317263e8d2b22ea064f4477ae13e6c612909db95cc9d6",
-        "bytes": 5647
+        "sha256": "fb97f36bfa0aafe1cb79504764623052c4678f449d57f00360e62c8441d484d2",
+        "bytes": 4232
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/ppt-style-presets.json",
-        "sha256": "4ddab9eff1e07a3c7032ec9f7215d9cfc9a30ef771d61db59e008053d79bdf23",
-        "bytes": 9608
+        "sha256": "15d555519c4bd1eecab91368743e469d0c351d7484892c53bde694ca8bcd423b",
+        "bytes": 6900
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/project-layout.md",
@@ -1903,13 +1913,13 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/E01.json",
-        "sha256": "0158db118523c9e25865ebbe74c9a81f34b5565fb794cc7d717f88493e7236e0",
-        "bytes": 2703
+        "sha256": "5ec17b146efed713e93a6cd7edba8b7cb0c501f20256cb0d0e97e949f70a9666",
+        "bytes": 2851
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/E02.json",
-        "sha256": "635bf2876ecabbb1225b032b8e13b2ff0ff7a11405f2b4e8816f8b91b2845495",
-        "bytes": 3001
+        "sha256": "edcdd77efe971669d43a392974b8d4330b86f776615cffb20258c9564d1684bb",
+        "bytes": 3149
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/E03.json",
@@ -1923,23 +1933,23 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/E05.json",
-        "sha256": "5a5dd1528e89c3774b0dbb7ad3b4626a54e513bba8fe0f28f3faa5c436a6eb40",
-        "bytes": 2005
+        "sha256": "2c59e37afa6cc1ff0fea7547d88e21ea5a223329da24dcf998ee1ee819f15e51",
+        "bytes": 2153
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/E06.json",
-        "sha256": "181dd8a4d48e4961b38e9bcb888f767176272e39acad0a754fd8793a543527a8",
-        "bytes": 2840
+        "sha256": "f62725dc48f32f82db1be6d9e994ee8e6a51141a42b826296b30bd2425e97d8f",
+        "bytes": 2988
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/E07.json",
-        "sha256": "7b1427de453aaa05ebf0ba9c244464d72e69750d6fe75fac06ca063e2f03a702",
-        "bytes": 2459
+        "sha256": "7a60dd37a940af0509882f31dd211d51e452b20c08fd2b4dc9c9ed21f75c18d1",
+        "bytes": 2607
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/E08.json",
-        "sha256": "0e9f6ecf8f9823520c941d935c572ae4da0545760028b1a8ba4f45813da0113c",
-        "bytes": 2279
+        "sha256": "7242bd7e897b416489038886159999ee459a869ac678cdaa185e4210956a12f1",
+        "bytes": 2427
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/F01.json",
@@ -1948,13 +1958,13 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/F02.json",
-        "sha256": "e46030f38038bc05742713e73831b427dd2688586e0a18a894672385bc71f9d6",
-        "bytes": 4509
+        "sha256": "7da0e62f4b229f58db6d089f2bd8806de9c1ab4938710b55843b6216536a7745",
+        "bytes": 4657
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/F03.json",
-        "sha256": "5beecf7db647f6afbf90b6c87d013e3bf7095a5e29933874a2f64720538708d7",
-        "bytes": 4560
+        "sha256": "4b25409b270844ccd2ab89b6cf67a7dc9d8124931fc86caed43e53d41e86594d",
+        "bytes": 4708
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/F04.json",
@@ -1963,8 +1973,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/F05.json",
-        "sha256": "952d25ddda827375a1498b2b7caad653bf9a00661d00531925e75ce9006894ae",
-        "bytes": 4007
+        "sha256": "c2be63c8371f6a9e6431e17907c0a95c95934adf9a1fa2b6c91e3fb0acceda52",
+        "bytes": 4155
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/F06.json",
@@ -2013,8 +2023,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/G08.json",
-        "sha256": "6fc67fa7fc7fd4cda5ea201b384e5faf22669fa6388212a19911ded615ef7c5c",
-        "bytes": 1324
+        "sha256": "2b60bb7a9c53d29ab25120257e7007d94890af967c88333fd421f6f5840198ce",
+        "bytes": 1331
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/checks/G09.json",
@@ -2038,8 +2048,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/craft.json",
-        "sha256": "a19f5264801816487965c53de77d8600e7b9728f99c5a2440f13cd91e47605f4",
-        "bytes": 121060
+        "sha256": "e2b870ebebb26bde8f1d4371b99a4fcbe976311b4a720308aed5af21e246cb06",
+        "bytes": 121192
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/design.json",
@@ -2048,13 +2058,13 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/gtm.json",
-        "sha256": "1a3840b4e96a3ddb66c97620042fffc056f38eb29117d176bf6d73a2a47878e0",
-        "bytes": 56979
+        "sha256": "a4884970221da010bb6b2ae1a729a21fb9840d04db9f4c412694da9d5646e309",
+        "bytes": 57040
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/index.json",
-        "sha256": "338040d88f1544c85d8d8b3f633f58c82540810d0011e276734768c3d9fef6ec",
-        "bytes": 21612
+        "sha256": "27f356029ea68595d1a022175e898f219f1036abf09a74270509c64552ddff25",
+        "bytes": 21729
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/layout.json",
@@ -2063,8 +2073,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/production.md",
-        "sha256": "054e49684542da4c414ca41eba63f7251b796777f7f55ac6762a7d9e844a5e86",
-        "bytes": 8478
+        "sha256": "afbec9020d965ef10c3506f533b7e0b755543a1062c2bdec7fa80f3f97441286",
+        "bytes": 5117
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/roles.json",
@@ -2073,8 +2083,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/shots.json",
-        "sha256": "883f685223291c33bc3f78f7282088666bfd25b2ba34faee45ad5efeab6b143b",
-        "bytes": 2015
+        "sha256": "3f9ec914a07140a0fe48f283fb907a24cda3a2b3a9ea03fd25a183b94310586b",
+        "bytes": 2032
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/themes.json",
@@ -2108,8 +2118,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/visual-risks.json",
-        "sha256": "98207e66f58d9c28ee45779beb3989c5fe49c9f2560337527b5a9487478004ef",
-        "bytes": 19585
+        "sha256": "baf37cf01424052faee85ffc895c04536d95f964ad9da5ec68f87dc836177a81",
+        "bytes": 19770
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/visual.md",
@@ -2118,23 +2128,23 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
-        "sha256": "a336b811ab263c40998aba7aca51baf58f6642e1c70cd2d43de9ece161ecf99f",
-        "bytes": 86596
+        "sha256": "db5731a96abbb283fede6093dde6ce762dca90566299cc56741bb35c76754973",
+        "bytes": 88730
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/blender_video_reel.py",
-        "sha256": "09d21b16a3e19f91ccc52e2c181c2c80c97f3bca2ea3c5dcb1b3d1fb0df8ba0d",
-        "bytes": 40915
+        "sha256": "2946638df21f46bd941077d981272364a8cfa19872a276d037b1835abdd4ccba",
+        "bytes": 41444
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/jewelry_deck_plan.py",
-        "sha256": "8db2c5a026d46f2bb832000362be6c58c9ea9c8cf51d4a2fa21aa8761d074bc0",
-        "bytes": 270771
+        "sha256": "607993d615f5a95cd22c6483b31a21474a751bfac8e2f508dc2cd696aebfcf5f",
+        "bytes": 274563
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/jewelry_deck_qa.py",
-        "sha256": "77045b309c7ecd8241629172b3624ab3b552adeec9afbc048d5488db30ebadf1",
-        "bytes": 113257
+        "sha256": "a775226d07e45ddc41f215b315503e36ab204d463c953bb376ab196bfc9fe9d4",
+        "bytes": 101696
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/jewelry_gate_check.py",
@@ -2143,23 +2153,23 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/jewelry_media_audit.py",
-        "sha256": "bf80bba0660e33e61039522e365e83b12da11809a1f64c00cc342f8c4b2dfb3c",
-        "bytes": 255728
+        "sha256": "c22559fcc43a88c9bbd68b11ab1a35c3ed762a2c6dc429658582925fbbfd7360",
+        "bytes": 209169
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/jewelry_pptx_build.py",
-        "sha256": "0ecaf6ed9b6c168b750ea689a23a602a5254c2bfa532683eba9361dc6d9d899f",
-        "bytes": 138739
+        "sha256": "c047c92fccb8094bdd98c59b72ed549c77c23d3789c92547b45c60ee20a736e9",
+        "bytes": 134867
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/jewelry_v2.py",
-        "sha256": "2df766c372964334136c9ddc3aff50254255b6aed5faa067a0c4a7423747ce83",
-        "bytes": 14186
+        "sha256": "e1758734f3acfceab200be95374961fac56d1f7ce20f45add3a115ed5eb782fd",
+        "bytes": 14465
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/jewelry_weight_bom.py",
-        "sha256": "d64c81ff5cd657632a00508057f94286e2a072acbb65f92540c30788394bdb32",
-        "bytes": 63812
+        "sha256": "d03b0ae89e25d5c22e08268ed05c5d2eaca86360c955f74340615d0b73fd710f",
+        "bytes": 63356
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/__init__.py",
@@ -2168,8 +2178,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/backfill.py",
-        "sha256": "0a0d95181290305cafa879956bf326454865eefa228d0b27addc0fb7fbb170ab",
-        "bytes": 22658
+        "sha256": "eb199d19bfc3f83f7a52510be32188abf29099c9191e2c1d3210d2ea98f94f47",
+        "bytes": 23074
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/cad.py",
@@ -2178,38 +2188,48 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/cards.py",
-        "sha256": "2eaccf20a5259828cbabfb979ea2185aa50e6e0718cdb6090c486fd511687235",
-        "bytes": 20557
+        "sha256": "5449617db2fceb415924470039781f81e40241470fbe3e13a0cec78ae1501ee7",
+        "bytes": 22207
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/channel.py",
-        "sha256": "a4449c910655c44ea36d05e2dc82704d7b679da551f6fbf1a81d2d416ebd686a",
-        "bytes": 25801
+        "sha256": "26037a99ff1371d9b21075bf3225051395a250de15dc4ca401036b38de18c6ab",
+        "bytes": 26741
+      },
+      {
+        "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/chart_png_utils.py",
+        "sha256": "14401d757a41b8402b5f547a51dcfc03dfb1e49cca621a5c706f6fa8fbd0cc82",
+        "bytes": 27587
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/common.py",
-        "sha256": "bbc00e39c5b905508951df67732c54a4b287f23f9a7246eb483eb2f8e8e39686",
-        "bytes": 12058
+        "sha256": "a14274c5260ecfc15e652da94bdd32c277152e3b0e9212b87e7abe61bc56f118",
+        "bytes": 12081
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/cooperation.py",
-        "sha256": "81af28697c94c2b33c1c2fdfc7806a5d48ce6d2dfe3de6fd65b6e25f7c4ff673",
-        "bytes": 83984
+        "sha256": "1b039c1758fbaf802729a79832df8df55fe29210030dadf5912971c8fc571fda",
+        "bytes": 90051
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/deck.py",
-        "sha256": "28c58e24b1e1327d304e7d4e0d3bffc6191e954041656f5622e317d07440bcd3",
-        "bytes": 17978
+        "sha256": "94d47928783a980d77f491e6b27f4cd984078c4e0abad66029ee983491b15297",
+        "bytes": 14135
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/editorial.py",
-        "sha256": "7b3399d4b5a9a788fd0f14c0c712dad73784a097b8e2eab9acc484f5d7b495b4",
-        "bytes": 53366
+        "sha256": "297c3908dfb6567e1d84e1cefbdb5384162e24bc3bd25074ef6cf5f637f56c56",
+        "bytes": 53898
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/motion.py",
-        "sha256": "ef3f67951dce04521619942bcafc3d65adc8fcacdc851785eb7d5317637c2bfd",
-        "bytes": 18779
+        "sha256": "c833dc7ab697477f3579921052e71b42d211f2a9d7e7830edd9abf031db6b6c2",
+        "bytes": 18726
+      },
+      {
+        "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/planning_ssot.py",
+        "sha256": "3cdda2965610f026977994e722510593b1fb0bbfd3d1cc2ff7fa0ef82453bfcd",
+        "bytes": 17037
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/production.py",
@@ -2218,8 +2238,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/router.py",
-        "sha256": "bb898a4376476de6327f648a21400011c1b9ecbc04104b2c67f66a5e6b99281b",
-        "bytes": 19973
+        "sha256": "f3bce7511700163d1241e76aad8c1ba0872b8c28dfd0aaa57d350c7751baee67",
+        "bytes": 26091
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/store.py",
@@ -2228,38 +2248,38 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/strategy.py",
-        "sha256": "f67349723d1b5c431968d67f50b8bc4b216489fe3579e30d8dac440105695c6d",
-        "bytes": 18261
+        "sha256": "20de767d9210604f6a0eaf600a84bba936640f67ab8626f20d30b3ac36cbbecd",
+        "bytes": 18754
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/truth.py",
-        "sha256": "6840446f5bae9cb27c67378d1ed78bdeb0f930cc15088f2fc5cbc60f81e818e3",
-        "bytes": 27515
+        "sha256": "1dd8968bb18db74bf48511043668d720e9998ef0549c0f5dfba3499c7e039b67",
+        "bytes": 27145
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/visual.py",
-        "sha256": "627167ae3d42224d3b95dfebba9120f09c63b2c1ec60df79a32bfd31e5567778",
-        "bytes": 32846
+        "sha256": "feef49caa6febdd24858300b1004bd36adc09c19efd4c6def8a8bb3024333bb4",
+        "bytes": 34378
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/v2/workspace_tools.py",
-        "sha256": "634e40627c704e0ac14e5a4fe2461439bce96af39e461be5e7bc1fc16047a4f6",
-        "bytes": 33046
+        "sha256": "11c9f9fc3440f499e94271b931490a5d9cdba6e13f7f020c7a8766f990c4f998",
+        "bytes": 37517
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/skills/01-market-research/SKILL.md",
-        "sha256": "34371fe206e94ea447ae38bc6d80de24d52f3a974a7f4928affa45ea15e44a44",
-        "bytes": 5475
+        "sha256": "fac605dc88f02534e395e45ad95654af2b52f803cee59551b4cac5a9b75febee",
+        "bytes": 5608
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/skills/02-product-planning/SKILL.md",
-        "sha256": "23e641f8a90847e240703bb218b2b33451268e78c2dba0938cb4b9a7c1890ce9",
-        "bytes": 4408
+        "sha256": "5f050e521c3c51bd7763ed1da60bdbdffbacc501fc1c7133bee4e7784de0c5b6",
+        "bytes": 4777
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/skills/03-product-design/SKILL.md",
-        "sha256": "9001393510e7f61a8cfbbe23ee9edb95342f2a555a651bd40fc82805e9982523",
-        "bytes": 5555
+        "sha256": "b3b4714c2335d483b4b226f18bbb1158be8204029f4d23034baccc6ea12c659a",
+        "bytes": 6044
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/skills/04-3d-prototyping/SKILL.md",
@@ -2268,13 +2288,13 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/skills/05-collection-vi-packaging/SKILL.md",
-        "sha256": "2aa317855b0713d1ed50956d629040a61ecbcdc4f72030a0c8c93f54dc2efbbf",
-        "bytes": 5735
+        "sha256": "8bdcd9420387712c1cad6c3283f302428862d402970963cbfc3da0a10db663ef",
+        "bytes": 5808
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/skills/06-marketing-promotion/SKILL.md",
-        "sha256": "4b94cd2c79453de3c782226e08dd9698bfdf701fdf29b854a0fc32f3de9e112d",
-        "bytes": 6024
+        "sha256": "3c35a6a58b77d54c1616267215bb8360ea6388b6d85c0a87c91d399bbb807a25",
+        "bytes": 6119
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/skills/07-deck-composer/SKILL.md",
@@ -2283,18 +2303,18 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/templates/COLLECTION_BRIEF.md",
-        "sha256": "a353ac32c52292cadcf33d28ee2a599eb1f7f2d96d22007386af1069faf530a8",
-        "bytes": 3951
+        "sha256": "c7e1db6df5f8705c430e02dae298c19e90327e461b91390d4829419130e125e6",
+        "bytes": 4668
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/templates/FACTORY_TECH_PACK.json",
-        "sha256": "9631f721aebb3fb7fac4baaa7c6ca5ff4a9349b6aea9b7444ad27baa992424f2",
-        "bytes": 3476
+        "sha256": "d7fa83c1d80907eeea156e55f784162c70b6b0a741921695df33a1c245f01dc6",
+        "bytes": 3836
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/templates/HANDOFF.md",
-        "sha256": "5eae7bdf2d27a425a908bb116a44c71e9b873d091e13a065edc9ff433459c959",
-        "bytes": 1517
+        "sha256": "795b065874f425d13b742be406bb308f46626babda7e2c8dd668e7d037161e37",
+        "bytes": 1641
       },
       {
         "path": "editions/antigravity/domain-packs/macos-swift/README.md",
@@ -2353,8 +2373,8 @@
       },
       {
         "path": "editions/antigravity/scripts/ship_secrets_scan.py",
-        "sha256": "263799253b46711e947f0f8f4865658fc2aa8c3e2f7a0007bcd33f26aae0a667",
-        "bytes": 45307
+        "sha256": "d21e31ed6b91b068dd07a5a9655e799147d9f771ec5fc707a7876b1d3dcd0ebd",
+        "bytes": 41390
       },
       {
         "path": "editions/antigravity/scripts/sync_cards.py",
@@ -2538,18 +2558,18 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/B04.md",
-        "sha256": "84de322229bd49fc1abb1c158900399c000133ffc6b9cd26969a22b85f69c899",
-        "bytes": 3730
+        "sha256": "22ab89c32a1604c8603e685e82b130bc3accb564ed43607cb76c8fad365524f7",
+        "bytes": 4209
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/B05.md",
-        "sha256": "59ab9860206a7694bfb1e14396aae5824b688d4fd72bc8bce802272cab84bf1a",
-        "bytes": 3852
+        "sha256": "4093a1d93603cf36f91bba53d581062099d530e727b443caefc65ee83f79d22b",
+        "bytes": 4187
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/B06.md",
-        "sha256": "5797f585ba0c7dae09b413f1cd6166ec472fc15bdb452d2a4279b271e4181524",
-        "bytes": 3422
+        "sha256": "0b9f0c139484e7de731b00eb619a8374a3af89a328f1d992a9c0af8502378547",
+        "bytes": 3625
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/B07.md",
@@ -2648,13 +2668,13 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/E01.md",
-        "sha256": "9c02924937946c6e98e22a6a412ff00809c543d07dca87d9b11cd39a921b2a68",
-        "bytes": 3110
+        "sha256": "405dbc689b46f9c3cf1cbb828618209fcd82df92067bb8d9e760c4c923e6d03d",
+        "bytes": 3258
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/E02.md",
-        "sha256": "48abad9b9affffc6fe6e0a9c39a67912db99ea089ea211f508d219a91511908c",
-        "bytes": 2890
+        "sha256": "4719ad85781411d88ebb31a58979dd4109c69abf4e06d3ffce466f1f0e1956d3",
+        "bytes": 3038
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/E03.md",
@@ -2663,58 +2683,58 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/E04.md",
-        "sha256": "45c5514d439261903e98de0f8cdf52921030d7ac72b0601a548a4bfb89cf72fd",
-        "bytes": 2728
+        "sha256": "22aee250402296eeff132794af3133ca828979067a5c33d1fd5b2e4fb17914e0",
+        "bytes": 2800
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/E05.md",
-        "sha256": "a399a495af52d9e4b5125e5f20a2a0765ddaecbb15f51e256f3d01bd3a24fbfa",
-        "bytes": 3124
+        "sha256": "97b52a591b20e20ea19a30496f2ea91f73c7f23da166be2678d32505e85983fd",
+        "bytes": 3272
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/E06.md",
-        "sha256": "d77e2ded1d978eab55f4619ca0e8ea5a4974fc23afdff73efea0babe8af835a3",
-        "bytes": 3155
+        "sha256": "ac5d68bef29b2e5832c6c686ea2ede8c4d38bcafee6fcb4546e9a094ad6c0020",
+        "bytes": 3303
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/E07.md",
-        "sha256": "095bd5092dfd1d7ba5de41dcf1801388fadbe93b28016e9a10b07f8807ba56c4",
-        "bytes": 3046
+        "sha256": "b947853942b946c4ae00badaa46df8ecc86068e91cbd24512888113b956404e3",
+        "bytes": 3194
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/E08.md",
-        "sha256": "89643ed4fb30484a57cd27eae820c82e16a3c2dd2f06ae4ccf8692e334021653",
-        "bytes": 2871
+        "sha256": "4486a493be655fe5d0e07c9fab2dbf192e6e1dc720ad16395e31af8336e04f19",
+        "bytes": 3019
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F01.md",
-        "sha256": "8e5403c8621bec2b34a6166c30a485f7c74dc830cad3cc18776ee5e4f2d892d0",
-        "bytes": 3439
+        "sha256": "bea918d50e60477215c501257de899b793d321371dc076427853f361951a8574",
+        "bytes": 3635
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
-        "bytes": 4348
+        "sha256": "78f3f09beb16d48700706142efb0059d6353063e5e6fd81c93e960e68c37325a",
+        "bytes": 4509
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
-        "bytes": 4033
+        "sha256": "466096b4c6562c7d533b285528ded633ea6f62bb356aa7e9c521f329dc00c83b",
+        "bytes": 4229
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F04.md",
-        "sha256": "9170b7508fbc30c17dda5ec44f87f39f213490df08606cea869b0c362ea18e81",
-        "bytes": 3554
+        "sha256": "48f0fd450402a3799cda42f82fb44d0b087fa0a9a4ae6ea71c1ebc9fff0ed896",
+        "bytes": 3750
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F05.md",
-        "sha256": "88ffa05109906a2de8bc4dee6566d7f78e700c1e9e85267e2bfe5b7039ea38a8",
-        "bytes": 3448
+        "sha256": "6d20630bb2b21fd32b65248d44a409053dc40d259067c98cf19f72f15c0b8e5f",
+        "bytes": 3757
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F06.md",
-        "sha256": "d6bdf1252812737af3192c619f78564347213bb34e420b9218c33572fedb501e",
-        "bytes": 3507
+        "sha256": "c2f2a0a6d2157afd3aacb1be3c2a04706e3f617287dabf05df0eb1293794fe08",
+        "bytes": 3516
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F07.md",
@@ -2758,8 +2778,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/G08.md",
-        "sha256": "6930c5aaa46b3003ad6b24cb6706a1fb845409ee0042ae809c189068bcc4c164",
-        "bytes": 2832
+        "sha256": "9406a7e2251e945d91a264cc3e852aa7876de87192d51f3e1ebf1ba98a5ef755",
+        "bytes": 2947
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/G09.md",
@@ -2808,13 +2828,13 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/entry/L0.md",
-        "sha256": "3e33b4252d1e3995a2f6d698be65ae4971c0853774e148c3b9ba1f44ed470a38",
-        "bytes": 9423
+        "sha256": "3c323e1224841313b774c79b72e0a87222880bcaf8b20b1e8a2e1d94b90d9d63",
+        "bytes": 6300
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/pack.json",
-        "sha256": "e48c7d973923d3c9674626b240673c2d76b5a370c55f38d955df96c5dfaff88d",
-        "bytes": 3640
+        "sha256": "7799b8c674e2aeca89c6c97f525773f1246af42ded70f8386d1bc1fb3bdb8e3f",
+        "bytes": 3712
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/3d-video-turntable-spec.md",
@@ -2823,8 +2843,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/blender-mcp-discipline.md",
-        "sha256": "d6fe6d348d21f3e7d6384715011c839d8cf723226bdfbd470e8197be61895661",
-        "bytes": 4269
+        "sha256": "a8d049271d52714d97c2fbde6cdbe8db2c2381662aa889d5c011b98aeea275c1",
+        "bytes": 4687
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/craft-standards-matrix.json",
@@ -2848,8 +2868,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/factory-cad-boundary.md",
-        "sha256": "5867ebfa0d539ee923afbe1e900c3dfa16dbed257aedf94c6db0e62d9f078bf5",
-        "bytes": 2479
+        "sha256": "60ba95e0b306154d2733f41b2f1bd8aee8a10a213cea4a6e56b3b8de4c6593d9",
+        "bytes": 2868
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
@@ -2863,18 +2883,18 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/ppt-deck-blueprints.json",
-        "sha256": "a95c64788942f580dc62a0af62b692761d71b12186486862bbfda1a51e5b776b",
-        "bytes": 29219
+        "sha256": "aef78bd4693da89c7ca7731e0bec4bf5866dc664c94e25f3b8262b0924e3dd7b",
+        "bytes": 30685
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/ppt-layout-specs.md",
-        "sha256": "ede96dcc2ae76fb00d2317263e8d2b22ea064f4477ae13e6c612909db95cc9d6",
-        "bytes": 5647
+        "sha256": "fb97f36bfa0aafe1cb79504764623052c4678f449d57f00360e62c8441d484d2",
+        "bytes": 4232
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/ppt-style-presets.json",
-        "sha256": "4ddab9eff1e07a3c7032ec9f7215d9cfc9a30ef771d61db59e008053d79bdf23",
-        "bytes": 9608
+        "sha256": "15d555519c4bd1eecab91368743e469d0c351d7484892c53bde694ca8bcd423b",
+        "bytes": 6900
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/project-layout.md",
@@ -3073,13 +3093,13 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/E01.json",
-        "sha256": "0158db118523c9e25865ebbe74c9a81f34b5565fb794cc7d717f88493e7236e0",
-        "bytes": 2703
+        "sha256": "5ec17b146efed713e93a6cd7edba8b7cb0c501f20256cb0d0e97e949f70a9666",
+        "bytes": 2851
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/E02.json",
-        "sha256": "635bf2876ecabbb1225b032b8e13b2ff0ff7a11405f2b4e8816f8b91b2845495",
-        "bytes": 3001
+        "sha256": "edcdd77efe971669d43a392974b8d4330b86f776615cffb20258c9564d1684bb",
+        "bytes": 3149
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/E03.json",
@@ -3093,23 +3113,23 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/E05.json",
-        "sha256": "5a5dd1528e89c3774b0dbb7ad3b4626a54e513bba8fe0f28f3faa5c436a6eb40",
-        "bytes": 2005
+        "sha256": "2c59e37afa6cc1ff0fea7547d88e21ea5a223329da24dcf998ee1ee819f15e51",
+        "bytes": 2153
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/E06.json",
-        "sha256": "181dd8a4d48e4961b38e9bcb888f767176272e39acad0a754fd8793a543527a8",
-        "bytes": 2840
+        "sha256": "f62725dc48f32f82db1be6d9e994ee8e6a51141a42b826296b30bd2425e97d8f",
+        "bytes": 2988
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/E07.json",
-        "sha256": "7b1427de453aaa05ebf0ba9c244464d72e69750d6fe75fac06ca063e2f03a702",
-        "bytes": 2459
+        "sha256": "7a60dd37a940af0509882f31dd211d51e452b20c08fd2b4dc9c9ed21f75c18d1",
+        "bytes": 2607
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/E08.json",
-        "sha256": "0e9f6ecf8f9823520c941d935c572ae4da0545760028b1a8ba4f45813da0113c",
-        "bytes": 2279
+        "sha256": "7242bd7e897b416489038886159999ee459a869ac678cdaa185e4210956a12f1",
+        "bytes": 2427
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/F01.json",
@@ -3118,13 +3138,13 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/F02.json",
-        "sha256": "e46030f38038bc05742713e73831b427dd2688586e0a18a894672385bc71f9d6",
-        "bytes": 4509
+        "sha256": "7da0e62f4b229f58db6d089f2bd8806de9c1ab4938710b55843b6216536a7745",
+        "bytes": 4657
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/F03.json",
-        "sha256": "5beecf7db647f6afbf90b6c87d013e3bf7095a5e29933874a2f64720538708d7",
-        "bytes": 4560
+        "sha256": "4b25409b270844ccd2ab89b6cf67a7dc9d8124931fc86caed43e53d41e86594d",
+        "bytes": 4708
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/F04.json",
@@ -3133,8 +3153,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/F05.json",
-        "sha256": "952d25ddda827375a1498b2b7caad653bf9a00661d00531925e75ce9006894ae",
-        "bytes": 4007
+        "sha256": "c2be63c8371f6a9e6431e17907c0a95c95934adf9a1fa2b6c91e3fb0acceda52",
+        "bytes": 4155
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/F06.json",
@@ -3183,8 +3203,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/G08.json",
-        "sha256": "6fc67fa7fc7fd4cda5ea201b384e5faf22669fa6388212a19911ded615ef7c5c",
-        "bytes": 1324
+        "sha256": "2b60bb7a9c53d29ab25120257e7007d94890af967c88333fd421f6f5840198ce",
+        "bytes": 1331
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/checks/G09.json",
@@ -3208,8 +3228,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/craft.json",
-        "sha256": "a19f5264801816487965c53de77d8600e7b9728f99c5a2440f13cd91e47605f4",
-        "bytes": 121060
+        "sha256": "e2b870ebebb26bde8f1d4371b99a4fcbe976311b4a720308aed5af21e246cb06",
+        "bytes": 121192
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/design.json",
@@ -3218,13 +3238,13 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/gtm.json",
-        "sha256": "1a3840b4e96a3ddb66c97620042fffc056f38eb29117d176bf6d73a2a47878e0",
-        "bytes": 56979
+        "sha256": "a4884970221da010bb6b2ae1a729a21fb9840d04db9f4c412694da9d5646e309",
+        "bytes": 57040
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/index.json",
-        "sha256": "338040d88f1544c85d8d8b3f633f58c82540810d0011e276734768c3d9fef6ec",
-        "bytes": 21612
+        "sha256": "27f356029ea68595d1a022175e898f219f1036abf09a74270509c64552ddff25",
+        "bytes": 21729
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/layout.json",
@@ -3233,8 +3253,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/production.md",
-        "sha256": "054e49684542da4c414ca41eba63f7251b796777f7f55ac6762a7d9e844a5e86",
-        "bytes": 8478
+        "sha256": "afbec9020d965ef10c3506f533b7e0b755543a1062c2bdec7fa80f3f97441286",
+        "bytes": 5117
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/roles.json",
@@ -3243,8 +3263,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/shots.json",
-        "sha256": "883f685223291c33bc3f78f7282088666bfd25b2ba34faee45ad5efeab6b143b",
-        "bytes": 2015
+        "sha256": "3f9ec914a07140a0fe48f283fb907a24cda3a2b3a9ea03fd25a183b94310586b",
+        "bytes": 2032
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/themes.json",
@@ -3278,8 +3298,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/visual-risks.json",
-        "sha256": "98207e66f58d9c28ee45779beb3989c5fe49c9f2560337527b5a9487478004ef",
-        "bytes": 19585
+        "sha256": "baf37cf01424052faee85ffc895c04536d95f964ad9da5ec68f87dc836177a81",
+        "bytes": 19770
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/visual.md",
@@ -3288,23 +3308,23 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
-        "sha256": "a336b811ab263c40998aba7aca51baf58f6642e1c70cd2d43de9ece161ecf99f",
-        "bytes": 86596
+        "sha256": "db5731a96abbb283fede6093dde6ce762dca90566299cc56741bb35c76754973",
+        "bytes": 88730
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/blender_video_reel.py",
-        "sha256": "09d21b16a3e19f91ccc52e2c181c2c80c97f3bca2ea3c5dcb1b3d1fb0df8ba0d",
-        "bytes": 40915
+        "sha256": "2946638df21f46bd941077d981272364a8cfa19872a276d037b1835abdd4ccba",
+        "bytes": 41444
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/jewelry_deck_plan.py",
-        "sha256": "8db2c5a026d46f2bb832000362be6c58c9ea9c8cf51d4a2fa21aa8761d074bc0",
-        "bytes": 270771
+        "sha256": "607993d615f5a95cd22c6483b31a21474a751bfac8e2f508dc2cd696aebfcf5f",
+        "bytes": 274563
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/jewelry_deck_qa.py",
-        "sha256": "77045b309c7ecd8241629172b3624ab3b552adeec9afbc048d5488db30ebadf1",
-        "bytes": 113257
+        "sha256": "a775226d07e45ddc41f215b315503e36ab204d463c953bb376ab196bfc9fe9d4",
+        "bytes": 101696
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/jewelry_gate_check.py",
@@ -3313,23 +3333,23 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/jewelry_media_audit.py",
-        "sha256": "bf80bba0660e33e61039522e365e83b12da11809a1f64c00cc342f8c4b2dfb3c",
-        "bytes": 255728
+        "sha256": "c22559fcc43a88c9bbd68b11ab1a35c3ed762a2c6dc429658582925fbbfd7360",
+        "bytes": 209169
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/jewelry_pptx_build.py",
-        "sha256": "0ecaf6ed9b6c168b750ea689a23a602a5254c2bfa532683eba9361dc6d9d899f",
-        "bytes": 138739
+        "sha256": "c047c92fccb8094bdd98c59b72ed549c77c23d3789c92547b45c60ee20a736e9",
+        "bytes": 134867
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/jewelry_v2.py",
-        "sha256": "2df766c372964334136c9ddc3aff50254255b6aed5faa067a0c4a7423747ce83",
-        "bytes": 14186
+        "sha256": "e1758734f3acfceab200be95374961fac56d1f7ce20f45add3a115ed5eb782fd",
+        "bytes": 14465
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/jewelry_weight_bom.py",
-        "sha256": "d64c81ff5cd657632a00508057f94286e2a072acbb65f92540c30788394bdb32",
-        "bytes": 63812
+        "sha256": "d03b0ae89e25d5c22e08268ed05c5d2eaca86360c955f74340615d0b73fd710f",
+        "bytes": 63356
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/__init__.py",
@@ -3338,8 +3358,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/backfill.py",
-        "sha256": "0a0d95181290305cafa879956bf326454865eefa228d0b27addc0fb7fbb170ab",
-        "bytes": 22658
+        "sha256": "eb199d19bfc3f83f7a52510be32188abf29099c9191e2c1d3210d2ea98f94f47",
+        "bytes": 23074
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/cad.py",
@@ -3348,38 +3368,48 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/cards.py",
-        "sha256": "2eaccf20a5259828cbabfb979ea2185aa50e6e0718cdb6090c486fd511687235",
-        "bytes": 20557
+        "sha256": "5449617db2fceb415924470039781f81e40241470fbe3e13a0cec78ae1501ee7",
+        "bytes": 22207
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/channel.py",
-        "sha256": "a4449c910655c44ea36d05e2dc82704d7b679da551f6fbf1a81d2d416ebd686a",
-        "bytes": 25801
+        "sha256": "26037a99ff1371d9b21075bf3225051395a250de15dc4ca401036b38de18c6ab",
+        "bytes": 26741
+      },
+      {
+        "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/chart_png_utils.py",
+        "sha256": "14401d757a41b8402b5f547a51dcfc03dfb1e49cca621a5c706f6fa8fbd0cc82",
+        "bytes": 27587
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/common.py",
-        "sha256": "bbc00e39c5b905508951df67732c54a4b287f23f9a7246eb483eb2f8e8e39686",
-        "bytes": 12058
+        "sha256": "a14274c5260ecfc15e652da94bdd32c277152e3b0e9212b87e7abe61bc56f118",
+        "bytes": 12081
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/cooperation.py",
-        "sha256": "81af28697c94c2b33c1c2fdfc7806a5d48ce6d2dfe3de6fd65b6e25f7c4ff673",
-        "bytes": 83984
+        "sha256": "1b039c1758fbaf802729a79832df8df55fe29210030dadf5912971c8fc571fda",
+        "bytes": 90051
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/deck.py",
-        "sha256": "28c58e24b1e1327d304e7d4e0d3bffc6191e954041656f5622e317d07440bcd3",
-        "bytes": 17978
+        "sha256": "94d47928783a980d77f491e6b27f4cd984078c4e0abad66029ee983491b15297",
+        "bytes": 14135
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/editorial.py",
-        "sha256": "7b3399d4b5a9a788fd0f14c0c712dad73784a097b8e2eab9acc484f5d7b495b4",
-        "bytes": 53366
+        "sha256": "297c3908dfb6567e1d84e1cefbdb5384162e24bc3bd25074ef6cf5f637f56c56",
+        "bytes": 53898
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/motion.py",
-        "sha256": "ef3f67951dce04521619942bcafc3d65adc8fcacdc851785eb7d5317637c2bfd",
-        "bytes": 18779
+        "sha256": "c833dc7ab697477f3579921052e71b42d211f2a9d7e7830edd9abf031db6b6c2",
+        "bytes": 18726
+      },
+      {
+        "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/planning_ssot.py",
+        "sha256": "3cdda2965610f026977994e722510593b1fb0bbfd3d1cc2ff7fa0ef82453bfcd",
+        "bytes": 17037
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/production.py",
@@ -3388,8 +3418,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/router.py",
-        "sha256": "bb898a4376476de6327f648a21400011c1b9ecbc04104b2c67f66a5e6b99281b",
-        "bytes": 19973
+        "sha256": "f3bce7511700163d1241e76aad8c1ba0872b8c28dfd0aaa57d350c7751baee67",
+        "bytes": 26091
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/store.py",
@@ -3398,38 +3428,38 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/strategy.py",
-        "sha256": "f67349723d1b5c431968d67f50b8bc4b216489fe3579e30d8dac440105695c6d",
-        "bytes": 18261
+        "sha256": "20de767d9210604f6a0eaf600a84bba936640f67ab8626f20d30b3ac36cbbecd",
+        "bytes": 18754
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/truth.py",
-        "sha256": "6840446f5bae9cb27c67378d1ed78bdeb0f930cc15088f2fc5cbc60f81e818e3",
-        "bytes": 27515
+        "sha256": "1dd8968bb18db74bf48511043668d720e9998ef0549c0f5dfba3499c7e039b67",
+        "bytes": 27145
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/visual.py",
-        "sha256": "627167ae3d42224d3b95dfebba9120f09c63b2c1ec60df79a32bfd31e5567778",
-        "bytes": 32846
+        "sha256": "feef49caa6febdd24858300b1004bd36adc09c19efd4c6def8a8bb3024333bb4",
+        "bytes": 34378
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/v2/workspace_tools.py",
-        "sha256": "634e40627c704e0ac14e5a4fe2461439bce96af39e461be5e7bc1fc16047a4f6",
-        "bytes": 33046
+        "sha256": "11c9f9fc3440f499e94271b931490a5d9cdba6e13f7f020c7a8766f990c4f998",
+        "bytes": 37517
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/skills/01-market-research/SKILL.md",
-        "sha256": "34371fe206e94ea447ae38bc6d80de24d52f3a974a7f4928affa45ea15e44a44",
-        "bytes": 5475
+        "sha256": "fac605dc88f02534e395e45ad95654af2b52f803cee59551b4cac5a9b75febee",
+        "bytes": 5608
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/skills/02-product-planning/SKILL.md",
-        "sha256": "23e641f8a90847e240703bb218b2b33451268e78c2dba0938cb4b9a7c1890ce9",
-        "bytes": 4408
+        "sha256": "5f050e521c3c51bd7763ed1da60bdbdffbacc501fc1c7133bee4e7784de0c5b6",
+        "bytes": 4777
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/skills/03-product-design/SKILL.md",
-        "sha256": "9001393510e7f61a8cfbbe23ee9edb95342f2a555a651bd40fc82805e9982523",
-        "bytes": 5555
+        "sha256": "b3b4714c2335d483b4b226f18bbb1158be8204029f4d23034baccc6ea12c659a",
+        "bytes": 6044
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/skills/04-3d-prototyping/SKILL.md",
@@ -3438,13 +3468,13 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/skills/05-collection-vi-packaging/SKILL.md",
-        "sha256": "2aa317855b0713d1ed50956d629040a61ecbcdc4f72030a0c8c93f54dc2efbbf",
-        "bytes": 5735
+        "sha256": "8bdcd9420387712c1cad6c3283f302428862d402970963cbfc3da0a10db663ef",
+        "bytes": 5808
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/skills/06-marketing-promotion/SKILL.md",
-        "sha256": "4b94cd2c79453de3c782226e08dd9698bfdf701fdf29b854a0fc32f3de9e112d",
-        "bytes": 6024
+        "sha256": "3c35a6a58b77d54c1616267215bb8360ea6388b6d85c0a87c91d399bbb807a25",
+        "bytes": 6119
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/skills/07-deck-composer/SKILL.md",
@@ -3453,18 +3483,18 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/templates/COLLECTION_BRIEF.md",
-        "sha256": "a353ac32c52292cadcf33d28ee2a599eb1f7f2d96d22007386af1069faf530a8",
-        "bytes": 3951
+        "sha256": "c7e1db6df5f8705c430e02dae298c19e90327e461b91390d4829419130e125e6",
+        "bytes": 4668
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/templates/FACTORY_TECH_PACK.json",
-        "sha256": "9631f721aebb3fb7fac4baaa7c6ca5ff4a9349b6aea9b7444ad27baa992424f2",
-        "bytes": 3476
+        "sha256": "d7fa83c1d80907eeea156e55f784162c70b6b0a741921695df33a1c245f01dc6",
+        "bytes": 3836
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/templates/HANDOFF.md",
-        "sha256": "5eae7bdf2d27a425a908bb116a44c71e9b873d091e13a065edc9ff433459c959",
-        "bytes": 1517
+        "sha256": "795b065874f425d13b742be406bb308f46626babda7e2c8dd668e7d037161e37",
+        "bytes": 1641
       },
       {
         "path": "editions/codex/domain-packs/macos-swift/README.md",
@@ -3518,8 +3548,8 @@
       },
       {
         "path": "editions/codex/scripts/ship_secrets_scan.py",
-        "sha256": "263799253b46711e947f0f8f4865658fc2aa8c3e2f7a0007bcd33f26aae0a667",
-        "bytes": 45307
+        "sha256": "d21e31ed6b91b068dd07a5a9655e799147d9f771ec5fc707a7876b1d3dcd0ebd",
+        "bytes": 41390
       },
       {
         "path": "editions/codex/scripts/sync_cards.py",
@@ -3613,8 +3643,8 @@
       },
       {
         "path": "install.py",
-        "sha256": "2b3900d5bbf0294d9fdec7a519bdc2950201aeaab15a1c26df79739663f2821d",
-        "bytes": 55480
+        "sha256": "d6792fc5353c171fb02733c7d77ebdfcdb56740beebc2b81e6f97beb3a50f491",
+        "bytes": 55537
       },
       {
         "path": "integrations/antigravity/.agents/agents/ship-auditor.md",
@@ -3763,8 +3793,8 @@
       },
       {
         "path": "scripts/ship_secrets_scan.py",
-        "sha256": "263799253b46711e947f0f8f4865658fc2aa8c3e2f7a0007bcd33f26aae0a667",
-        "bytes": 45307
+        "sha256": "d21e31ed6b91b068dd07a5a9655e799147d9f771ec5fc707a7876b1d3dcd0ebd",
+        "bytes": 41390
       },
       {
         "path": "scripts/sync_cards.py",
@@ -4075,18 +4105,18 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B04.md",
-        "sha256": "84de322229bd49fc1abb1c158900399c000133ffc6b9cd26969a22b85f69c899",
-        "bytes": 3730
+        "sha256": "22ab89c32a1604c8603e685e82b130bc3accb564ed43607cb76c8fad365524f7",
+        "bytes": 4209
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B05.md",
-        "sha256": "59ab9860206a7694bfb1e14396aae5824b688d4fd72bc8bce802272cab84bf1a",
-        "bytes": 3852
+        "sha256": "4093a1d93603cf36f91bba53d581062099d530e727b443caefc65ee83f79d22b",
+        "bytes": 4187
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B06.md",
-        "sha256": "5797f585ba0c7dae09b413f1cd6166ec472fc15bdb452d2a4279b271e4181524",
-        "bytes": 3422
+        "sha256": "0b9f0c139484e7de731b00eb619a8374a3af89a328f1d992a9c0af8502378547",
+        "bytes": 3625
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B07.md",
@@ -4185,13 +4215,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E01.md",
-        "sha256": "9c02924937946c6e98e22a6a412ff00809c543d07dca87d9b11cd39a921b2a68",
-        "bytes": 3110
+        "sha256": "405dbc689b46f9c3cf1cbb828618209fcd82df92067bb8d9e760c4c923e6d03d",
+        "bytes": 3258
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E02.md",
-        "sha256": "48abad9b9affffc6fe6e0a9c39a67912db99ea089ea211f508d219a91511908c",
-        "bytes": 2890
+        "sha256": "4719ad85781411d88ebb31a58979dd4109c69abf4e06d3ffce466f1f0e1956d3",
+        "bytes": 3038
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E03.md",
@@ -4200,58 +4230,58 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E04.md",
-        "sha256": "45c5514d439261903e98de0f8cdf52921030d7ac72b0601a548a4bfb89cf72fd",
-        "bytes": 2728
+        "sha256": "22aee250402296eeff132794af3133ca828979067a5c33d1fd5b2e4fb17914e0",
+        "bytes": 2800
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E05.md",
-        "sha256": "a399a495af52d9e4b5125e5f20a2a0765ddaecbb15f51e256f3d01bd3a24fbfa",
-        "bytes": 3124
+        "sha256": "97b52a591b20e20ea19a30496f2ea91f73c7f23da166be2678d32505e85983fd",
+        "bytes": 3272
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E06.md",
-        "sha256": "d77e2ded1d978eab55f4619ca0e8ea5a4974fc23afdff73efea0babe8af835a3",
-        "bytes": 3155
+        "sha256": "ac5d68bef29b2e5832c6c686ea2ede8c4d38bcafee6fcb4546e9a094ad6c0020",
+        "bytes": 3303
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E07.md",
-        "sha256": "095bd5092dfd1d7ba5de41dcf1801388fadbe93b28016e9a10b07f8807ba56c4",
-        "bytes": 3046
+        "sha256": "b947853942b946c4ae00badaa46df8ecc86068e91cbd24512888113b956404e3",
+        "bytes": 3194
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E08.md",
-        "sha256": "89643ed4fb30484a57cd27eae820c82e16a3c2dd2f06ae4ccf8692e334021653",
-        "bytes": 2871
+        "sha256": "4486a493be655fe5d0e07c9fab2dbf192e6e1dc720ad16395e31af8336e04f19",
+        "bytes": 3019
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F01.md",
-        "sha256": "8e5403c8621bec2b34a6166c30a485f7c74dc830cad3cc18776ee5e4f2d892d0",
-        "bytes": 3439
+        "sha256": "bea918d50e60477215c501257de899b793d321371dc076427853f361951a8574",
+        "bytes": 3635
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
-        "bytes": 4348
+        "sha256": "78f3f09beb16d48700706142efb0059d6353063e5e6fd81c93e960e68c37325a",
+        "bytes": 4509
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
-        "bytes": 4033
+        "sha256": "466096b4c6562c7d533b285528ded633ea6f62bb356aa7e9c521f329dc00c83b",
+        "bytes": 4229
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F04.md",
-        "sha256": "9170b7508fbc30c17dda5ec44f87f39f213490df08606cea869b0c362ea18e81",
-        "bytes": 3554
+        "sha256": "48f0fd450402a3799cda42f82fb44d0b087fa0a9a4ae6ea71c1ebc9fff0ed896",
+        "bytes": 3750
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F05.md",
-        "sha256": "88ffa05109906a2de8bc4dee6566d7f78e700c1e9e85267e2bfe5b7039ea38a8",
-        "bytes": 3448
+        "sha256": "6d20630bb2b21fd32b65248d44a409053dc40d259067c98cf19f72f15c0b8e5f",
+        "bytes": 3757
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F06.md",
-        "sha256": "d6bdf1252812737af3192c619f78564347213bb34e420b9218c33572fedb501e",
-        "bytes": 3507
+        "sha256": "c2f2a0a6d2157afd3aacb1be3c2a04706e3f617287dabf05df0eb1293794fe08",
+        "bytes": 3516
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F07.md",
@@ -4295,8 +4325,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/G08.md",
-        "sha256": "6930c5aaa46b3003ad6b24cb6706a1fb845409ee0042ae809c189068bcc4c164",
-        "bytes": 2832
+        "sha256": "9406a7e2251e945d91a264cc3e852aa7876de87192d51f3e1ebf1ba98a5ef755",
+        "bytes": 2947
       },
       {
         "path": "domain-packs/jewelry-rd/cards/G09.md",
@@ -4345,13 +4375,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/entry/L0.md",
-        "sha256": "3e33b4252d1e3995a2f6d698be65ae4971c0853774e148c3b9ba1f44ed470a38",
-        "bytes": 9423
+        "sha256": "3c323e1224841313b774c79b72e0a87222880bcaf8b20b1e8a2e1d94b90d9d63",
+        "bytes": 6300
       },
       {
         "path": "domain-packs/jewelry-rd/pack.json",
-        "sha256": "e48c7d973923d3c9674626b240673c2d76b5a370c55f38d955df96c5dfaff88d",
-        "bytes": 3640
+        "sha256": "7799b8c674e2aeca89c6c97f525773f1246af42ded70f8386d1bc1fb3bdb8e3f",
+        "bytes": 3712
       },
       {
         "path": "domain-packs/jewelry-rd/references/3d-video-turntable-spec.md",
@@ -4360,8 +4390,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/blender-mcp-discipline.md",
-        "sha256": "d6fe6d348d21f3e7d6384715011c839d8cf723226bdfbd470e8197be61895661",
-        "bytes": 4269
+        "sha256": "a8d049271d52714d97c2fbde6cdbe8db2c2381662aa889d5c011b98aeea275c1",
+        "bytes": 4687
       },
       {
         "path": "domain-packs/jewelry-rd/references/craft-standards-matrix.json",
@@ -4385,8 +4415,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/factory-cad-boundary.md",
-        "sha256": "5867ebfa0d539ee923afbe1e900c3dfa16dbed257aedf94c6db0e62d9f078bf5",
-        "bytes": 2479
+        "sha256": "60ba95e0b306154d2733f41b2f1bd8aee8a10a213cea4a6e56b3b8de4c6593d9",
+        "bytes": 2868
       },
       {
         "path": "domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
@@ -4400,18 +4430,18 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/ppt-deck-blueprints.json",
-        "sha256": "a95c64788942f580dc62a0af62b692761d71b12186486862bbfda1a51e5b776b",
-        "bytes": 29219
+        "sha256": "aef78bd4693da89c7ca7731e0bec4bf5866dc664c94e25f3b8262b0924e3dd7b",
+        "bytes": 30685
       },
       {
         "path": "domain-packs/jewelry-rd/references/ppt-layout-specs.md",
-        "sha256": "ede96dcc2ae76fb00d2317263e8d2b22ea064f4477ae13e6c612909db95cc9d6",
-        "bytes": 5647
+        "sha256": "fb97f36bfa0aafe1cb79504764623052c4678f449d57f00360e62c8441d484d2",
+        "bytes": 4232
       },
       {
         "path": "domain-packs/jewelry-rd/references/ppt-style-presets.json",
-        "sha256": "4ddab9eff1e07a3c7032ec9f7215d9cfc9a30ef771d61db59e008053d79bdf23",
-        "bytes": 9608
+        "sha256": "15d555519c4bd1eecab91368743e469d0c351d7484892c53bde694ca8bcd423b",
+        "bytes": 6900
       },
       {
         "path": "domain-packs/jewelry-rd/references/project-layout.md",
@@ -4610,13 +4640,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E01.json",
-        "sha256": "0158db118523c9e25865ebbe74c9a81f34b5565fb794cc7d717f88493e7236e0",
-        "bytes": 2703
+        "sha256": "5ec17b146efed713e93a6cd7edba8b7cb0c501f20256cb0d0e97e949f70a9666",
+        "bytes": 2851
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E02.json",
-        "sha256": "635bf2876ecabbb1225b032b8e13b2ff0ff7a11405f2b4e8816f8b91b2845495",
-        "bytes": 3001
+        "sha256": "edcdd77efe971669d43a392974b8d4330b86f776615cffb20258c9564d1684bb",
+        "bytes": 3149
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E03.json",
@@ -4630,23 +4660,23 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E05.json",
-        "sha256": "5a5dd1528e89c3774b0dbb7ad3b4626a54e513bba8fe0f28f3faa5c436a6eb40",
-        "bytes": 2005
+        "sha256": "2c59e37afa6cc1ff0fea7547d88e21ea5a223329da24dcf998ee1ee819f15e51",
+        "bytes": 2153
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E06.json",
-        "sha256": "181dd8a4d48e4961b38e9bcb888f767176272e39acad0a754fd8793a543527a8",
-        "bytes": 2840
+        "sha256": "f62725dc48f32f82db1be6d9e994ee8e6a51141a42b826296b30bd2425e97d8f",
+        "bytes": 2988
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E07.json",
-        "sha256": "7b1427de453aaa05ebf0ba9c244464d72e69750d6fe75fac06ca063e2f03a702",
-        "bytes": 2459
+        "sha256": "7a60dd37a940af0509882f31dd211d51e452b20c08fd2b4dc9c9ed21f75c18d1",
+        "bytes": 2607
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E08.json",
-        "sha256": "0e9f6ecf8f9823520c941d935c572ae4da0545760028b1a8ba4f45813da0113c",
-        "bytes": 2279
+        "sha256": "7242bd7e897b416489038886159999ee459a869ac678cdaa185e4210956a12f1",
+        "bytes": 2427
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F01.json",
@@ -4655,13 +4685,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F02.json",
-        "sha256": "e46030f38038bc05742713e73831b427dd2688586e0a18a894672385bc71f9d6",
-        "bytes": 4509
+        "sha256": "7da0e62f4b229f58db6d089f2bd8806de9c1ab4938710b55843b6216536a7745",
+        "bytes": 4657
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F03.json",
-        "sha256": "5beecf7db647f6afbf90b6c87d013e3bf7095a5e29933874a2f64720538708d7",
-        "bytes": 4560
+        "sha256": "4b25409b270844ccd2ab89b6cf67a7dc9d8124931fc86caed43e53d41e86594d",
+        "bytes": 4708
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F04.json",
@@ -4670,8 +4700,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F05.json",
-        "sha256": "952d25ddda827375a1498b2b7caad653bf9a00661d00531925e75ce9006894ae",
-        "bytes": 4007
+        "sha256": "c2be63c8371f6a9e6431e17907c0a95c95934adf9a1fa2b6c91e3fb0acceda52",
+        "bytes": 4155
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F06.json",
@@ -4720,8 +4750,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/G08.json",
-        "sha256": "6fc67fa7fc7fd4cda5ea201b384e5faf22669fa6388212a19911ded615ef7c5c",
-        "bytes": 1324
+        "sha256": "2b60bb7a9c53d29ab25120257e7007d94890af967c88333fd421f6f5840198ce",
+        "bytes": 1331
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/G09.json",
@@ -4745,8 +4775,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/craft.json",
-        "sha256": "a19f5264801816487965c53de77d8600e7b9728f99c5a2440f13cd91e47605f4",
-        "bytes": 121060
+        "sha256": "e2b870ebebb26bde8f1d4371b99a4fcbe976311b4a720308aed5af21e246cb06",
+        "bytes": 121192
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/design.json",
@@ -4755,13 +4785,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/gtm.json",
-        "sha256": "1a3840b4e96a3ddb66c97620042fffc056f38eb29117d176bf6d73a2a47878e0",
-        "bytes": 56979
+        "sha256": "a4884970221da010bb6b2ae1a729a21fb9840d04db9f4c412694da9d5646e309",
+        "bytes": 57040
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/index.json",
-        "sha256": "338040d88f1544c85d8d8b3f633f58c82540810d0011e276734768c3d9fef6ec",
-        "bytes": 21612
+        "sha256": "27f356029ea68595d1a022175e898f219f1036abf09a74270509c64552ddff25",
+        "bytes": 21729
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/layout.json",
@@ -4770,8 +4800,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/production.md",
-        "sha256": "054e49684542da4c414ca41eba63f7251b796777f7f55ac6762a7d9e844a5e86",
-        "bytes": 8478
+        "sha256": "afbec9020d965ef10c3506f533b7e0b755543a1062c2bdec7fa80f3f97441286",
+        "bytes": 5117
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/roles.json",
@@ -4780,8 +4810,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/shots.json",
-        "sha256": "883f685223291c33bc3f78f7282088666bfd25b2ba34faee45ad5efeab6b143b",
-        "bytes": 2015
+        "sha256": "3f9ec914a07140a0fe48f283fb907a24cda3a2b3a9ea03fd25a183b94310586b",
+        "bytes": 2032
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/themes.json",
@@ -4815,8 +4845,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/visual-risks.json",
-        "sha256": "98207e66f58d9c28ee45779beb3989c5fe49c9f2560337527b5a9487478004ef",
-        "bytes": 19585
+        "sha256": "baf37cf01424052faee85ffc895c04536d95f964ad9da5ec68f87dc836177a81",
+        "bytes": 19770
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/visual.md",
@@ -4825,23 +4855,23 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
-        "sha256": "a336b811ab263c40998aba7aca51baf58f6642e1c70cd2d43de9ece161ecf99f",
-        "bytes": 86596
+        "sha256": "db5731a96abbb283fede6093dde6ce762dca90566299cc56741bb35c76754973",
+        "bytes": 88730
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/blender_video_reel.py",
-        "sha256": "09d21b16a3e19f91ccc52e2c181c2c80c97f3bca2ea3c5dcb1b3d1fb0df8ba0d",
-        "bytes": 40915
+        "sha256": "2946638df21f46bd941077d981272364a8cfa19872a276d037b1835abdd4ccba",
+        "bytes": 41444
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_deck_plan.py",
-        "sha256": "8db2c5a026d46f2bb832000362be6c58c9ea9c8cf51d4a2fa21aa8761d074bc0",
-        "bytes": 270771
+        "sha256": "607993d615f5a95cd22c6483b31a21474a751bfac8e2f508dc2cd696aebfcf5f",
+        "bytes": 274563
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_deck_qa.py",
-        "sha256": "77045b309c7ecd8241629172b3624ab3b552adeec9afbc048d5488db30ebadf1",
-        "bytes": 113257
+        "sha256": "a775226d07e45ddc41f215b315503e36ab204d463c953bb376ab196bfc9fe9d4",
+        "bytes": 101696
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_gate_check.py",
@@ -4850,23 +4880,23 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_media_audit.py",
-        "sha256": "bf80bba0660e33e61039522e365e83b12da11809a1f64c00cc342f8c4b2dfb3c",
-        "bytes": 255728
+        "sha256": "c22559fcc43a88c9bbd68b11ab1a35c3ed762a2c6dc429658582925fbbfd7360",
+        "bytes": 209169
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_pptx_build.py",
-        "sha256": "0ecaf6ed9b6c168b750ea689a23a602a5254c2bfa532683eba9361dc6d9d899f",
-        "bytes": 138739
+        "sha256": "c047c92fccb8094bdd98c59b72ed549c77c23d3789c92547b45c60ee20a736e9",
+        "bytes": 134867
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_v2.py",
-        "sha256": "2df766c372964334136c9ddc3aff50254255b6aed5faa067a0c4a7423747ce83",
-        "bytes": 14186
+        "sha256": "e1758734f3acfceab200be95374961fac56d1f7ce20f45add3a115ed5eb782fd",
+        "bytes": 14465
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_weight_bom.py",
-        "sha256": "d64c81ff5cd657632a00508057f94286e2a072acbb65f92540c30788394bdb32",
-        "bytes": 63812
+        "sha256": "d03b0ae89e25d5c22e08268ed05c5d2eaca86360c955f74340615d0b73fd710f",
+        "bytes": 63356
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/__init__.py",
@@ -4875,8 +4905,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/backfill.py",
-        "sha256": "0a0d95181290305cafa879956bf326454865eefa228d0b27addc0fb7fbb170ab",
-        "bytes": 22658
+        "sha256": "eb199d19bfc3f83f7a52510be32188abf29099c9191e2c1d3210d2ea98f94f47",
+        "bytes": 23074
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/cad.py",
@@ -4885,38 +4915,48 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/cards.py",
-        "sha256": "2eaccf20a5259828cbabfb979ea2185aa50e6e0718cdb6090c486fd511687235",
-        "bytes": 20557
+        "sha256": "5449617db2fceb415924470039781f81e40241470fbe3e13a0cec78ae1501ee7",
+        "bytes": 22207
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/channel.py",
-        "sha256": "a4449c910655c44ea36d05e2dc82704d7b679da551f6fbf1a81d2d416ebd686a",
-        "bytes": 25801
+        "sha256": "26037a99ff1371d9b21075bf3225051395a250de15dc4ca401036b38de18c6ab",
+        "bytes": 26741
+      },
+      {
+        "path": "domain-packs/jewelry-rd/scripts/v2/chart_png_utils.py",
+        "sha256": "14401d757a41b8402b5f547a51dcfc03dfb1e49cca621a5c706f6fa8fbd0cc82",
+        "bytes": 27587
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/common.py",
-        "sha256": "bbc00e39c5b905508951df67732c54a4b287f23f9a7246eb483eb2f8e8e39686",
-        "bytes": 12058
+        "sha256": "a14274c5260ecfc15e652da94bdd32c277152e3b0e9212b87e7abe61bc56f118",
+        "bytes": 12081
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/cooperation.py",
-        "sha256": "81af28697c94c2b33c1c2fdfc7806a5d48ce6d2dfe3de6fd65b6e25f7c4ff673",
-        "bytes": 83984
+        "sha256": "1b039c1758fbaf802729a79832df8df55fe29210030dadf5912971c8fc571fda",
+        "bytes": 90051
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/deck.py",
-        "sha256": "28c58e24b1e1327d304e7d4e0d3bffc6191e954041656f5622e317d07440bcd3",
-        "bytes": 17978
+        "sha256": "94d47928783a980d77f491e6b27f4cd984078c4e0abad66029ee983491b15297",
+        "bytes": 14135
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/editorial.py",
-        "sha256": "7b3399d4b5a9a788fd0f14c0c712dad73784a097b8e2eab9acc484f5d7b495b4",
-        "bytes": 53366
+        "sha256": "297c3908dfb6567e1d84e1cefbdb5384162e24bc3bd25074ef6cf5f637f56c56",
+        "bytes": 53898
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/motion.py",
-        "sha256": "ef3f67951dce04521619942bcafc3d65adc8fcacdc851785eb7d5317637c2bfd",
-        "bytes": 18779
+        "sha256": "c833dc7ab697477f3579921052e71b42d211f2a9d7e7830edd9abf031db6b6c2",
+        "bytes": 18726
+      },
+      {
+        "path": "domain-packs/jewelry-rd/scripts/v2/planning_ssot.py",
+        "sha256": "3cdda2965610f026977994e722510593b1fb0bbfd3d1cc2ff7fa0ef82453bfcd",
+        "bytes": 17037
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/production.py",
@@ -4925,8 +4965,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/router.py",
-        "sha256": "bb898a4376476de6327f648a21400011c1b9ecbc04104b2c67f66a5e6b99281b",
-        "bytes": 19973
+        "sha256": "f3bce7511700163d1241e76aad8c1ba0872b8c28dfd0aaa57d350c7751baee67",
+        "bytes": 26091
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/store.py",
@@ -4935,38 +4975,38 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/strategy.py",
-        "sha256": "f67349723d1b5c431968d67f50b8bc4b216489fe3579e30d8dac440105695c6d",
-        "bytes": 18261
+        "sha256": "20de767d9210604f6a0eaf600a84bba936640f67ab8626f20d30b3ac36cbbecd",
+        "bytes": 18754
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/truth.py",
-        "sha256": "6840446f5bae9cb27c67378d1ed78bdeb0f930cc15088f2fc5cbc60f81e818e3",
-        "bytes": 27515
+        "sha256": "1dd8968bb18db74bf48511043668d720e9998ef0549c0f5dfba3499c7e039b67",
+        "bytes": 27145
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/visual.py",
-        "sha256": "627167ae3d42224d3b95dfebba9120f09c63b2c1ec60df79a32bfd31e5567778",
-        "bytes": 32846
+        "sha256": "feef49caa6febdd24858300b1004bd36adc09c19efd4c6def8a8bb3024333bb4",
+        "bytes": 34378
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/workspace_tools.py",
-        "sha256": "634e40627c704e0ac14e5a4fe2461439bce96af39e461be5e7bc1fc16047a4f6",
-        "bytes": 33046
+        "sha256": "11c9f9fc3440f499e94271b931490a5d9cdba6e13f7f020c7a8766f990c4f998",
+        "bytes": 37517
       },
       {
         "path": "domain-packs/jewelry-rd/skills/01-market-research/SKILL.md",
-        "sha256": "34371fe206e94ea447ae38bc6d80de24d52f3a974a7f4928affa45ea15e44a44",
-        "bytes": 5475
+        "sha256": "fac605dc88f02534e395e45ad95654af2b52f803cee59551b4cac5a9b75febee",
+        "bytes": 5608
       },
       {
         "path": "domain-packs/jewelry-rd/skills/02-product-planning/SKILL.md",
-        "sha256": "23e641f8a90847e240703bb218b2b33451268e78c2dba0938cb4b9a7c1890ce9",
-        "bytes": 4408
+        "sha256": "5f050e521c3c51bd7763ed1da60bdbdffbacc501fc1c7133bee4e7784de0c5b6",
+        "bytes": 4777
       },
       {
         "path": "domain-packs/jewelry-rd/skills/03-product-design/SKILL.md",
-        "sha256": "9001393510e7f61a8cfbbe23ee9edb95342f2a555a651bd40fc82805e9982523",
-        "bytes": 5555
+        "sha256": "b3b4714c2335d483b4b226f18bbb1158be8204029f4d23034baccc6ea12c659a",
+        "bytes": 6044
       },
       {
         "path": "domain-packs/jewelry-rd/skills/04-3d-prototyping/SKILL.md",
@@ -4975,13 +5015,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/skills/05-collection-vi-packaging/SKILL.md",
-        "sha256": "2aa317855b0713d1ed50956d629040a61ecbcdc4f72030a0c8c93f54dc2efbbf",
-        "bytes": 5735
+        "sha256": "8bdcd9420387712c1cad6c3283f302428862d402970963cbfc3da0a10db663ef",
+        "bytes": 5808
       },
       {
         "path": "domain-packs/jewelry-rd/skills/06-marketing-promotion/SKILL.md",
-        "sha256": "4b94cd2c79453de3c782226e08dd9698bfdf701fdf29b854a0fc32f3de9e112d",
-        "bytes": 6024
+        "sha256": "3c35a6a58b77d54c1616267215bb8360ea6388b6d85c0a87c91d399bbb807a25",
+        "bytes": 6119
       },
       {
         "path": "domain-packs/jewelry-rd/skills/07-deck-composer/SKILL.md",
@@ -4990,18 +5030,18 @@
       },
       {
         "path": "domain-packs/jewelry-rd/templates/COLLECTION_BRIEF.md",
-        "sha256": "a353ac32c52292cadcf33d28ee2a599eb1f7f2d96d22007386af1069faf530a8",
-        "bytes": 3951
+        "sha256": "c7e1db6df5f8705c430e02dae298c19e90327e461b91390d4829419130e125e6",
+        "bytes": 4668
       },
       {
         "path": "domain-packs/jewelry-rd/templates/FACTORY_TECH_PACK.json",
-        "sha256": "9631f721aebb3fb7fac4baaa7c6ca5ff4a9349b6aea9b7444ad27baa992424f2",
-        "bytes": 3476
+        "sha256": "d7fa83c1d80907eeea156e55f784162c70b6b0a741921695df33a1c245f01dc6",
+        "bytes": 3836
       },
       {
         "path": "domain-packs/jewelry-rd/templates/HANDOFF.md",
-        "sha256": "5eae7bdf2d27a425a908bb116a44c71e9b873d091e13a065edc9ff433459c959",
-        "bytes": 1517
+        "sha256": "795b065874f425d13b742be406bb308f46626babda7e2c8dd668e7d037161e37",
+        "bytes": 1641
       },
       {
         "path": "domain-packs/macos-swift/README.md",
@@ -5060,8 +5100,8 @@
       },
       {
         "path": "scripts/ship_secrets_scan.py",
-        "sha256": "263799253b46711e947f0f8f4865658fc2aa8c3e2f7a0007bcd33f26aae0a667",
-        "bytes": 45307
+        "sha256": "d21e31ed6b91b068dd07a5a9655e799147d9f771ec5fc707a7876b1d3dcd0ebd",
+        "bytes": 41390
       },
       {
         "path": "scripts/sync_cards.py",
@@ -5247,18 +5287,18 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B04.md",
-        "sha256": "84de322229bd49fc1abb1c158900399c000133ffc6b9cd26969a22b85f69c899",
-        "bytes": 3730
+        "sha256": "22ab89c32a1604c8603e685e82b130bc3accb564ed43607cb76c8fad365524f7",
+        "bytes": 4209
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B05.md",
-        "sha256": "59ab9860206a7694bfb1e14396aae5824b688d4fd72bc8bce802272cab84bf1a",
-        "bytes": 3852
+        "sha256": "4093a1d93603cf36f91bba53d581062099d530e727b443caefc65ee83f79d22b",
+        "bytes": 4187
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B06.md",
-        "sha256": "5797f585ba0c7dae09b413f1cd6166ec472fc15bdb452d2a4279b271e4181524",
-        "bytes": 3422
+        "sha256": "0b9f0c139484e7de731b00eb619a8374a3af89a328f1d992a9c0af8502378547",
+        "bytes": 3625
       },
       {
         "path": "domain-packs/jewelry-rd/cards/B07.md",
@@ -5357,13 +5397,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E01.md",
-        "sha256": "9c02924937946c6e98e22a6a412ff00809c543d07dca87d9b11cd39a921b2a68",
-        "bytes": 3110
+        "sha256": "405dbc689b46f9c3cf1cbb828618209fcd82df92067bb8d9e760c4c923e6d03d",
+        "bytes": 3258
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E02.md",
-        "sha256": "48abad9b9affffc6fe6e0a9c39a67912db99ea089ea211f508d219a91511908c",
-        "bytes": 2890
+        "sha256": "4719ad85781411d88ebb31a58979dd4109c69abf4e06d3ffce466f1f0e1956d3",
+        "bytes": 3038
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E03.md",
@@ -5372,58 +5412,58 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E04.md",
-        "sha256": "45c5514d439261903e98de0f8cdf52921030d7ac72b0601a548a4bfb89cf72fd",
-        "bytes": 2728
+        "sha256": "22aee250402296eeff132794af3133ca828979067a5c33d1fd5b2e4fb17914e0",
+        "bytes": 2800
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E05.md",
-        "sha256": "a399a495af52d9e4b5125e5f20a2a0765ddaecbb15f51e256f3d01bd3a24fbfa",
-        "bytes": 3124
+        "sha256": "97b52a591b20e20ea19a30496f2ea91f73c7f23da166be2678d32505e85983fd",
+        "bytes": 3272
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E06.md",
-        "sha256": "d77e2ded1d978eab55f4619ca0e8ea5a4974fc23afdff73efea0babe8af835a3",
-        "bytes": 3155
+        "sha256": "ac5d68bef29b2e5832c6c686ea2ede8c4d38bcafee6fcb4546e9a094ad6c0020",
+        "bytes": 3303
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E07.md",
-        "sha256": "095bd5092dfd1d7ba5de41dcf1801388fadbe93b28016e9a10b07f8807ba56c4",
-        "bytes": 3046
+        "sha256": "b947853942b946c4ae00badaa46df8ecc86068e91cbd24512888113b956404e3",
+        "bytes": 3194
       },
       {
         "path": "domain-packs/jewelry-rd/cards/E08.md",
-        "sha256": "89643ed4fb30484a57cd27eae820c82e16a3c2dd2f06ae4ccf8692e334021653",
-        "bytes": 2871
+        "sha256": "4486a493be655fe5d0e07c9fab2dbf192e6e1dc720ad16395e31af8336e04f19",
+        "bytes": 3019
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F01.md",
-        "sha256": "8e5403c8621bec2b34a6166c30a485f7c74dc830cad3cc18776ee5e4f2d892d0",
-        "bytes": 3439
+        "sha256": "bea918d50e60477215c501257de899b793d321371dc076427853f361951a8574",
+        "bytes": 3635
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
-        "bytes": 4348
+        "sha256": "78f3f09beb16d48700706142efb0059d6353063e5e6fd81c93e960e68c37325a",
+        "bytes": 4509
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
-        "bytes": 4033
+        "sha256": "466096b4c6562c7d533b285528ded633ea6f62bb356aa7e9c521f329dc00c83b",
+        "bytes": 4229
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F04.md",
-        "sha256": "9170b7508fbc30c17dda5ec44f87f39f213490df08606cea869b0c362ea18e81",
-        "bytes": 3554
+        "sha256": "48f0fd450402a3799cda42f82fb44d0b087fa0a9a4ae6ea71c1ebc9fff0ed896",
+        "bytes": 3750
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F05.md",
-        "sha256": "88ffa05109906a2de8bc4dee6566d7f78e700c1e9e85267e2bfe5b7039ea38a8",
-        "bytes": 3448
+        "sha256": "6d20630bb2b21fd32b65248d44a409053dc40d259067c98cf19f72f15c0b8e5f",
+        "bytes": 3757
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F06.md",
-        "sha256": "d6bdf1252812737af3192c619f78564347213bb34e420b9218c33572fedb501e",
-        "bytes": 3507
+        "sha256": "c2f2a0a6d2157afd3aacb1be3c2a04706e3f617287dabf05df0eb1293794fe08",
+        "bytes": 3516
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F07.md",
@@ -5467,8 +5507,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/G08.md",
-        "sha256": "6930c5aaa46b3003ad6b24cb6706a1fb845409ee0042ae809c189068bcc4c164",
-        "bytes": 2832
+        "sha256": "9406a7e2251e945d91a264cc3e852aa7876de87192d51f3e1ebf1ba98a5ef755",
+        "bytes": 2947
       },
       {
         "path": "domain-packs/jewelry-rd/cards/G09.md",
@@ -5517,13 +5557,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/entry/L0.md",
-        "sha256": "3e33b4252d1e3995a2f6d698be65ae4971c0853774e148c3b9ba1f44ed470a38",
-        "bytes": 9423
+        "sha256": "3c323e1224841313b774c79b72e0a87222880bcaf8b20b1e8a2e1d94b90d9d63",
+        "bytes": 6300
       },
       {
         "path": "domain-packs/jewelry-rd/pack.json",
-        "sha256": "e48c7d973923d3c9674626b240673c2d76b5a370c55f38d955df96c5dfaff88d",
-        "bytes": 3640
+        "sha256": "7799b8c674e2aeca89c6c97f525773f1246af42ded70f8386d1bc1fb3bdb8e3f",
+        "bytes": 3712
       },
       {
         "path": "domain-packs/jewelry-rd/references/3d-video-turntable-spec.md",
@@ -5532,8 +5572,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/blender-mcp-discipline.md",
-        "sha256": "d6fe6d348d21f3e7d6384715011c839d8cf723226bdfbd470e8197be61895661",
-        "bytes": 4269
+        "sha256": "a8d049271d52714d97c2fbde6cdbe8db2c2381662aa889d5c011b98aeea275c1",
+        "bytes": 4687
       },
       {
         "path": "domain-packs/jewelry-rd/references/craft-standards-matrix.json",
@@ -5557,8 +5597,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/factory-cad-boundary.md",
-        "sha256": "5867ebfa0d539ee923afbe1e900c3dfa16dbed257aedf94c6db0e62d9f078bf5",
-        "bytes": 2479
+        "sha256": "60ba95e0b306154d2733f41b2f1bd8aee8a10a213cea4a6e56b3b8de4c6593d9",
+        "bytes": 2868
       },
       {
         "path": "domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
@@ -5572,18 +5612,18 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/ppt-deck-blueprints.json",
-        "sha256": "a95c64788942f580dc62a0af62b692761d71b12186486862bbfda1a51e5b776b",
-        "bytes": 29219
+        "sha256": "aef78bd4693da89c7ca7731e0bec4bf5866dc664c94e25f3b8262b0924e3dd7b",
+        "bytes": 30685
       },
       {
         "path": "domain-packs/jewelry-rd/references/ppt-layout-specs.md",
-        "sha256": "ede96dcc2ae76fb00d2317263e8d2b22ea064f4477ae13e6c612909db95cc9d6",
-        "bytes": 5647
+        "sha256": "fb97f36bfa0aafe1cb79504764623052c4678f449d57f00360e62c8441d484d2",
+        "bytes": 4232
       },
       {
         "path": "domain-packs/jewelry-rd/references/ppt-style-presets.json",
-        "sha256": "4ddab9eff1e07a3c7032ec9f7215d9cfc9a30ef771d61db59e008053d79bdf23",
-        "bytes": 9608
+        "sha256": "15d555519c4bd1eecab91368743e469d0c351d7484892c53bde694ca8bcd423b",
+        "bytes": 6900
       },
       {
         "path": "domain-packs/jewelry-rd/references/project-layout.md",
@@ -5782,13 +5822,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E01.json",
-        "sha256": "0158db118523c9e25865ebbe74c9a81f34b5565fb794cc7d717f88493e7236e0",
-        "bytes": 2703
+        "sha256": "5ec17b146efed713e93a6cd7edba8b7cb0c501f20256cb0d0e97e949f70a9666",
+        "bytes": 2851
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E02.json",
-        "sha256": "635bf2876ecabbb1225b032b8e13b2ff0ff7a11405f2b4e8816f8b91b2845495",
-        "bytes": 3001
+        "sha256": "edcdd77efe971669d43a392974b8d4330b86f776615cffb20258c9564d1684bb",
+        "bytes": 3149
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E03.json",
@@ -5802,23 +5842,23 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E05.json",
-        "sha256": "5a5dd1528e89c3774b0dbb7ad3b4626a54e513bba8fe0f28f3faa5c436a6eb40",
-        "bytes": 2005
+        "sha256": "2c59e37afa6cc1ff0fea7547d88e21ea5a223329da24dcf998ee1ee819f15e51",
+        "bytes": 2153
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E06.json",
-        "sha256": "181dd8a4d48e4961b38e9bcb888f767176272e39acad0a754fd8793a543527a8",
-        "bytes": 2840
+        "sha256": "f62725dc48f32f82db1be6d9e994ee8e6a51141a42b826296b30bd2425e97d8f",
+        "bytes": 2988
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E07.json",
-        "sha256": "7b1427de453aaa05ebf0ba9c244464d72e69750d6fe75fac06ca063e2f03a702",
-        "bytes": 2459
+        "sha256": "7a60dd37a940af0509882f31dd211d51e452b20c08fd2b4dc9c9ed21f75c18d1",
+        "bytes": 2607
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/E08.json",
-        "sha256": "0e9f6ecf8f9823520c941d935c572ae4da0545760028b1a8ba4f45813da0113c",
-        "bytes": 2279
+        "sha256": "7242bd7e897b416489038886159999ee459a869ac678cdaa185e4210956a12f1",
+        "bytes": 2427
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F01.json",
@@ -5827,13 +5867,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F02.json",
-        "sha256": "e46030f38038bc05742713e73831b427dd2688586e0a18a894672385bc71f9d6",
-        "bytes": 4509
+        "sha256": "7da0e62f4b229f58db6d089f2bd8806de9c1ab4938710b55843b6216536a7745",
+        "bytes": 4657
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F03.json",
-        "sha256": "5beecf7db647f6afbf90b6c87d013e3bf7095a5e29933874a2f64720538708d7",
-        "bytes": 4560
+        "sha256": "4b25409b270844ccd2ab89b6cf67a7dc9d8124931fc86caed43e53d41e86594d",
+        "bytes": 4708
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F04.json",
@@ -5842,8 +5882,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F05.json",
-        "sha256": "952d25ddda827375a1498b2b7caad653bf9a00661d00531925e75ce9006894ae",
-        "bytes": 4007
+        "sha256": "c2be63c8371f6a9e6431e17907c0a95c95934adf9a1fa2b6c91e3fb0acceda52",
+        "bytes": 4155
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/F06.json",
@@ -5892,8 +5932,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/G08.json",
-        "sha256": "6fc67fa7fc7fd4cda5ea201b384e5faf22669fa6388212a19911ded615ef7c5c",
-        "bytes": 1324
+        "sha256": "2b60bb7a9c53d29ab25120257e7007d94890af967c88333fd421f6f5840198ce",
+        "bytes": 1331
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/checks/G09.json",
@@ -5917,8 +5957,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/craft.json",
-        "sha256": "a19f5264801816487965c53de77d8600e7b9728f99c5a2440f13cd91e47605f4",
-        "bytes": 121060
+        "sha256": "e2b870ebebb26bde8f1d4371b99a4fcbe976311b4a720308aed5af21e246cb06",
+        "bytes": 121192
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/design.json",
@@ -5927,13 +5967,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/gtm.json",
-        "sha256": "1a3840b4e96a3ddb66c97620042fffc056f38eb29117d176bf6d73a2a47878e0",
-        "bytes": 56979
+        "sha256": "a4884970221da010bb6b2ae1a729a21fb9840d04db9f4c412694da9d5646e309",
+        "bytes": 57040
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/index.json",
-        "sha256": "338040d88f1544c85d8d8b3f633f58c82540810d0011e276734768c3d9fef6ec",
-        "bytes": 21612
+        "sha256": "27f356029ea68595d1a022175e898f219f1036abf09a74270509c64552ddff25",
+        "bytes": 21729
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/layout.json",
@@ -5942,8 +5982,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/production.md",
-        "sha256": "054e49684542da4c414ca41eba63f7251b796777f7f55ac6762a7d9e844a5e86",
-        "bytes": 8478
+        "sha256": "afbec9020d965ef10c3506f533b7e0b755543a1062c2bdec7fa80f3f97441286",
+        "bytes": 5117
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/roles.json",
@@ -5952,8 +5992,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/shots.json",
-        "sha256": "883f685223291c33bc3f78f7282088666bfd25b2ba34faee45ad5efeab6b143b",
-        "bytes": 2015
+        "sha256": "3f9ec914a07140a0fe48f283fb907a24cda3a2b3a9ea03fd25a183b94310586b",
+        "bytes": 2032
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/themes.json",
@@ -5987,8 +6027,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/visual-risks.json",
-        "sha256": "98207e66f58d9c28ee45779beb3989c5fe49c9f2560337527b5a9487478004ef",
-        "bytes": 19585
+        "sha256": "baf37cf01424052faee85ffc895c04536d95f964ad9da5ec68f87dc836177a81",
+        "bytes": 19770
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/visual.md",
@@ -5997,23 +6037,23 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
-        "sha256": "a336b811ab263c40998aba7aca51baf58f6642e1c70cd2d43de9ece161ecf99f",
-        "bytes": 86596
+        "sha256": "db5731a96abbb283fede6093dde6ce762dca90566299cc56741bb35c76754973",
+        "bytes": 88730
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/blender_video_reel.py",
-        "sha256": "09d21b16a3e19f91ccc52e2c181c2c80c97f3bca2ea3c5dcb1b3d1fb0df8ba0d",
-        "bytes": 40915
+        "sha256": "2946638df21f46bd941077d981272364a8cfa19872a276d037b1835abdd4ccba",
+        "bytes": 41444
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_deck_plan.py",
-        "sha256": "8db2c5a026d46f2bb832000362be6c58c9ea9c8cf51d4a2fa21aa8761d074bc0",
-        "bytes": 270771
+        "sha256": "607993d615f5a95cd22c6483b31a21474a751bfac8e2f508dc2cd696aebfcf5f",
+        "bytes": 274563
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_deck_qa.py",
-        "sha256": "77045b309c7ecd8241629172b3624ab3b552adeec9afbc048d5488db30ebadf1",
-        "bytes": 113257
+        "sha256": "a775226d07e45ddc41f215b315503e36ab204d463c953bb376ab196bfc9fe9d4",
+        "bytes": 101696
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_gate_check.py",
@@ -6022,23 +6062,23 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_media_audit.py",
-        "sha256": "bf80bba0660e33e61039522e365e83b12da11809a1f64c00cc342f8c4b2dfb3c",
-        "bytes": 255728
+        "sha256": "c22559fcc43a88c9bbd68b11ab1a35c3ed762a2c6dc429658582925fbbfd7360",
+        "bytes": 209169
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_pptx_build.py",
-        "sha256": "0ecaf6ed9b6c168b750ea689a23a602a5254c2bfa532683eba9361dc6d9d899f",
-        "bytes": 138739
+        "sha256": "c047c92fccb8094bdd98c59b72ed549c77c23d3789c92547b45c60ee20a736e9",
+        "bytes": 134867
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_v2.py",
-        "sha256": "2df766c372964334136c9ddc3aff50254255b6aed5faa067a0c4a7423747ce83",
-        "bytes": 14186
+        "sha256": "e1758734f3acfceab200be95374961fac56d1f7ce20f45add3a115ed5eb782fd",
+        "bytes": 14465
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/jewelry_weight_bom.py",
-        "sha256": "d64c81ff5cd657632a00508057f94286e2a072acbb65f92540c30788394bdb32",
-        "bytes": 63812
+        "sha256": "d03b0ae89e25d5c22e08268ed05c5d2eaca86360c955f74340615d0b73fd710f",
+        "bytes": 63356
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/__init__.py",
@@ -6047,8 +6087,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/backfill.py",
-        "sha256": "0a0d95181290305cafa879956bf326454865eefa228d0b27addc0fb7fbb170ab",
-        "bytes": 22658
+        "sha256": "eb199d19bfc3f83f7a52510be32188abf29099c9191e2c1d3210d2ea98f94f47",
+        "bytes": 23074
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/cad.py",
@@ -6057,38 +6097,48 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/cards.py",
-        "sha256": "2eaccf20a5259828cbabfb979ea2185aa50e6e0718cdb6090c486fd511687235",
-        "bytes": 20557
+        "sha256": "5449617db2fceb415924470039781f81e40241470fbe3e13a0cec78ae1501ee7",
+        "bytes": 22207
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/channel.py",
-        "sha256": "a4449c910655c44ea36d05e2dc82704d7b679da551f6fbf1a81d2d416ebd686a",
-        "bytes": 25801
+        "sha256": "26037a99ff1371d9b21075bf3225051395a250de15dc4ca401036b38de18c6ab",
+        "bytes": 26741
+      },
+      {
+        "path": "domain-packs/jewelry-rd/scripts/v2/chart_png_utils.py",
+        "sha256": "14401d757a41b8402b5f547a51dcfc03dfb1e49cca621a5c706f6fa8fbd0cc82",
+        "bytes": 27587
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/common.py",
-        "sha256": "bbc00e39c5b905508951df67732c54a4b287f23f9a7246eb483eb2f8e8e39686",
-        "bytes": 12058
+        "sha256": "a14274c5260ecfc15e652da94bdd32c277152e3b0e9212b87e7abe61bc56f118",
+        "bytes": 12081
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/cooperation.py",
-        "sha256": "81af28697c94c2b33c1c2fdfc7806a5d48ce6d2dfe3de6fd65b6e25f7c4ff673",
-        "bytes": 83984
+        "sha256": "1b039c1758fbaf802729a79832df8df55fe29210030dadf5912971c8fc571fda",
+        "bytes": 90051
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/deck.py",
-        "sha256": "28c58e24b1e1327d304e7d4e0d3bffc6191e954041656f5622e317d07440bcd3",
-        "bytes": 17978
+        "sha256": "94d47928783a980d77f491e6b27f4cd984078c4e0abad66029ee983491b15297",
+        "bytes": 14135
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/editorial.py",
-        "sha256": "7b3399d4b5a9a788fd0f14c0c712dad73784a097b8e2eab9acc484f5d7b495b4",
-        "bytes": 53366
+        "sha256": "297c3908dfb6567e1d84e1cefbdb5384162e24bc3bd25074ef6cf5f637f56c56",
+        "bytes": 53898
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/motion.py",
-        "sha256": "ef3f67951dce04521619942bcafc3d65adc8fcacdc851785eb7d5317637c2bfd",
-        "bytes": 18779
+        "sha256": "c833dc7ab697477f3579921052e71b42d211f2a9d7e7830edd9abf031db6b6c2",
+        "bytes": 18726
+      },
+      {
+        "path": "domain-packs/jewelry-rd/scripts/v2/planning_ssot.py",
+        "sha256": "3cdda2965610f026977994e722510593b1fb0bbfd3d1cc2ff7fa0ef82453bfcd",
+        "bytes": 17037
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/production.py",
@@ -6097,8 +6147,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/router.py",
-        "sha256": "bb898a4376476de6327f648a21400011c1b9ecbc04104b2c67f66a5e6b99281b",
-        "bytes": 19973
+        "sha256": "f3bce7511700163d1241e76aad8c1ba0872b8c28dfd0aaa57d350c7751baee67",
+        "bytes": 26091
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/store.py",
@@ -6107,38 +6157,38 @@
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/strategy.py",
-        "sha256": "f67349723d1b5c431968d67f50b8bc4b216489fe3579e30d8dac440105695c6d",
-        "bytes": 18261
+        "sha256": "20de767d9210604f6a0eaf600a84bba936640f67ab8626f20d30b3ac36cbbecd",
+        "bytes": 18754
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/truth.py",
-        "sha256": "6840446f5bae9cb27c67378d1ed78bdeb0f930cc15088f2fc5cbc60f81e818e3",
-        "bytes": 27515
+        "sha256": "1dd8968bb18db74bf48511043668d720e9998ef0549c0f5dfba3499c7e039b67",
+        "bytes": 27145
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/visual.py",
-        "sha256": "627167ae3d42224d3b95dfebba9120f09c63b2c1ec60df79a32bfd31e5567778",
-        "bytes": 32846
+        "sha256": "feef49caa6febdd24858300b1004bd36adc09c19efd4c6def8a8bb3024333bb4",
+        "bytes": 34378
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/v2/workspace_tools.py",
-        "sha256": "634e40627c704e0ac14e5a4fe2461439bce96af39e461be5e7bc1fc16047a4f6",
-        "bytes": 33046
+        "sha256": "11c9f9fc3440f499e94271b931490a5d9cdba6e13f7f020c7a8766f990c4f998",
+        "bytes": 37517
       },
       {
         "path": "domain-packs/jewelry-rd/skills/01-market-research/SKILL.md",
-        "sha256": "34371fe206e94ea447ae38bc6d80de24d52f3a974a7f4928affa45ea15e44a44",
-        "bytes": 5475
+        "sha256": "fac605dc88f02534e395e45ad95654af2b52f803cee59551b4cac5a9b75febee",
+        "bytes": 5608
       },
       {
         "path": "domain-packs/jewelry-rd/skills/02-product-planning/SKILL.md",
-        "sha256": "23e641f8a90847e240703bb218b2b33451268e78c2dba0938cb4b9a7c1890ce9",
-        "bytes": 4408
+        "sha256": "5f050e521c3c51bd7763ed1da60bdbdffbacc501fc1c7133bee4e7784de0c5b6",
+        "bytes": 4777
       },
       {
         "path": "domain-packs/jewelry-rd/skills/03-product-design/SKILL.md",
-        "sha256": "9001393510e7f61a8cfbbe23ee9edb95342f2a555a651bd40fc82805e9982523",
-        "bytes": 5555
+        "sha256": "b3b4714c2335d483b4b226f18bbb1158be8204029f4d23034baccc6ea12c659a",
+        "bytes": 6044
       },
       {
         "path": "domain-packs/jewelry-rd/skills/04-3d-prototyping/SKILL.md",
@@ -6147,13 +6197,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/skills/05-collection-vi-packaging/SKILL.md",
-        "sha256": "2aa317855b0713d1ed50956d629040a61ecbcdc4f72030a0c8c93f54dc2efbbf",
-        "bytes": 5735
+        "sha256": "8bdcd9420387712c1cad6c3283f302428862d402970963cbfc3da0a10db663ef",
+        "bytes": 5808
       },
       {
         "path": "domain-packs/jewelry-rd/skills/06-marketing-promotion/SKILL.md",
-        "sha256": "4b94cd2c79453de3c782226e08dd9698bfdf701fdf29b854a0fc32f3de9e112d",
-        "bytes": 6024
+        "sha256": "3c35a6a58b77d54c1616267215bb8360ea6388b6d85c0a87c91d399bbb807a25",
+        "bytes": 6119
       },
       {
         "path": "domain-packs/jewelry-rd/skills/07-deck-composer/SKILL.md",
@@ -6162,18 +6212,18 @@
       },
       {
         "path": "domain-packs/jewelry-rd/templates/COLLECTION_BRIEF.md",
-        "sha256": "a353ac32c52292cadcf33d28ee2a599eb1f7f2d96d22007386af1069faf530a8",
-        "bytes": 3951
+        "sha256": "c7e1db6df5f8705c430e02dae298c19e90327e461b91390d4829419130e125e6",
+        "bytes": 4668
       },
       {
         "path": "domain-packs/jewelry-rd/templates/FACTORY_TECH_PACK.json",
-        "sha256": "9631f721aebb3fb7fac4baaa7c6ca5ff4a9349b6aea9b7444ad27baa992424f2",
-        "bytes": 3476
+        "sha256": "d7fa83c1d80907eeea156e55f784162c70b6b0a741921695df33a1c245f01dc6",
+        "bytes": 3836
       },
       {
         "path": "domain-packs/jewelry-rd/templates/HANDOFF.md",
-        "sha256": "5eae7bdf2d27a425a908bb116a44c71e9b873d091e13a065edc9ff433459c959",
-        "bytes": 1517
+        "sha256": "795b065874f425d13b742be406bb308f46626babda7e2c8dd668e7d037161e37",
+        "bytes": 1641
       },
       {
         "path": "domain-packs/macos-swift/README.md",
@@ -6227,8 +6277,8 @@
       },
       {
         "path": "scripts/ship_secrets_scan.py",
-        "sha256": "263799253b46711e947f0f8f4865658fc2aa8c3e2f7a0007bcd33f26aae0a667",
-        "bytes": 45307
+        "sha256": "d21e31ed6b91b068dd07a5a9655e799147d9f771ec5fc707a7876b1d3dcd0ebd",
+        "bytes": 41390
       },
       {
         "path": "scripts/sync_cards.py",

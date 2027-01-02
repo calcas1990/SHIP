@@ -61,6 +61,86 @@ V3_CONFIRMATION_CARD_POLICY = {
     "reuseExistingVerifiedResearch": True,
     "unknownLabelWhenUnverifiable": "待核实/未知",
 }
+V3_STAGE_CHECKPOINTS = {
+    "01": {
+        "stageCode": "01",
+        "stageName": "研发目标",
+        "title": "确认赛道锚点与立项量化目标后进入 02 市场调研",
+        "options": [
+            {"id": "A", "label": "★ 18K 轻奢彩宝/培育钻，先查大盘并锁定预算周期", "recommended": True, "tradeoff": "毛利与镶嵌自由度高，控克重稳健"},
+            {"id": "B", "label": "古法/硬足金路线（按克+精品工费）", "recommended": False, "tradeoff": "受金价波动影响大，须严控三层工费"},
+            {"id": "C", "label": "Ag925 轻珠宝快反路线", "recommended": False, "tradeoff": "起订门槛低但单件毛利额较小"},
+        ],
+    },
+    "02": {
+        "stageCode": "02",
+        "stageName": "市场调研",
+        "title": "确认竞品对标层级与机会收敛后进入 03 研发方向",
+        "options": [
+            {"id": "A", "label": "★ 国外顶奢 + 国内知名六同实拍混配（复用已有有效调研）", "recommended": True, "tradeoff": "兼顾品牌审美上限与国内渠道落地转化"},
+            {"id": "B", "label": "仅对标一线顶奢高珠", "recommended": False, "tradeoff": "品牌格调高但可能脱离主流客单带"},
+            {"id": "C", "label": "仅对标国内电商走量爆款", "recommended": False, "tradeoff": "起量快但同质化与侵权风险较高"},
+        ],
+    },
+    "03": {
+        "stageCode": "03",
+        "stageName": "研发方向",
+        "title": "确认文化母题演变与四维定调后进入 04 产品设计",
+        "options": [
+            {"id": "A", "label": "★ 锁定 1–2 个高辨识度核心母形与克制工艺主线", "recommended": True, "tradeoff": "系列统一性强，便于后续矩阵演化与专利排雷"},
+            {"id": "B", "label": "多主题并行探索（2 组备选母题）", "recommended": False, "tradeoff": "增加前期设计工时与筛选成本"},
+        ],
+    },
+    "04": {
+        "stageCode": "04",
+        "stageName": "产品设计与三维建模",
+        "title": "确认基本型、商标专利排雷、3D 理论克重与六面图后进入 05 产品规划",
+        "options": [
+            {"id": "A", "label": "★ 商业安全壁厚（>=0.80mm）+ 先白模 4 视角拍板再出六面图与结构图", "recommended": True, "tradeoff": "高良率、最省算力，超重优先蜂窝掏底保轮廓"},
+            {"id": "B", "label": "一次跑完建模、审计、六面白底图与起版单", "recommended": False, "tradeoff": "节奏快但若形态返工重渲成本高"},
+            {"id": "C", "label": "极限轻薄/特殊工艺试版路线", "recommended": False, "tradeoff": "须标 [UNVERIFIED_NEEDS_BENCH_TEST] 待打样验证"},
+        ],
+    },
+    "05": {
+        "stageCode": "05",
+        "stageName": "产品规划",
+        "title": "确认 M1–M4 去重货盘、单店底向上销量与三方合作测算后进入 06 包装建议",
+        "options": [
+            {"id": "A", "label": "★ 首发 6–12 款按 M1–M4 明确共用与专供，全量内部测算并压测金价 ±15%", "recommended": True, "tradeoff": "控开模与库存资金峰值，清晰区分四层数量口径"},
+            {"id": "B", "label": "12 款以上多品类全铺", "recommended": False, "tradeoff": "拓宽陈列面但开模与首铺占资显著上升"},
+            {"id": "C", "label": "先做小批量试销与合作方案测算", "recommended": False, "tradeoff": "现金流最稳健，需同步确认免收门槛与回收周期"},
+        ],
+    },
+    "06": {
+        "stageCode": "06",
+        "stageName": "包装建议",
+        "title": "确认 AI 产品视觉包装、基础 VI、陈列与包材成本后进入 07 营销建议",
+        "options": [
+            {"id": "A", "label": "★ 复用已确认效果图做 AI 佩戴/场景图 + 极简礼盒（<=4%）与标准平立壁柜方案", "recommended": True, "tradeoff": "保高奢质感且不侵蚀毛利，零三维假人/场景"},
+            {"id": "B", "label": "精装收藏大盒（<=6%）+ 全套特色定制道具", "recommended": False, "tradeoff": "开箱仪式感更强，包材MOQ与单套成本略升"},
+        ],
+    },
+    "07": {
+        "stageCode": "07",
+        "stageName": "营销建议",
+        "title": "确认长期主线、四阶段节奏与 15–20s 纯音乐展示片后进入 08 整体提案",
+        "options": [
+            {"id": "A", "label": "★ 每款 15–20s 4K 纯音乐展示片 + 快闪/跨界/新媒体全案（不自动发布）", "recommended": True, "tradeoff": "符合高奢克制听觉与广告法合规，零拟音/旁白风险"},
+            {"id": "B", "label": "仅常规内容矩阵与展示片", "recommended": False, "tradeoff": "执行轻量，减少线下快闪预算"},
+            {"id": "C", "label": "追加单独委托的 30s 商业广告片", "recommended": False, "tradeoff": "传播力度强，需单列制作预算与授权链"},
+        ],
+    },
+    "08": {
+        "stageCode": "08",
+        "stageName": "整体提案",
+        "title": "确认汇报范围与受众口径后出片交付",
+        "options": [
+            {"id": "A", "label": "★ 内部全量领导汇报单份七章 PPTX + 同源 PDF（8–12 页高奢画册）", "recommended": True, "tradeoff": "结论优先、大图为主，明细留业务目录不冗余"},
+            {"id": "B", "label": "仅出指定阶段独立方案 PPT（--scope stage）", "recommended": False, "tradeoff": "适合专项评审，不反向触发其他阶段"},
+            {"id": "C", "label": "生成外发工厂/渠道脱敏合作版（--scope cooperation --audience factory/channel）", "recommended": False, "tradeoff": "严格白名单脱敏，严禁泄露底价与我方利润"},
+        ],
+    },
+}
 
 
 def match(text, idx):
@@ -198,7 +278,7 @@ def route(x):
     if explicit and text and not excluded and not full_title:
         natural,features=match(text,idx)
         need(set(natural)<=set(selected) and set(features)<=set(ext),"显式任务与请求冲突")
-    if not selected and re.fullmatch("(?:珠宝|首饰)?单系列新品研发",text):
+    if not selected and re.search(r"单系列新品研发|新品研发|系列研发|(?:珠宝|首饰)(?:新品|系列)?开发",text):
         return route(dict(x,package="full"))
     if not selected:
         return dict(state="clarify",request=text,choices=["商品或工程","摆位或物料","影像或话术"],cards=[],extensions=[])
@@ -206,20 +286,16 @@ def route(x):
         need(False,"非珠宝扩展请求")
     if not explicit and not opts and not ext and not re.search("珠宝|首饰|黄金|吊坠|项链|钻石|戒指|耳饰|配链|穿链|佩戴图|竞品|整店|柜位|审美锚|商业片|配托|婚嫁旅程|自戴旅程|[A-G]\\d\\d|XDeck",text,re.I) and not x.get("jewelry"):
         need(False,"请限定珠宝对象")
-    edges={k:list(idx.get(k,{}).get("requires",[])) for k in selected}
-    # 新规范硬顺序（layoutVersion 3.0）：先 04 产品设计（D01..D09），再 05 产品规划（B01..B07）承接产品家族与 3D 理论克重
-    if layout_version==LAYOUT_V3:
-        if "C01" in edges and "B01" in edges["C01"]:
-            edges["C01"]=[p for p in edges["C01"] if p!="B01"]
-            if "A01" in selected and "A01" not in edges["C01"]:
-                edges["C01"].append("A01")
-        if "D09" in edges and "B04" in edges["D09"]:
-            edges["D09"]=[p for p in edges["D09"] if p!="B04"]
-        design_anchor=next((c for c in ("D09","D08","D02","D01") if c in selected),None)
+    # 新规范硬顺序（layoutVersion 3.0）：优先声明式读取 index.json 的 requiresV3（先 04 产品设计，再 05 产品规划），保留 2.x 兼容
+    if layout_version == LAYOUT_V3:
+        edges = {k: list(idx.get(k, {}).get("requiresV3", idx.get(k, {}).get("requires", []))) for k in selected}
+        design_anchor = next((c for c in ("D09", "D08", "D02", "D01") if c in selected), None)
         if design_anchor:
-            for plan_card in ("B01","B02","B04"):
+            for plan_card in ("B01", "B02", "B04"):
                 if plan_card in edges and design_anchor not in edges[plan_card]:
                     edges[plan_card].append(design_anchor)
+    else:
+        edges = {k: list(idx.get(k, {}).get("requires", [])) for k in selected}
     if "XDeck" in selected:
         edges["XDeck"]=[k for k in selected if k!="XDeck"]
     if "store" in ext and "B07" in edges:
@@ -239,7 +315,7 @@ def route(x):
         elif k=="F06":
             production[k]="单条 15-20s 4K 16:9 极简多景别产品展示片，仅纯音乐，无人声、无拟音、无静音（归口 07-营销建议）"
     if re.search("纯3[Dd]|纯三维|只用[Bb]lender",text) and set(order)&{"F02","F03","F05"}:
-        need(False,"场景与佩戴禁止纯三维，请改用摄影级 AI 与同版 3D 锚点")
+        need(False,"场景与佩戴禁止纯三维假人或三维场景，请改用 AI 商业生成并复用已确认产品效果图或六面图参考")
     stage_map={k:card_to_v3_stage(k) for k in order}
     chapter_map={k:card_to_v3_chapter(k) for k in order}
     editions=["short","full"] if (layout_version==LAYOUT_LEGACY and "06" in books) or "layout07" in ext else []
@@ -249,11 +325,14 @@ def route(x):
     separate_stage_decks=bool(x.get("separateStageDecks")) or bool(re.search("分别出|各出独立|单独出两份",text))
     active_stage_codes=sorted({c["code"] for c in chapter_map.values() if c["code"] in V3_PRE_STAGE_SEARCH_RULES})
     pre_stage_search={c:V3_PRE_STAGE_SEARCH_RULES[c] for c in active_stage_codes}
+    checkpoint_stage = "08" if ("XDeck" in order and req_scope == "full") else (active_stage_codes[0] if active_stage_codes else ("08" if "XDeck" in order else "01"))
+    stage_checkpoint = dict(V3_STAGE_CHECKPOINTS[checkpoint_stage]) if (layout_version == LAYOUT_V3 and checkpoint_stage in V3_STAGE_CHECKPOINTS) else None
     return dict(production=production,state="rescope" if removed and (opts or explicit or ext) else "plan",cards=order,
                 layoutVersion=layout_version,workflowOrder="design-before-planning" if layout_version==LAYOUT_V3 else "legacy-2.x",
                 designBeforePlanning=layout_version==LAYOUT_V3,planningBeforeDesign=False,
                 preStageResearchRequired=layout_version==LAYOUT_V3,preStageSearchChecklist=pre_stage_search,
                 confirmationCardPolicy=V3_CONFIRMATION_CARD_POLICY if layout_version==LAYOUT_V3 else None,
+                stageCheckpoint=stage_checkpoint,
                 audience=audience,scope=req_scope,separateStageDecks=separate_stage_decks,
                 stageMap=stage_map,chapterMap=chapter_map,
                 proposalChapters=[{"code":c,"title":t,"stageDir":d} for c,t,d in V3_PROPOSAL_CHAPTERS] if layout_version==LAYOUT_V3 and "XDeck" in order else [],

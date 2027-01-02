@@ -178,6 +178,10 @@ def main():
             separate_stage_decks=eff_sep,
             slides_override=job.get("slides"),
             bilateral_disclosure=job.get("bilateralDisclosure"),
+            include_section_dividers=bool(job.get("includeSectionDividers")),
+            project_root=args.project.expanduser().resolve() if args.project else job.get("projectRoot"),
+            kpis=job.get("kpis"),
+            marketing_timeline=job.get("marketingTimeline"),
         )
         if args.out_dir:
             od=args.out_dir.expanduser().resolve()

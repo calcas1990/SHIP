@@ -31,6 +31,7 @@ from pathlib import Path
 PACK_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACK_DIR / "scripts"))
 from v2 import backfill
+from v2.chart_png_utils import chart_parts, expand_presets_config
 PRESETS_PATH = PACK_DIR / "references/ppt-style-presets.json"
 
 KPI_TOKEN_RE = re.compile(r"(?:[><=±]{0,2}\s*¥?\d[\d,.]*(?:\s*(?:%|g|mm3|mm|颗|款|倍|元|万))?)")
@@ -54,7 +55,7 @@ FRIENDLY_VIEW_LABELS = {
 
 
 def load_presets() -> dict:
-    return json.loads(PRESETS_PATH.read_text(encoding="utf-8"))
+    return expand_presets_config(json.loads(PRESETS_PATH.read_text(encoding="utf-8")))
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -255,7 +256,14 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
                 "brand_logo", {"path": brand_logo_path, "mode": "contain"},
                 1.95, 3.20, 1.60, 1.10, mode="contain",
             ))
-        tx, ty, tw, th_box, t_align = 7.25, 3.45, 4.25, 0.65, "left"
+        tx, tw, t_align = 7.25, 5.20, "left"
+        full_sd_txt = f"{title_txt} {sub_en}".strip() if sub_en else title_txt
+        eff_sd_pt = max(sd_title_pt, sd_sub_pt) if sub_en else sd_solo_pt
+        th_box = round(
+            max(0.65, estimate_textbox_height_in([full_sd_txt], tw, eff_sd_pt, line_spacing=1.18, pad_tb_in=0.06)),
+            4,
+        )
+        ty = round(max(1.20, (ch - th_box) / 2.0), 4)
 
         if sub_en:
             runs = [
@@ -296,7 +304,9 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
     elif master == "kpi_metrics":
         _add_running_header()
         # 1:1 复刻标准样张巨数三栏：统一顶底栏 + 上部左右分栏标题区 + 中部 3 列 68pt 巨数 + 11.5pt 加粗黑短标签 + 10pt 浅灰短解读
-        hdr_bottom = _add_split_header(title_pt, lead_override=subtitle_txt or "\n".join(bullets[:2]) if not sl_clean.get("kpis") else subtitle_txt)
+        has_pipe_bullets = any(("|" in b or "｜" in b) for b in bullets)
+        kpi_lead = subtitle_txt if (subtitle_txt or sl_clean.get("kpis") or has_pipe_bullets) else "\n".join(bullets[:2])
+        hdr_bottom = _add_split_header(title_pt, lead_override=kpi_lead)
         kpis = list(sl_clean.get("kpis") or [])
         if not kpis and bullets:
             for b in bullets[:3]:
@@ -316,18 +326,25 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
             val_s = str(item.get("value") or "").strip()
             lbl_s = str(item.get("label") or "").strip()
             sub_s = str(item.get("sub") or item.get("detail") or "").strip()
+            val_h = round(max(1.18, estimate_textbox_height_in([val_s], col_w, kpi_pt, line_spacing=1.05, pad_tb_in=0.04)), 4)
             prims.append(_textbox(
-                f"kpi_val_{i+1}", cx, y_num, col_w, 1.18, val_s,
+                f"kpi_val_{i+1}", cx, y_num, col_w, val_h, val_s,
                 kpi_pt, "title", bold=False, align="left", line_spacing=1.05, tracking_spc=-20,
             ))
+            lbl_y = round(max(y_num + 1.43, y_num + val_h + 0.16), 4)
             if lbl_s:
+                lbl_h = round(max(0.28, estimate_textbox_height_in([lbl_s], col_w, kpi_lbl_pt, line_spacing=1.25, pad_tb_in=0.02)), 4)
                 prims.append(_textbox(
-                    f"kpi_lbl_{i+1}", cx, round(y_num + 1.43, 4), col_w, 0.28, lbl_s,
+                    f"kpi_lbl_{i+1}", cx, lbl_y, col_w, lbl_h, lbl_s,
                     kpi_lbl_pt, "title", bold=True, align="left", line_spacing=1.25, tracking_spc=10,
                 ))
+            else:
+                lbl_h = 0.0
             if sub_s:
+                sub_y = round(max(y_num + 1.80, lbl_y + lbl_h + 0.08), 4)
+                sub_h = round(min(max(0.34, content_bottom - sub_y), max(0.34, estimate_textbox_height_in([sub_s], col_w, kpi_sub_pt, line_spacing=1.45, pad_tb_in=0.02))), 4)
                 prims.append(_textbox(
-                    f"kpi_sub_{i+1}", cx, round(y_num + 1.80, 4), col_w, 0.34, sub_s,
+                    f"kpi_sub_{i+1}", cx, sub_y, col_w, sub_h, sub_s,
                     kpi_sub_pt, "textSecondary", bold=False, align="left", line_spacing=1.45, tracking_spc=10,
                 ))
         _add_footer()
@@ -480,7 +497,10 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
             ))
         _add_footer()
 
-    elif master in ("channel_economics", "cooperation_proposal"):
+    elif master in ("channel_economics", "cooperation_proposal") and (
+        bool(table_obj and (table_obj.get("headers") or table_obj.get("rows")))
+        or bool(imgs and master == "cooperation_proposal")
+    ):
         _add_running_header()
         # 纯白极简规格表页：统一顶底栏 + 左大标右 1–2 行短事实 + 0.42 in 紧凑成组留白 + 强层级瑞士规格表
         hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt or (bullets[0] if bullets else ""))
@@ -495,8 +515,7 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
             if table_obj and (table_obj.get("headers") or table_obj.get("rows")):
                 _append_table_prim(tbl_x, y_cur, tbl_w, round(max(1.2, content_bottom - y_cur), 4), table_obj)
         else:
-            if table_obj and (table_obj.get("headers") or table_obj.get("rows")):
-                _append_table_prim(ml, y_cur, usable_w, round(max(1.2, content_bottom - y_cur), 4), table_obj)
+            _append_table_prim(ml, y_cur, usable_w, round(max(1.2, content_bottom - y_cur), 4), table_obj)
         _add_footer()
 
     else:  # decision_page / process（纯白决策/编号要点页：呼应巨数三栏气质的 48pt 纯黑大编号 01/02/03）
@@ -746,8 +765,9 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
                             f' r="{int(round(float(crop.get("right", 0)) * 100000))}"'
                             f' b="{int(round(float(crop.get("bottom", 0)) * 100000))}"'
                         )
+                    pic_name = "brand_logo" if prim.get("role") == "brand_logo" else f"Image_{media_counter}"
                     shapes_xml.append(
-                        f'<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image_{media_counter}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>'
+                        f'<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="{escape(pic_name)}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>'
                         f'<p:blipFill><a:blip r:embed="{r_id}"/><a:srcRect{src_attrs}/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
                         f'<p:spPr><a:xfrm><a:off x="{ix}" y="{iy}"/><a:ext cx="{iw}" cy="{ih}"/></a:xfrm>'
                         '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>'
@@ -1927,89 +1947,7 @@ def verify_table_sku_integrity(plan: dict, slide_specs: list[dict]) -> list[str]
     return violations
 
 
-def chart_parts(spec):
-    """Deterministic five-part workbook and explicit DrawingML. No workbook metadata."""
-    import io, zipfile
-    from xml.sax.saxutils import escape
-    rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-    pkg="http://schemas.openxmlformats.org/package/2006/relationships"
-    sheet="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-    drawing="http://schemas.openxmlformats.org/drawingml/2006/"
-    kind, rows = spec["kind"],spec["rows"]
-    xy, stack, line = kind=="xy",kind=="stack",kind=="line"
-    cells = {}
-    def ref(col, start, values, numeric=False):
-        letter=chr(65+col)
-        formula=f"Sheet1!${letter}${start}"
-        if len(values)>1:
-            formula+=f":${letter}${start+len(values)-1}"
-        t="num" if numeric else "str"
-        cache="<c:formatCode>General</c:formatCode>" if numeric else ""
-        cache+=f'<c:ptCount val="{len(values)}"/>'
-        for i,value in enumerate(values):
-            v=escape(value)
-            address=f"{letter}{start+i}"
-            cells[start+i,col]=(f'<c r="{address}" t="n"><v>{v}</v></c>' if numeric else
-                                f'<c r="{address}" t="inlineStr"><is><t>{v}</t></is></c>')
-            cache+=f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>'
-        return f"<c:{t}Ref><c:f>{formula}</c:f><c:{t}Cache>{cache}</c:{t}Cache></c:{t}Ref>"
-
-    def fill(color):
-        return f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
-    def font(size,color="181818"):
-        return (f'<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="{size}">{fill(color)}'
-                '<a:latin typeface="Helvetica Neue"/><a:ea typeface="PingFang SC"/></a:defRPr></a:pPr></a:p></c:txPr>')
-    tag="scatterChart" if xy else "lineChart" if line else "barChart"
-    setup=('<c:scatterStyle val="marker"/>' if xy else '<c:grouping val="standard"/>' if line else
-           f'<c:barDir val="{"bar" if kind=="bar" else "col"}"/><c:grouping val="{"stacked" if stack else "clustered"}"/>')
-    series=""
-    for i,name in enumerate(spec["series"]):
-        col=2*i+1 if xy else i+1
-        color=("0C0C0C","666666")[i%2]
-        series+=f'<c:ser><c:idx val="{i}"/><c:order val="{i}"/><c:tx>{ref(col,1,[name])}</c:tx>'
-        if line or xy:
-            stroke="<a:noFill/>" if xy else fill(color)
-            series+=f'<c:spPr><a:ln w="19050">{stroke}</a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>{fill(color)}<a:ln>{fill(color)}</a:ln></c:spPr></c:marker>'
-        else:
-            body=fill("FFFFFF" if i and not stack else color)
-            series+=f'<c:spPr>{body}<a:ln w="12700">{fill(color)}</a:ln></c:spPr>'
-        if xy:
-            x,y=rows[i]["values"]
-            series+=f'<c:xVal>{ref(col-1,2,[x],True)}</c:xVal><c:yVal>{ref(col,2,[y],True)}</c:yVal>'
-        else:
-            series+=f'<c:cat>{ref(0,2,[r["label"] for r in rows])}</c:cat><c:val>{ref(col,2,[r["values"][i] for r in rows],True)}</c:val>'
-        if line or xy:
-            series+='<c:smooth val="0"/>'
-        series+="</c:ser>"
-    pos="ctr" if stack else "t" if line or xy else "outEnd"
-    labels=(f'<c:dLbls>{font(1100,"FFFFFF" if stack else "181818")}<c:dLblPos val="{pos}"/>'
-            f'<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="{int(xy)}"/></c:dLbls>')
-    gap="" if line or xy else f'<c:gapWidth val="90"/><c:overlap val="{100 if stack else 0}"/>'
-    axes=""
-    for i in range(2):
-        axis="valAx" if i or xy else "catAx"
-        side=("lb" if kind=="bar" else "bl")[i]
-        scale='<c:min val="0"/>' if axis=="valAx" else ""
-        axes+=(f'<c:{axis}><c:axId val="{i+1}"/><c:scaling><c:orientation val="minMax"/>{scale}</c:scaling>'
-               f'<c:delete val="0"/><c:axPos val="{side}"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/>'
-               f'<c:tickLblPos val="nextTo"/><c:spPr><a:ln w="6350">{fill("666666")}</a:ln></c:spPr>'
-               f'{font(1050)}<c:crossAx val="{2-i}"/><c:crosses val="autoZero"/></c:{axis}>')
-    legend="" if xy or len(spec["series"])==1 else f'<c:legend><c:legendPos val="b"/><c:overlay val="0"/>{font(1100)}</c:legend>'
-    xml=(f'<c:chartSpace xmlns:c="{drawing}chart" xmlns:a="{drawing}main" xmlns:r="{rel}"><c:chart><c:autoTitleDeleted val="1"/>'
-         f'<c:plotArea><c:layout/><c:{tag}>{setup}<c:varyColors val="0"/>{series}{labels}{gap}<c:axId val="1"/><c:axId val="2"/></c:{tag}>'
-         f'{axes}</c:plotArea>{legend}<c:plotVisOnly val="1"/></c:chart><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>'
-         '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>')
-    body="".join(f'<row r="{i}">'+''.join(cells[k] for k in sorted(cells) if k[0]==i)+'</row>' for i in sorted({k[0] for k in cells}))
-    stream=io.BytesIO()
-    with zipfile.ZipFile(stream,"w") as book:
-        def put(path,text):
-            book.writestr(zipfile.ZipInfo(path),text.encode())
-        put("[Content_Types].xml",'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>')
-        for path,role,target in (("_rels/.rels","officeDocument","xl/workbook.xml"),("xl/_rels/workbook.xml.rels","worksheet","worksheets/sheet1.xml")):
-            put(path,f'<Relationships xmlns="{pkg}"><Relationship Id="rId1" Type="{rel}/{role}" Target="{target}"/></Relationships>')
-        put("xl/workbook.xml",f'<workbook xmlns="{sheet}" xmlns:r="{rel}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>')
-        put("xl/worksheets/sheet1.xml",f'<worksheet xmlns="{sheet}"><sheetData>{body}</sheetData></worksheet>')
-    return xml.encode(), stream.getvalue()
+# chart_parts 已统一收敛至 v2.chart_png_utils 并于顶部重导出（保持 from jewelry_pptx_build import chart_parts 兼容）。
 
 
 def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict, chart_plan=None) -> dict:
@@ -2412,15 +2350,24 @@ def main() -> int:
             print(f"[ERROR] 未找到大纲规划文件：{plan_path}", file=sys.stderr)
             return 2
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        is_v3_plan = plan.get("docType") == "jewelry-v3-proposal-plan" or plan.get("layoutVersion") == "3.0"
         pal = plan["style"]["palette"]
         layout_style = plan["style"].get("layoutStyle", {})
         placements = []
-        locked = (any(s["layoutType"] == "full_bleed_hero" for s in plan["slides"])
-                  and not args.skip_preview_lock and verify_preview_lock(plan, plan_path, args.preview_lock)["passed"])
+        locked = (
+            not is_v3_plan
+            and any(s["layoutType"] == "full_bleed_hero" for s in plan["slides"])
+            and not args.skip_preview_lock
+            and verify_preview_lock(plan, plan_path, args.preview_lock)["passed"]
+        )
+        v3_total = len(plan.get("slides", []))
         for sl in plan.get("slides", []):
-            if sl["layoutType"] == "full_bleed_hero" and not authorized_hero(sl, layout_style, locked):
-                sl = dict(sl, layoutType="hero_image")
-            spec = compute_slide_layout_spec(sl, pal, layout_style, presets_cfg=presets_cfg)
+            if is_v3_plan:
+                spec = compute_bw_minimal_layout_spec(sl, total_slides=v3_total)
+            else:
+                if sl["layoutType"] == "full_bleed_hero" and not authorized_hero(sl, layout_style, locked):
+                    sl = dict(sl, layoutType="hero_image")
+                spec = compute_slide_layout_spec(sl, pal, layout_style, presets_cfg=presets_cfg)
             for p in spec["primitives"]:
                 if p["kind"] == "image_slot":
                     placements.append({"slideNo": sl["slideNo"], "role": p["role"], **p["placement"]})
@@ -2451,22 +2398,28 @@ def main() -> int:
             print(f"[ERROR] 未找到大纲规划文件：{plan_path}", file=sys.stderr)
             return 2
         plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        is_v3_plan = plan.get("docType") == "jewelry-v3-proposal-plan" or plan.get("layoutVersion") == "3.0"
         pal = plan["style"]["palette"]
         layout_style = plan["style"].get("layoutStyle", {})
         slide_specs = []
         all_violations: list[str] = []
         locked = False
-        if any(sl["layoutType"] in ("full_bleed_hero","editorial_M03") for sl in plan["slides"]) and not args.skip_preview_lock:
+        if not is_v3_plan and any(sl["layoutType"] in ("full_bleed_hero","editorial_M03") for sl in plan["slides"]) and not args.skip_preview_lock:
             locked = verify_preview_lock(plan, plan_path, args.preview_lock)["passed"]
         fallback_cnt = 0
+        v3_total = len(plan.get("slides", []))
         for sl in plan.get("slides", []):
-            spec = compute_slide_layout_spec(sl, pal, layout_style, presets_cfg=presets_cfg)
-            if sl["layoutType"] == "full_bleed_hero" and not locked:
-                all_violations.append(f"[HERO_LOCK_REQUIRED] S{sl['slideNo']} 未锁版，仅预览安全白底")
-                spec = compute_slide_layout_spec(dict(sl, layoutType="hero_image"), pal, layout_style, presets_cfg)
+            if is_v3_plan:
+                spec = compute_bw_minimal_layout_spec(sl, total_slides=v3_total)
+                vios = []
+            else:
+                spec = compute_slide_layout_spec(sl, pal, layout_style, presets_cfg=presets_cfg)
+                if sl["layoutType"] == "full_bleed_hero" and not locked:
+                    all_violations.append(f"[HERO_LOCK_REQUIRED] S{sl['slideNo']} 未锁版，仅预览安全白底")
+                    spec = compute_slide_layout_spec(dict(sl, layoutType="hero_image"), pal, layout_style, presets_cfg)
+                vios = validate_layout_primitives(spec, presets_cfg, hero=authorized_hero(sl, layout_style, locked))
             if spec["rendererBranch"] == "fallback_generic_list":
                 fallback_cnt += 1
-            vios = validate_layout_primitives(spec, presets_cfg, hero=authorized_hero(sl, layout_style, locked))
             all_violations.extend(vios)
             slide_specs.append({
                 "slideNo": spec["slideNo"],
@@ -2478,7 +2431,7 @@ def main() -> int:
                 "violations": vios,
                 "primitives": spec["primitives"],
             })
-        sku_vios = verify_table_sku_integrity(plan, slide_specs)
+        sku_vios = [] if is_v3_plan else verify_table_sku_integrity(plan, slide_specs)
         all_violations.extend(sku_vios)
         unique_branches = sorted({s["rendererBranch"] for s in slide_specs})
         passed = (len(all_violations) == 0) and (fallback_cnt == 0)

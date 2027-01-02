@@ -459,20 +459,53 @@ def evaluate_cooperation_feasibility(
     if not exec_passed:
         imbalance_reasons.extend(exec_reasons)
 
-    feasible = wtp_passed and cap_passed and pb_passed and exec_passed
-    verdict = "feasible" if feasible else "infeasible"
+    four_elements_ok = wtp_passed and cap_passed and pb_passed and exec_passed
+
+    # 未知核心成本/费用核验：存在未知核心成本或本案核心费用依据时，严禁输出 feasible=True
+    pending_items: list[str] = []
+    if our_summary.get("hasUnknownCostItems"):
+        rd_unknown = list((our_summary.get("rdCostBreakdown") or {}).get("unknownItems") or [])
+        pending_items.extend(rd_unknown or ["ourSide.rdCost"])
+    fee_unknown = list(fee_evidence.get("unknownFields") or [])
+    explicit_fee_basis = spec.get("feeBasis") or spec.get("costEvidence") or {}
+    applicable_fee_keys: set[str] = set()
+    if factory_summary is not None or fac_in:
+        applicable_fee_keys.update({"laborFee", "moldFee"})
+    if spec.get("settlement") or spec.get("terms"):
+        applicable_fee_keys.update({"designFee", "freeThreshold"})
+    if channel_summary is not None or our_in.get("channelServiceFee") or "channelServiceFee" in explicit_fee_basis:
+        applicable_fee_keys.add("channelServiceFee")
+    if not applicable_fee_keys:
+        applicable_fee_keys.update(FEE_EVIDENCE_KEYS)
+    core_unknown_fees = [k for k in fee_unknown if k in applicable_fee_keys]
+    for fk in core_unknown_fees:
+        pending_items.append(f"fee:{fk}")
+
+    if not four_elements_ok:
+        feasible = False
+        verdict = "infeasible"
+    elif pending_items:
+        feasible = False
+        verdict = "pending_verification"
+        imbalance_reasons.append(f"存在未知核心成本或费用依据，待核实前不得判为可行：{', '.join(pending_items)}")
+    else:
+        feasible = True
+        verdict = "feasible"
+
     return {
         "feasible": feasible,
         "verdict": verdict,
         "imbalanceReasons": imbalance_reasons,
+        "pendingVerificationItems": pending_items,
         "elements": {
             "willingnessToPay": {"passed": wtp_passed, "reasons": wtp_reasons},
             "capitalPressure": {"passed": cap_passed, "reasons": cap_reasons},
             "paybackPeriod": {"passed": pb_passed, "reasons": pb_reasons},
             "executability": {"passed": exec_passed, "reasons": exec_reasons},
         },
+        "hasUnknownCostItems": bool(our_summary.get("hasUnknownCostItems")),
         "hasUnknownKeyFees": fee_evidence["hasUnknownFees"],
-        "unknownFeeFields": fee_evidence["unknownFields"],
+        "unknownFeeFields": fee_unknown,
         "forbidsForcedThreePartyProfit": True,
     }
 
@@ -484,13 +517,16 @@ AUDIENCE_ALLOWLIST = {
         "seriesName", "scope", "audience", "skus", "designScope", "engineeringSpecs",
         "samplingTerms", "productionTerms", "factoryEconomics", "pieceSettlement",
         "sampleCalculation", "settlementTerms", "bilateralDisclosure", "pendingTerms",
-        "nextSteps", "channelSummaryPublic",
+        "nextSteps", "channelSummaryPublic", "quoteSummary", "quoteStatus",
+        "pendingVerification", "verificationLabel", "feasible", "verdict", "sourceHash",
     },
     "channel": {
         "seriesName", "scope", "audience", "skus", "targetCustomer", "merchandisingPlan",
         "firstBatchSelection", "retailPricing", "wholesaleSpace", "channelEconomics",
-        "displaySupport", "promoDeliverables", "servicePackage", "bilateralDisclosure",
-        "pendingTerms", "nextSteps",
+        "retailDemandSummary", "channelVolumePublic", "displaySupport", "promoDeliverables",
+        "servicePackage", "bilateralDisclosure", "pendingTerms", "nextSteps",
+        "quoteStatus", "pendingVerification", "verificationLabel", "feasible", "verdict",
+        "sourceHash",
     },
 }
 
@@ -500,14 +536,21 @@ EXTERNAL_FORBIDDEN_KEYS = frozenset({
     "ourTotalCost", "ourContribution", "ourNetCashflow", "ourPayback", "unreleasedChannels",
     "privateChannelList", "personalPhone", "personalEmail", "idCard", "wechatId",
     "personalAddress", "internalCost", "costFloor", "internalNotes",
+    "ourSide", "minAcceptableUnitFee", "targetContribution", "confirmedOtherRevenue",
+    "confirmedChannelFee", "rdCostBreakdown", "knownStaffTotal", "knownExternalTotal",
 })
 FACTORY_FORBIDDEN_KEYS = EXTERNAL_FORBIDDEN_KEYS | frozenset({
     "channelUnauthorizedTerms", "channelServiceFeeInternal", "channelPrivateDiscount",
-    "channelEconomicsInternal",
+    "channelEconomicsInternal", "channelSide", "channelEconomics",
+    "channelLaborMarkupMid", "retailLabor",
 })
 CHANNEL_FORBIDDEN_KEYS = EXTERNAL_FORBIDDEN_KEYS | frozenset({
     "factoryUnauthorizedTerms", "factoryUnitCostInternal", "factoryPieceFeeInternal",
     "factoryMarginInternal", "factoryEconomicsInternal", "factoryMoldCostInternal",
+    "factorySide", "factoryEconomics", "settlement", "pieceSettlement",
+    "factoryPreFeeContribution", "factoryMinRetainedContribution", "factoryMaxUnitFee",
+    "supplyNetPrice", "unitProductionTotalCost", "moldAndSamplingCost", "unitRate",
+    "factoryProcessingMarginMid",
 })
 
 EXTERNAL_FORBIDDEN_TEXT_PATTERNS = (
@@ -764,6 +807,7 @@ def compute_piece_settlement(spec: dict) -> dict:
         return total
 
     seq_counter = 0
+    cum_amount_adj = D(0)
     for p_idx, p in enumerate(periods_input, 1):
         p_name = str(p.get("period") or f"P{p_idx}")
         p_sales = 0
@@ -785,7 +829,7 @@ def compute_piece_settlement(spec: dict) -> dict:
                 if sales_event == "retail_net" and ev_type in NON_RETAIL_MOVEMENT_TYPES:
                     continue
                 if ev_type == "partial_refund_no_return":
-                    # 部分退款未退件：不扣件数，仅记录金额类调整
+                    # 部分退款未退件：不扣件数，仅记录金额类调整（跨期累计，不自动冲销）
                     p_amount_adj += number(ev.get("feeAdjustment", 0), None)
                     continue
 
@@ -798,7 +842,7 @@ def compute_piece_settlement(spec: dict) -> dict:
                         anomalies.append({"period": p_name, "code": "DUPLICATE_ORDER_LINE", "key": list(dedup_key)})
                         continue
                     seen_order_lines.add(dedup_key)
-                    line_ref = f"{order_id}:{line_id}"
+                    line_ref = f"{source}:{order_id}:{line_id}"
                     sale_line_qty[line_ref] = qty
                     sale_line_returned[line_ref] = 0
                     sale_line_sku[line_ref] = sku
@@ -816,7 +860,19 @@ def compute_piece_settlement(spec: dict) -> dict:
                     if ret_id in seen_return_ids:
                         anomalies.append({"period": p_name, "code": "DUPLICATE_RETURN_BLOCKED", "returnId": ret_id})
                         continue
-                    orig_ref = str(ev.get("refOrderLineId") or (f"{ev.get('originalOrderId','')}:{ev.get('originalLineId','1')}" if ev.get("originalOrderId") else "")).strip()
+                    orig_source = str(ev.get("originalSource") or source).strip()
+                    raw_ref = str(ev.get("refOrderLineId") or "").strip()
+                    if raw_ref:
+                        if raw_ref in sale_line_qty:
+                            orig_ref = raw_ref
+                        elif f"{orig_source}:{raw_ref}" in sale_line_qty:
+                            orig_ref = f"{orig_source}:{raw_ref}"
+                        else:
+                            orig_ref = raw_ref
+                    elif ev.get("originalOrderId"):
+                        orig_ref = f"{orig_source}:{ev.get('originalOrderId','')}:{ev.get('originalLineId','1')}"
+                    else:
+                        orig_ref = ""
                     if not orig_ref or orig_ref not in sale_line_qty:
                         anomalies.append({"period": p_name, "code": "RETURN_MISSING_ORIGINAL_ORDER", "returnId": ret_id, "ref": orig_ref})
                         continue
@@ -860,9 +916,10 @@ def compute_piece_settlement(spec: dict) -> dict:
 
         cum_sales += p_sales
         cum_returns += p_returns
+        cum_amount_adj += p_amount_adj
         q_net = cum_sales - cum_returns
         billable = max(0, q_net - free_units)
-        cum_accrued = _compute_cum_fee(q_net) + p_amount_adj
+        cum_accrued = _compute_cum_fee(q_net) + cum_amount_adj
         # 允许负调整，严禁截零！
         period_delta = cum_accrued - prev_accrued
         prev_accrued = cum_accrued
@@ -894,6 +951,7 @@ def compute_piece_settlement(spec: dict) -> dict:
         "freeUnits": free_units,
         "startFromUnit": start_from,
         "unitRate": unit_rate,
+        "tiers": list(terms.get("tiers") or []) if pricing_mode == "marginal_tiers" else [],
         "rateStatus": rate_status,
         "formalReceivableAllowed": formal_receivable_allowed,
         "currency": str(terms.get("currency") or "CNY"),
@@ -1080,7 +1138,7 @@ def compute_three_party_economics(spec: dict) -> dict:
         from .channel import derive_bottom_up_sales
         bottom_up = derive_bottom_up_sales(spec["storeCapacity"])
 
-    settlement = compute_piece_settlement(spec["settlement"]) if "settlement" in spec else None
+    settlement = compute_piece_settlement(spec["settlement"]) if isinstance(spec.get("settlement"), dict) else None
     terms = (spec.get("settlement") or {}).get("terms") or spec.get("terms") or {}
     free_units, start_from = _resolve_free_units(terms)
 
@@ -1150,13 +1208,13 @@ def compute_three_party_economics(spec: dict) -> dict:
         pmode = str(terms.get("pricingMode") or "uniform")
         if pmode == "uniform":
             rate = number(terms["unitRate"]) if terms.get("unitRate") is not None else D(0)
-            net_per_billable = rate - our_var_per_unit
-            if net_per_billable <= 0:
-                return {"reachable": False, "breakEvenUnits": None, "reason": "单件净收费不大于零，无法靠按件收费回本"}
-            # 免收期内若有变动成本，需一并覆盖
+            # 先判免收期与固定投入是否已被已确认收入覆盖，再判单件净收费
             uncovered_at_n = uncovered + our_var_per_unit * D(free_units)
             if uncovered_at_n <= 0:
                 return {"reachable": True, "breakEvenUnits": 0, "reason": "其他收入已覆盖免收期及固定投入"}
+            net_per_billable = rate - our_var_per_unit
+            if net_per_billable <= 0:
+                return {"reachable": False, "breakEvenUnits": None, "reason": "单件净收费不大于零，无法靠按件收费回本"}
             extra = int((uncovered_at_n / net_per_billable).to_integral_value(rounding=ROUND_CEILING))
             return {"reachable": True, "breakEvenUnits": free_units + extra, "reason": None}
         if pmode == "marginal_tiers":
@@ -1393,6 +1451,7 @@ def compute_three_party_economics(spec: dict) -> dict:
         "feasible": feasibility["feasible"],
         "verdict": feasibility["verdict"],
         "imbalanceReasons": feasibility["imbalanceReasons"],
+        "pendingVerificationItems": feasibility.get("pendingVerificationItems", []),
         "feasibilityAssessment": feasibility,
         "quoteStatus": quote_status,
         "pendingVerification": pending_verification,
@@ -1589,8 +1648,56 @@ def _strip_forbidden_keys(obj, forbidden_keys: frozenset[str]):
     return obj
 
 
+def _project_for_audience(payload: dict, aud: str) -> dict:
+    """将 compute_three_party_economics() 返回键名显式投影到目标受众白名单，严禁空壳或跨方泄密。"""
+    projected = dict(payload)
+    if aud == "factory":
+        if "factoryEconomics" not in projected and isinstance(payload.get("factorySide"), dict):
+            projected["factoryEconomics"] = payload["factorySide"]
+        if "pieceSettlement" not in projected and isinstance(payload.get("settlement"), dict):
+            projected["pieceSettlement"] = payload["settlement"]
+        if "quoteSummary" not in projected and isinstance(payload.get("reverseQuote"), dict):
+            rq = payload["reverseQuote"]
+            projected["quoteSummary"] = {
+                k: rq[k]
+                for k in (
+                    "status", "verdict", "feasible", "factoryHasRoom",
+                    "expectedNetUnits", "freeUnits", "startFromUnit", "expectedBillableUnits",
+                    "factoryPreFeeContribution", "factoryMinRetainedContribution",
+                    "factoryDistributableProfit", "factoryMaxUnitFee",
+                    "quoteStatus", "verificationLabel",
+                )
+                if k in rq
+            }
+    elif aud == "channel":
+        if "channelEconomics" not in projected and isinstance(payload.get("channelSide"), dict):
+            projected["channelEconomics"] = payload["channelSide"]
+        if "retailDemandSummary" not in projected and isinstance(payload.get("bottomUpSales"), dict):
+            bu = payload["bottomUpSales"]
+            projected["retailDemandSummary"] = {
+                k: bu[k]
+                for k in (
+                    "method", "horizonDays", "replenishmentCycles", "factors",
+                    "perStoreMonthlyUnits", "totalMonthlyConsumerUnits",
+                    "consumerRetailSales", "recommendedStoreAllocation",
+                    "impliedHorizonRetailRevenue", "warnings",
+                )
+                if k in bu
+            }
+        if "channelVolumePublic" not in projected and isinstance(payload.get("volumeLayers"), dict):
+            vl = payload["volumeLayers"]
+            projected["channelVolumePublic"] = {
+                k: vl[k]
+                for k in ("channelPurchases", "storeAllocation", "consumerRetailSales", "sellThroughVsAllocation")
+                if k in vl
+            }
+    return projected
+
+
 def filter_disclosure(payload: dict, audience: str, *, bilateral_disclosure: dict | None = None) -> dict:
     """按受众从允许披露字段重组内容（对外严禁直接透传内部对象）。
+    显式兼容 compute_three_party_economics() 返回键名（factorySide/channelSide/settlement/reverseQuote）
+    与预投影键名（factoryEconomics/channelEconomics/pieceSettlement），严禁外发空壳或跨方泄密。
     双向收费关系按约披露，不可借分版隐瞒。
     """
     aud = normalize_audience(audience)
@@ -1599,12 +1706,13 @@ def filter_disclosure(payload: dict, audience: str, *, bilateral_disclosure: dic
         out["audience"] = aud
         return out
 
+    projected = _project_for_audience(payload, aud)
     allow = AUDIENCE_ALLOWLIST[aud]
     forbidden = FACTORY_FORBIDDEN_KEYS if aud == "factory" else CHANNEL_FORBIDDEN_KEYS
     rebuilt = {}
     for k in sorted(allow):
-        if k in payload:
-            rebuilt[k] = _strip_forbidden_keys(payload[k], forbidden)
+        if k in projected and projected[k] is not None:
+            rebuilt[k] = _strip_forbidden_keys(projected[k], forbidden)
     rebuilt["audience"] = aud
     rebuilt["disclosureMode"] = "allowlist_reconstructed"
     if bilateral_disclosure and bilateral_disclosure.get("enabled"):

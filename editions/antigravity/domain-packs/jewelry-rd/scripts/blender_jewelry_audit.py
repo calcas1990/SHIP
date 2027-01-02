@@ -46,6 +46,15 @@ REQUIRED_TECH_PACK_KEYS = (
     "attachments",
 )
 
+V3_SIX_VIEW_RENDER_ROLES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("front", re.compile(r"(?:^|[/\\_-])(?:01-正面|01_front)(?:\.png)?$", re.IGNORECASE)),
+    ("back", re.compile(r"(?:^|[/\\_-])(?:02-背面|02_back)(?:\.png)?$", re.IGNORECASE)),
+    ("left", re.compile(r"(?:^|[/\\_-])(?:03-左侧面|03_left)(?:\.png)?$", re.IGNORECASE)),
+    ("right", re.compile(r"(?:^|[/\\_-])(?:04-右侧面|04_right)(?:\.png)?$", re.IGNORECASE)),
+    ("top", re.compile(r"(?:^|[/\\_-])(?:05-顶面|05_top)(?:\.png)?$", re.IGNORECASE)),
+    ("bottom", re.compile(r"(?:^|[/\\_-])(?:06-底面|06_bottom)(?:\.png)?$", re.IGNORECASE)),
+)
+
 CANONICAL_RENDER_ROLES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("hero", re.compile(r"(?:^|[/\\_-])(?:01[_-]|hero|3q)", re.IGNORECASE)),
     ("front", re.compile(r"(?:^|[/\\_-])(?:02[_-]|front)", re.IGNORECASE)),
@@ -1287,7 +1296,7 @@ def verify_audit_report(
     }
 
 
-def _match_render_roles(renders: list[str]) -> tuple[set[str], list[str]]:
+def _match_render_roles(renders: list[str], *, role_table=CANONICAL_RENDER_ROLES) -> tuple[set[str], list[str]]:
     """Assign each render path to a unique canonical role (1-to-1) and report duplicates."""
     seen_paths: set[str] = set()
     dups: list[str] = []
@@ -1300,7 +1309,7 @@ def _match_render_roles(renders: list[str]) -> tuple[set[str], list[str]]:
             continue
         seen_paths.add(key)
         fname = Path(norm).name
-        for role_name, pat in CANONICAL_RENDER_ROLES:
+        for role_name, pat in role_table:
             if role_name not in matched_roles and pat.search(fname):
                 matched_roles.add(role_name)
                 break
@@ -1366,22 +1375,40 @@ def verify_tech_pack(
 
     att = tp.get("attachments") or {}
     renders = att.get("renders") or []
-    if len(renders) < 6:
-        errors.append(f"[RENDERS_INCOMPLETE] 终稿交付须包含 6 视角 Cycles 渲染图（当前 {len(renders)} 张）")
+    is_v3_pack = (
+        str(tp.get("layoutVersion") or "") == "3.0"
+        or any(re.search(r"04-六面白底图|01-正面\.png|02-背面\.png", str(r)) for r in renders)
+    )
+    matched_roles: set[str] = set()
+    if is_v3_pack:
+        if len(renders) != 6:
+            errors.append(f"[RENDERS_INCOMPLETE] 3.0 起版单须提供精确 6 张纯白六面正交图（01-正面..06-底面，当前 {len(renders)} 张）")
+        if att.get("renderScope", "orthographic") not in ("orthographic", "product-gradient", "transparent-anchor") or any(
+                re.search(r"佩戴|人物|手部|服饰|静物场景|陈列|包装|手提袋|柜|wearing|scene|display|packaging", str(r), re.I) for r in renders):
+            errors.append("[RENDER_SCOPE] 工程渲染只收纯产品、正交或透明锚层")
+        matched_roles, dup_renders = _match_render_roles([str(r) for r in renders], role_table=V3_SIX_VIEW_RENDER_ROLES)
+        if dup_renders:
+            errors.append(f"[RENDER_DUPLICATE_PATH] 3.0 六面图清单存在重复路径冒充：{', '.join(dup_renders)}")
+        missing_v3 = [r for r in ("front", "back", "left", "right", "top", "bottom") if r not in matched_roles]
+        if missing_v3:
+            errors.append(f"[V3_SIX_VIEW_ROLES_INCOMPLETE] 3.0 六面纯白正交图缺少视角：{', '.join(missing_v3)}（须含 01-正面.png..06-底面.png，禁英雄/微距冒充）")
+    else:
+        if len(renders) < 6:
+            errors.append(f"[RENDERS_INCOMPLETE] 终稿交付须包含 6 视角 Cycles 渲染图（当前 {len(renders)} 张）")
 
-    if att.get("renderScope","product-gradient") not in ("product-gradient","orthographic","transparent-anchor") or any(
-            re.search(r"佩戴|人物|手部|服饰|静物场景|陈列|包装|手提袋|柜|wearing|scene|display|packaging",str(r),re.I) for r in renders):
-        errors.append("[RENDER_SCOPE] 工程渲染只收纯产品、正交或透明锚层")
-    matched_roles, dup_renders = _match_render_roles([str(r) for r in renders])
-    if dup_renders:
-        errors.append(f"[RENDER_DUPLICATE_PATH] 6 视角清单存在重复路径冒充：{', '.join(dup_renders)}")
-    if "bottom" not in matched_roles:
-        errors.append("[RENDER_BOTTOM_MISSING] 6 视角清单缺少独立仰视底托图（05_bottom_gallery）")
-    if "macro" not in matched_roles:
-        errors.append("[RENDER_MACRO_MISSING] 6 视角清单缺少独立微距镶口图（06_macro_setting）")
-    missing_other = [r for r in ("hero", "front", "side", "top") if r not in matched_roles]
-    if missing_other:
-        errors.append(f"[RENDER_ROLES_INCOMPLETE] 6 视角清单缺少规范视角角色：{', '.join(missing_other)}")
+        if att.get("renderScope","product-gradient") not in ("product-gradient","orthographic","transparent-anchor") or any(
+                re.search(r"佩戴|人物|手部|服饰|静物场景|陈列|包装|手提袋|柜|wearing|scene|display|packaging",str(r),re.I) for r in renders):
+            errors.append("[RENDER_SCOPE] 工程渲染只收纯产品、正交或透明锚层")
+        matched_roles, dup_renders = _match_render_roles([str(r) for r in renders])
+        if dup_renders:
+            errors.append(f"[RENDER_DUPLICATE_PATH] 6 视角清单存在重复路径冒充：{', '.join(dup_renders)}")
+        if "bottom" not in matched_roles:
+            errors.append("[RENDER_BOTTOM_MISSING] 6 视角清单缺少独立仰视底托图（05_bottom_gallery）")
+        if "macro" not in matched_roles:
+            errors.append("[RENDER_MACRO_MISSING] 6 视角清单缺少独立微距镶口图（06_macro_setting）")
+        missing_other = [r for r in ("hero", "front", "side", "top") if r not in matched_roles]
+        if missing_other:
+            errors.append(f"[RENDER_ROLES_INCOMPLETE] 6 视角清单缺少规范视角角色：{', '.join(missing_other)}")
 
     # Physical file existence checks when --project-root is supplied
     if project_root is not None:

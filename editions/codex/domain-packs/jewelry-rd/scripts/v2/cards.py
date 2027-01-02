@@ -206,6 +206,8 @@ def engineering(k,x):
         need(x.get("renderScope","engineering") in ("engineering","transparent-anchor","orthographic","product-gradient","product-video","exploded-video"),"非产品渲染")
         need(x["solver"] and not count(x["openEdges"]) and not count(x["overlap"]),"白模开口或交叠")
         predicted=sum(positive(r["volume"])*positive(r["density"])/1000 for r in x["parts"])
+        if x.get("theoreticalWeightOnly") and x.get("weighed") is None:
+            return dict(grams=predicted,deviation=None,theoreticalWeightOnly=True,verificationLabel="待打样实测复核")
         gap=abs(predicted-positive(x["weighed"]))/positive(x["weighed"])
         need(gap<=number(x["tolerance"]),"未舍入偏差超限")
         return dict(grams=predicted,deviation=gap)
@@ -264,7 +266,7 @@ def visual(k,x):
         need(sorted(x["contents"])==sorted(x["ticket"]) and x["locations"]==x["map"],"终端错位")
     else:
         need(count(x["frames"],2)==positive(x["fps"])*positive(x["seconds"]),"帧长")
-        need(k!="F06" or len(set(x["cameraPositions"]))>=3 and x["modelRef"],"转台轨道")
+        need(k!="F06" or len(set(x["cameraPositions"]))>=3 and x["modelRef"],"多景别产品展示片镜头单")
         need(k!="F07" or count(x["loopDelta"])<=count(x["limit"]),"循环断点")
         result["duration"]=number(x["frames"])/positive(x["fps"])
     return result
@@ -308,31 +310,43 @@ def run(key,job,root,vault=None,pin=None):
     if measured.get("visualProfile")=="VI01":
         need("storeVI" in job and job["storeVI"].get("action")=="inspect","缺门店五步验件")
     if key in ("F01","F02","F03","F04","F05"):
-        from jewelry_media_audit import PngRgbaStream
-        files=job["pixels"]
-        layers=[]
-        for layer in ("reference","mask","candidate"):
-            image=evidence(root,files[layer],["read"],job)
-            png=PngRgbaStream(image)
-            png.verify_full()
-            need((png.width,png.height)==(measured["width"],measured["height"]),"影像尺寸错版")
-            layers.append(png)
-        need(files["reference"]["sha256"]==measured["reference"],"原片 SHA 错版")
-        locked=0
-        for source,mask,out in zip(*(p.iter_rows_rgba() for p in layers),strict=True):
-            for j in range(0,len(mask),4):
-                color=mask[j:j+4]
-                need(color in (b"\0\0\0\xff",b"\xff"*4),"遮罩非纯黑白或透明")
-                if color[0]==0:
-                    need(source[j:j+4]==out[j:j+4] and source[j+3]>0,"黑区像素漂移")
-                    locked+=1
-        need(locked==measured["productArea"],"保护区面积")
-        from .visual import delivery_pixels,fusion
-        candidate=evidence(root,files["candidate"],["read"],job)
-        delivery_pixels(candidate)
-        if key in ("F02","F03","F05") and "studio" not in job:
-            result["fusion"]=fusion(root,job,job["fusion"],candidate,{"F02":"wearing","F03":"scene","F05":"display"}[key])
-        result["pixels"]=dict(locked=locked,candidate=files["candidate"]["sha256"])
+        img_src_type = str(job.get("imageSourceType") or measured.get("imageSourceType") or "").strip().lower()
+        if img_src_type == "concept" and "pixels" not in job:
+            from .visual import validate_ai_commercial_reference
+            vis_rec = dict(job.get("commercialVisual") or job.get("fusion") or {})
+            vis_rec.setdefault("method", "ai-generated")
+            vis_rec.setdefault("imageSourceType", "concept")
+            if job.get("referenceImage") and not vis_rec.get("referenceImage"):
+                vis_rec["referenceImage"] = job["referenceImage"]
+            role_map = {"F01": "product", "F02": "wearing", "F03": "scene", "F04": "macro", "F05": "display"}
+            result["commercialVisual"] = validate_ai_commercial_reference(vis_rec, root=root, ctx=job, role=role_map[key])
+            result["pixels"] = dict(mode="concept_ai_reference", hardMaskSkipped=True)
+        else:
+            from jewelry_media_audit import PngRgbaStream
+            files=job["pixels"]
+            layers=[]
+            for layer in ("reference","mask","candidate"):
+                image=evidence(root,files[layer],["read"],job)
+                png=PngRgbaStream(image)
+                png.verify_full()
+                need((png.width,png.height)==(measured["width"],measured["height"]),"影像尺寸错版")
+                layers.append(png)
+            need(files["reference"]["sha256"]==measured["reference"],"原片 SHA 错版")
+            locked=0
+            for source,mask,out in zip(*(p.iter_rows_rgba() for p in layers),strict=True):
+                for j in range(0,len(mask),4):
+                    color=mask[j:j+4]
+                    need(color in (b"\0\0\0\xff",b"\xff"*4),"遮罩非纯黑白或透明")
+                    if color[0]==0:
+                        need(source[j:j+4]==out[j:j+4] and source[j+3]>0,"黑区像素漂移")
+                        locked+=1
+            need(locked==measured["productArea"],"保护区面积")
+            from .visual import delivery_pixels,fusion
+            candidate=evidence(root,files["candidate"],["read"],job)
+            delivery_pixels(candidate)
+            if key in ("F02","F03","F05") and "studio" not in job:
+                result["fusion"]=fusion(root,job,job.get("commercialVisual") or job["fusion"],candidate,{"F02":"wearing","F03":"scene","F05":"display"}[key])
+            result["pixels"]=dict(locked=locked,candidate=files["candidate"]["sha256"])
     from . import visual as checks
     for name,groups in (("cad04","D"),("design05","C"),("gtm06","G"),("craft03","BCDF"),("storeVI","E"),("studio","F"),("swatch","D")):
         if name not in job:
@@ -371,12 +385,16 @@ def run(key,job,root,vault=None,pin=None):
         need(task in ("cad04","design05","gtm06","craft03") and task in result and digest(job[task])==expected,
              "专业卡输入缺件或漂移")
     if key=="F06":
-        result["sound"]={"required":["bgm","foley"],"voice":job.get("voice",False)}
+        if job.get("legacyAudioCompat") is True:
+            result["sound"]={"audioMode":"legacy-nine-shot","required":["bgm","foley"],"foley":True,"voice":bool(job.get("voice",False))}
+        else:
+            need(not job.get("voice",False) and not job.get("foley",False),"3.0 产品展示片仅允许纯音乐，严禁人声、旁白与拟音")
+            result["sound"]={"audioMode":"pure-instrumental","required":["bgm"],"foley":False,"voice":False}
         if job.get("master"):
             from jewelry_media_audit import audit_video
             evidence(root,job["master"],["read","display"],job)
             rc,report=audit_video(root/job["master"]["path"],float(result["result"]["duration"]),.05,require_ffprobe=True,sound_context=checks.identity(job))
-            need(not rc and report["mix"]["voice"] is job.get("voice",False),"成片声音或规格不合")
+            need(not rc and report["mix"]["voice"] is bool(job.get("voice",False)),"成片声音或规格不合")
             result["mix"]=report["mix"]
     result["evidence"]=digest(raw)
     return result

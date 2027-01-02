@@ -49,10 +49,23 @@ def derive_bottom_up_sales(spec: dict) -> dict:
     series_count = count(spec["seriesCount"], 1)
     series_sales_share = positive(spec["seriesSalesShare"])
     need(series_sales_share <= D(1), "单系列销售占比 seriesSalesShare 须在 (0, 1] 之间")
+    need(
+        series_count == 1 or series_sales_share < D(1),
+        f"多系列门店（seriesCount={series_count}）中单系列销售占比 seriesSalesShare 必须小于 1",
+    )
     avg_order_value = positive(spec["avgOrderValue"])
     sell_through_rate = positive(spec["sellThroughRate"])
     need(sell_through_rate <= D(1), "动销率 sellThroughRate 须在 (0, 1] 之间")
     replenishment_cycle_days = count(spec["replenishmentCycleDays"], 1)
+
+    equal_share = (D(1) / D(series_count)).quantize(D("0.0001"), rounding=ROUND_HALF_UP)
+    share_to_equal_ratio = (series_sales_share / (D(1) / D(series_count))).quantize(D("0.01"), rounding=ROUND_HALF_UP)
+    warnings: list[str] = []
+    if series_count >= 2 and series_sales_share > min(D("0.50"), (D(1) / D(series_count)) * D(2)):
+        warnings.append(
+            f"[SERIES_SHARE_AGGRESSIVE_WARN] 单系列销售占比 {series_sales_share} 显著高于店均系列参考 {equal_share}"
+            f"（seriesCount={series_count}，为均值 {share_to_equal_ratio} 倍），须附同柜历史实销依据"
+        )
 
     horizon_days = count(spec["horizonDays"], 1) if spec.get("horizonDays") is not None else count(spec.get("horizonMonths", 1), 1) * 30
     cycles = D(horizon_days) / D(replenishment_cycle_days)
@@ -83,10 +96,11 @@ def derive_bottom_up_sales(spec: dict) -> dict:
         per_store_display_units = count(spec["perStoreDisplayUnits"], 1)
         display_cap_units_per_store_horizon = D(per_store_display_units) * sell_through_rate * cycles
 
+    # 营业额口径已为门店实际成交折算件数，严禁重复乘 sellThroughRate；动销率仅用于陈列上限与铺货反推
     if demand_units_per_store_horizon is not None and display_cap_units_per_store_horizon is not None:
-        per_store_horizon_real = min(demand_units_per_store_horizon * sell_through_rate, display_cap_units_per_store_horizon)
+        per_store_horizon_real = min(demand_units_per_store_horizon, display_cap_units_per_store_horizon)
     elif demand_units_per_store_horizon is not None:
-        per_store_horizon_real = demand_units_per_store_horizon * sell_through_rate
+        per_store_horizon_real = demand_units_per_store_horizon
     else:
         per_store_horizon_real = display_cap_units_per_store_horizon
 
@@ -114,8 +128,10 @@ def derive_bottom_up_sales(spec: dict) -> dict:
             "avgOrderValue": avg_order_value,
             "sellThroughRate": sell_through_rate,
             "replenishmentCycleDays": replenishment_cycle_days,
-            "equalSeriesShareReference": (D(1) / D(series_count)).quantize(D("0.0001"), rounding=ROUND_HALF_UP),
+            "equalSeriesShareReference": equal_share,
+            "shareToEqualRatio": share_to_equal_ratio,
         },
+        "warnings": warnings,
         "perStoreMonthlyUnits": per_store_monthly_units,
         "totalMonthlyConsumerUnits": total_monthly_units,
         "consumerRetailSales": total_consumer_sales,

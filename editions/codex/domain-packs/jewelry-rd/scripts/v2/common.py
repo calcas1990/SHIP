@@ -150,7 +150,7 @@ def build_v3_delivery_plan(series_name, skus, scope="full"):
     unique_skus = []
     seen = set()
     for item in skus or []:
-        code = str(item.get("sku") or item.get("id") or "").strip()
+        code = str(item.get("sku") or item.get("skuCode") or item.get("id") or "").strip()
         need(code, "款号不能为空")
         if code in seen:
             continue

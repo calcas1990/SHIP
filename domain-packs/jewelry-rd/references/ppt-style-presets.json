@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "description": "SHIP jewelry-rd 珠宝汇报 PPT 两级自动风格路由规则、五套高定视觉预设与反 AI 廉价装饰黑名单",
+  "description": "SHIP jewelry-rd 珠宝汇报 PPT 两级自动风格路由规则、共享黑白极简画册视觉基座与反 AI 廉价装饰黑名单",
   "canvas": {
     "aspectRatio": "16:9",
     "widthIn": 13.333,
@@ -87,6 +87,30 @@
     "minReportWhitespace": 0.4
   },
   "antiSlopBlacklist": ["title_accent_underline", "purple_white_gradient", "heavy_drop_shadow", "centered_body_paragraphs", "all_bold_body_text", "stretched_product_image", "promo_sticker_badge", "emoji_bullet_markers"],
+  "sharedVisualBase": {
+    "palette": {
+      "bg": "#FFFFFF",
+      "surface": "#FFFFFF",
+      "textPrimary": "#000000",
+      "textSecondary": "#555555",
+      "accent": "#222222",
+      "accentAlt": "#000000",
+      "hairline": "#D9D9D9"
+    },
+    "typography": {
+      "zhTitle": ["PingFang SC", "Microsoft YaHei"],
+      "zhBody": ["PingFang SC", "Microsoft YaHei"],
+      "enTitle": ["Helvetica Neue", "Arial"],
+      "enBody": ["Helvetica Neue", "Arial"]
+    },
+    "layoutStyle": {
+      "presentation": "swiss",
+      "whitespaceTarget": [0.4, 0.55],
+      "cornerRadiusIn": 0,
+      "hairlinePt": 0.5,
+      "imageBorderOnLight": false
+    }
+  },
   "presets": [
     {
       "id": "oriental-heritage",
@@ -104,29 +128,7 @@
         "tone": ["非遗", "东方", "国风", "东方美学", "婚嫁", "礼赠", "典藏"],
         "negative": ["赛博", "机能", "多巴胺", "街头", "潮流联名"]
       },
-      "deckTypePrior": [],
-      "palette": {
-        "bg": "#FFFFFF",
-        "surface": "#FFFFFF",
-        "textPrimary": "#000000",
-        "textSecondary": "#555555",
-        "accent": "#222222",
-        "accentAlt": "#000000",
-        "hairline": "#D9D9D9"
-      },
-      "typography": {
-        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei"],
-        "enTitle": ["Helvetica Neue", "Arial"],
-        "enBody": ["Helvetica Neue", "Arial"]
-      },
-      "layoutStyle": {
-        "presentation": "swiss",
-        "whitespaceTarget": [0.4, 0.55],
-        "cornerRadiusIn": 0,
-        "hairlinePt": 0.5,
-        "imageBorderOnLight": false
-      }
+      "deckTypePrior": []
     },
     {
       "id": "quiet-luxury-lookbook",
@@ -144,29 +146,7 @@
         "tone": ["静奢", "老钱", "极简", "建筑感", "留白", "画册", "日常佩戴", "克制"],
         "negative": ["多巴胺", "霓虹", "夜店", "重金属"]
       },
-      "deckTypePrior": ["product-design", "vi-packaging-marketing", "packaging-marketing", "collection-vi"],
-      "palette": {
-        "bg": "#FFFFFF",
-        "surface": "#FFFFFF",
-        "textPrimary": "#000000",
-        "textSecondary": "#555555",
-        "accent": "#222222",
-        "accentAlt": "#000000",
-        "hairline": "#D9D9D9"
-      },
-      "typography": {
-        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei"],
-        "enTitle": ["Helvetica Neue", "Arial"],
-        "enBody": ["Helvetica Neue", "Arial"]
-      },
-      "layoutStyle": {
-        "presentation": "swiss",
-        "whitespaceTarget": [0.4, 0.55],
-        "cornerRadiusIn": 0,
-        "hairlinePt": 0.5,
-        "imageBorderOnLight": false
-      }
+      "deckTypePrior": ["product-design", "vi-packaging-marketing", "packaging-marketing", "collection-vi"]
     },
     {
       "id": "noir-haute-joaillerie",
@@ -184,29 +164,7 @@
         "tone": ["收藏级", "晚宴", "戏剧光影", "暗调", "黑卡", "火彩", "奢华", "定制款"],
         "negative": ["平价", "百元", "快时尚", "校园"]
       },
-      "deckTypePrior": [],
-      "palette": {
-        "bg": "#FFFFFF",
-        "surface": "#FFFFFF",
-        "textPrimary": "#000000",
-        "textSecondary": "#555555",
-        "accent": "#222222",
-        "accentAlt": "#000000",
-        "hairline": "#D9D9D9"
-      },
-      "typography": {
-        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei"],
-        "enTitle": ["Helvetica Neue", "Arial"],
-        "enBody": ["Helvetica Neue", "Arial"]
-      },
-      "layoutStyle": {
-        "presentation": "swiss",
-        "whitespaceTarget": [0.4, 0.55],
-        "cornerRadiusIn": 0,
-        "hairlinePt": 0.5,
-        "imageBorderOnLight": false
-      }
+      "deckTypePrior": []
     },
     {
       "id": "editorial-fashion-zine",
@@ -224,29 +182,7 @@
         "tone": ["Z世代", "小红书爆款", "先锋", "撞色", "时尚杂志", "中性风", "个性", "潮流"],
         "negative": ["古法传世", "传统婚嫁", "典藏博物馆"]
       },
-      "deckTypePrior": [],
-      "palette": {
-        "bg": "#FFFFFF",
-        "surface": "#FFFFFF",
-        "textPrimary": "#000000",
-        "textSecondary": "#555555",
-        "accent": "#222222",
-        "accentAlt": "#000000",
-        "hairline": "#D9D9D9"
-      },
-      "typography": {
-        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei"],
-        "enTitle": ["Helvetica Neue", "Arial"],
-        "enBody": ["Helvetica Neue", "Arial"]
-      },
-      "layoutStyle": {
-        "presentation": "swiss",
-        "whitespaceTarget": [0.4, 0.55],
-        "cornerRadiusIn": 0,
-        "hairlinePt": 0.5,
-        "imageBorderOnLight": false
-      }
+      "deckTypePrior": []
     },
     {
       "id": "executive-consulting",
@@ -264,29 +200,7 @@
         "tone": ["理性", "数据驱动", "管理层", "商业决策", "投资汇报", "复盘", "渠道扣点"],
         "negative": ["纯艺术展", "暗黑戏剧"]
       },
-      "deckTypePrior": ["market-research", "product-planning", "3d-prototyping"],
-      "palette": {
-        "bg": "#FFFFFF",
-        "surface": "#FFFFFF",
-        "textPrimary": "#000000",
-        "textSecondary": "#555555",
-        "accent": "#222222",
-        "accentAlt": "#000000",
-        "hairline": "#D9D9D9"
-      },
-      "typography": {
-        "zhTitle": ["PingFang SC", "Microsoft YaHei"],
-        "zhBody": ["PingFang SC", "Microsoft YaHei"],
-        "enTitle": ["Helvetica Neue", "Arial"],
-        "enBody": ["Helvetica Neue", "Arial"]
-      },
-      "layoutStyle": {
-        "presentation": "swiss",
-        "whitespaceTarget": [0.4, 0.55],
-        "cornerRadiusIn": 0,
-        "hairlinePt": 0.5,
-        "imageBorderOnLight": false
-      }
+      "deckTypePrior": ["market-research", "product-planning", "3d-prototyping"]
     }
   ]
 }

@@ -119,7 +119,10 @@ def store_vi(x,root,vault=None,pin=None):
         return dict(context=ctx,choose=db["prototypes"],status="待定铺型",release=False)
     required(x,"variant purpose prototype")
     need(x["purpose"] in ("提案","选材","操作复核"),"用途不符")
-    need(x.get("method","photo-ai-3d")=="photo-ai-3d","VI 效果图禁止纯三维")
+    need(
+        x.get("method", "photo-ai-3d") in ("ai-generated", "ai_generated", "ai-commercial", "photo-ai-3d"),
+        "VI 效果图须由 AI 图像生成，禁止纯三维假人或三维场景",
+    )
     proto=x["prototype"]
     shop=db["prototypes"][proto]
     inputs=x.get("inputs",{})
@@ -382,21 +385,32 @@ def studio(x,root,vault=None,pin=None):
         png(raw)
         refs[name]=digest(raw)
     distinct(refs.values(),"参考角度重复")
+    is_v3_concept = bool(
+        x.get("layoutVersion") == "3.0"
+        or str(x.get("imageSourceType") or "").strip().lower() == "concept"
+        or (isinstance(x.get("commercialVisual"), dict) and str(x["commercialVisual"].get("imageSourceType") or "").strip().lower() == "concept")
+    )
     gaps=list(form["待补证据"])
-    if form["状态"]=="概念示意":
+    if form["状态"]=="概念示意" and not is_v3_concept:
         gaps.append("须重开同版实物核对工单")
-    if set(refs)!=set(form["实物锁定"]["授权参考"]) or len(refs)<3:
-        gaps.append("正面、侧背、尺度或同角度试戴")
-    if not x.get("dimensions") or len(x["dimensions"])<3 or not all(positive(v) for v in x["dimensions"]):
-        gaps.append("实测尺寸")
-    else:
+    min_refs = 1 if is_v3_concept else 3
+    if set(refs)!=set(form["实物锁定"]["授权参考"]) or len(refs)<min_refs:
+        gaps.append("正面、侧背、尺度或同角度试戴" if not is_v3_concept else "用户确认的产品参考效果图")
+    if not is_v3_concept:
+        if not x.get("dimensions") or len(x["dimensions"])<3 or not all(positive(v) for v in x["dimensions"]):
+            gaps.append("实测尺寸")
+        else:
+            stated=re.findall(r"\d+(?:\.\d+)?",form["实物锁定"]["尺寸毫米"])
+            need(list(map(number,stated[:3]))==list(map(number,x["dimensions"][:3])),"尺寸槽与实测不符")
+    elif x.get("dimensions") and len(x["dimensions"])>=3 and all(positive(v) for v in x["dimensions"]):
         stated=re.findall(r"\d+(?:\.\d+)?",form["实物锁定"]["尺寸毫米"])
-        need(list(map(number,stated[:3]))==list(map(number,x["dimensions"][:3])),"尺寸槽与实测不符")
+        if len(stated)>=3:
+            need(list(map(number,stated[:3]))==list(map(number,x["dimensions"][:3])),"尺寸槽与实测不符")
     role="wearing" if pose!="静物视角" or form["任务"]["用途"]=="佩戴尺度" else "scene"
     if role=="scene" and x.get("role")=="display":
         role="display"
     simple=role=="scene" and bg.startswith("A") and x.get("renderScope")=="product-gradient"
-    need(simple or form["任务"]["方式"]=="生成式合成","真实场景或佩戴须摄影级 AI + 3D 锚定")
+    need(simple or form["任务"]["方式"]=="生成式合成","真实场景或佩戴须使用 AI 商业生成（严禁三维假人及三维场景）")
     work=dict(render="product-gradient" if simple else db["render"],context=context,direction=directives,background=db["backgrounds"][bg],suggestedL=LAB.get(bg),
               lighting=db["lights"][light],pose=db["poses"].get(pose,{"support":x.get("support")}),
               wardrobe=db["wardrobe"].get(pose[0],[]) if pose!="静物视角" else [],
@@ -416,8 +430,21 @@ def studio(x,root,vault=None,pin=None):
         raw=evidence(root,x["outputs"][ratio],["read","display"],x)
         img=delivery_pixels(raw)
         if not simple:
-            fusion(root,context,rec["fusion"],raw,role)
-            need(number(rec["fusion"]["widthMm"]) in map(number,x["dimensions"]),"锚点与实测错版")
+            f_rec = rec.get("commercialVisual") or rec["fusion"]
+            f_res = fusion(root, context, f_rec, raw, role)
+            if f_res.get("requires3dAnchor", True):
+                need(number(f_rec["widthMm"]) in map(number, x["dimensions"]), "锚点与实测错版")
+            else:
+                need(
+                    bool(
+                        f_rec.get("referenceImage")
+                        or f_rec.get("userConfirmedRef")
+                        or f_rec.get("confirmedDesignRef")
+                        or f_rec.get("modelRef")
+                        or f_rec.get("physicalSampleRef")
+                    ),
+                    "3.0 AI 商业视觉须绑定已确认参考图",
+                )
         need(rec["hash"]==digest(raw) and rec["profile"]=="sRGB" and srgb(raw) and rec["usage"]==form["任务"]["用途"],"交片版本、用途或颜色配置不符")
         need([img.width,img.height]==cfg["pixels"] and rec["displayPixels"]==cfg["pixels"],"使用场景尺寸不符")
         if rec["observedFacts"]!=form["实物锁定"]["不可改动"]:

@@ -822,6 +822,16 @@ def validate_preview(args):
         seen.add(digest)
 
 
+def _validate_cli_duration(duration_sec: float, commercial_30s: bool) -> str | None:
+    """三子命令共享的 3.0 视频时长与商业片开关校验。"""
+    if commercial_30s:
+        if abs(float(duration_sec) - 30.0) > 0.05:
+            return "[ERROR] --commercial-30s 模式须配合 --duration-sec 30"
+    elif not (15.0 <= float(duration_sec) <= 20.0):
+        return "[ERROR] 新规范产品展示片默认时长须在 15–20 秒（30 秒商业片请显式传 --commercial-30s --duration-sec 30）"
+    return None
+
+
 def main() -> int:
     args = build_parser().parse_args()
     if args.target_collection not in PRODUCT_COLLECTIONS:
@@ -845,14 +855,18 @@ def main() -> int:
             )
         return 0
 
-    if args.emit_blender_snippet:
-        if args.commercial_30s:
-            if args.duration_sec != 30.0:
-                print("[ERROR] --commercial-30s 模式须配合 --duration-sec 30", file=sys.stderr)
-                return 2
-        elif not (15.0 <= args.duration_sec <= 20.0):
-            print("[ERROR] 新规范产品展示片默认时长须在 15–20 秒（30 秒商业片请显式传 --commercial-30s --duration-sec 30）", file=sys.stderr)
+    if args.emit_blender_snippet or args.assemble_mp4 or args.run_live:
+        eff_dur = (
+            (float(args.expected_frames) / float(args.fps))
+            if (args.assemble_mp4 and args.expected_frames and args.fps)
+            else float(args.duration_sec)
+        )
+        dur_err = _validate_cli_duration(eff_dur, bool(args.commercial_30s))
+        if dur_err:
+            print(dur_err, file=sys.stderr)
             return 2
+
+    if args.emit_blender_snippet:
         snippet = emit_blender_snippet(
             aspect=args.aspect,
             lighting=args.lighting,

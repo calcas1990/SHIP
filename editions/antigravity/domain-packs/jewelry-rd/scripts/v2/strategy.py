@@ -37,7 +37,11 @@ def finance(x):
     exposed=positive(x["settlementGrams"])-locked
     rates=list(map(positive,x["rates"]))
     need(exposed>=0 and rates[0]<rates[1]<rates[2] and (not locked or x.get("contract") and stamp(x["validTo"])>now()),"STR-14 锁量或三档")
-    qty=count(x["quantity"],1) if x.get("quantity") is not None else count(bottom_up["consumerRetailSales"],1)
+    if x.get("quantity") is not None:
+        qty = count(x["quantity"], 1)
+    else:
+        need(bottom_up is not None, "缺少销量 quantity 或单店容量参数 storeCapacity")
+        qty = count(bottom_up["consumerRetailSales"], 0)
     moq=count(x["moq"],1)
     rd_cost=evaluate_our_rd_cost(x["ourSide"]) if isinstance(x.get("ourSide"),dict) else None
     fixed_val=rd_cost["knownTotalFixedCost"] if rd_cost is not None else number(x["fixed"])
@@ -58,6 +62,8 @@ def finance(x):
     returns=number(x["returnRate"])
     rows=[]
     imbalance_reasons=[]
+    if qty == 0:
+        imbalance_reasons.append("单店底向上推算实际可承接销量为 0，市场容量不成立")
     for rate in rates:
         cost=exposed*rate+locked*number(x["lockedRate"])+fee
         keep=revenue*(1-number(x["commission"]))-cost
@@ -66,8 +72,8 @@ def finance(x):
         fixed=fixed_val
         breakeven=int((fixed/net).to_integral_value(rounding=ROUND_CEILING)) if net>0 else None
         cash=cost*qty+fixed
-        eligible=(net>=number(x["floor"]) and net>0 and qty>=moq and breakeven is not None and qty>=breakeven and cash<=number(x["cash"]))
-        if not eligible:
+        eligible=(qty>0 and net>=number(x["floor"]) and net>0 and qty>=moq and breakeven is not None and qty>=breakeven and cash<=number(x["cash"]))
+        if not eligible and qty > 0:
             if net<=0 or net<number(x["floor"]):
                 imbalance_reasons.append(f"金价 {rate} 档单件贡献 {net} 低于底线 {x['floor']}")
             if breakeven is None or qty<breakeven:
@@ -78,8 +84,9 @@ def finance(x):
                 imbalance_reasons.append(f"金价 {rate} 档销量 {qty} 低于 MOQ {moq}")
         rows.append(dict(rate=rate,cost=cost,gross=(revenue-cost)/revenue,contribution=net,breakEven=breakeven,
                          cash=cash,profit=net*qty-fixed,eligible=eligible))
-    orderable=all(s["eligible"] for s in rows)
-    out=dict(revenue=revenue,unlocked=exposed,scenarios=rows,worst=min(rows,key=lambda r:r["contribution"]),
+    orderable=qty>0 and all(s["eligible"] for s in rows)
+    out=dict(revenue=revenue,unlocked=exposed,quantity=qty,fixedCost=fixed_val,scenarios=rows,
+             worst=min(rows,key=lambda r:r["contribution"]),
              orderable=orderable,feasible=orderable,verdict="feasible" if orderable else "infeasible",
              imbalanceReasons=imbalance_reasons,calculationOrder=list(CALCULATION_ORDER_V4),
              parameterAdjustments=param_adjustments,quoteStatus=quote_status,verificationLabel=ver_label)
@@ -316,10 +323,12 @@ def analyze(x):
     distinct((r["sku"],r["zone"],r["wave"]) for r in costs)
     distinct(((r["contract"],r["allocation"]) for r in costs if number(r["locked"])),"STR-14 锁量重复")
     budgets=[finance(r) for r in costs]
-    totals={k:sum(r["quantity"]*b["scenarios"][i]["contribution"]-number(r["fixed"]) for r,b in zip(costs,budgets))
+    eff_qty = lambda r, b: b["quantity"] if "quantity" in b else r["quantity"]
+    eff_fixed = lambda r, b: b["fixedCost"] if "fixedCost" in b else number(r["fixed"])
+    totals={k:sum(eff_qty(r,b)*b["scenarios"][i]["contribution"]-eff_fixed(r,b) for r,b in zip(costs,budgets))
             for i,k in enumerate(("low","base","high"))}
-    expected=sum(r["quantity"]*b["revenue"] for r,b in zip(costs,budgets))
-    budget_cost=sum(r["quantity"]*b["scenarios"][1]["cost"] for r,b in zip(costs,budgets))
+    expected=sum(eff_qty(r,b)*b["revenue"] for r,b in zip(costs,budgets))
+    budget_cost=sum(eff_qty(r,b)*b["scenarios"][1]["cost"] for r,b in zip(costs,budgets))
     need(number(x["canvas"]["revenue"]["amount"])==expected and number(x["canvas"]["cost"]["amount"])==budget_cost,
          "STR-13 画布收入或基档成本未对账")
     decisions={"01":dict(sample=base["independent"],coverage=base["coverage"],researchOnly=base["coverage"]!="baseline"),

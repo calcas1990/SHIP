@@ -31,6 +31,7 @@
 - **引擎与色彩**：`CYCLES`（Apple Silicon 启用 `METAL` GPU，无 GPU 自动退回 CPU），`samples=256` + OpenImageDenoise；色彩管理强制 `AgX`（Look: `Medium High Contrast`），严禁 `Standard` 过曝。
 - **珠宝光学反弹上限**：`max_bounces=12`、`glossy_bounces=8`、`transmission_bounces=12`、`transparent_max_bounces=8`。
 - **物理材质与黑卡控光**：贵金属 `Metallic=1.0`（镜面 `Roughness 0.04–0.08`，拉丝 `0.22–0.35` + `Anisotropic 0.65`）；钻石 `IOR=2.418`、`Transmission=1.0`；低强度中性 HDRI（`0.25–0.4`）+ 主柔光板 + 轮廓逆光 + **黑色吸光旗板（Black Flag）制造金属锐利明暗对比**。
-- **强制 6 视角交付清单**：
-  1. `01_hero_3q.png`（45° 主视角）；2. `02_front_ortho.png`（正视正交）；3. `03_side_profile.png`（低角度侧视）；
-  4. `04_top_down.png`（正俯视）；5. `05_bottom_gallery.png`（**仰视底托**：核查蜂窝掏底、印记位与防刮内壁）；6. `06_macro_setting.png`（**微距镶口**：核查爪尖压石与亭部间隙）。
+- **3.0 强制六面纯白正交图交付清单**（落盘 `04-产品设计/最终结果/<序号-款号-产品名称>/04-六面白底图/`，严格对齐 `high-fidelity-media-lock.md`）：
+  1. `01-正面.png`（正视正交）；2. `02-背面.png`（背视正交，严禁缺背面图）；3. `03-左侧面.png`（左侧正交）；
+  4. `04-右侧面.png`（右侧正交）；5. `05-顶面.png`（正俯正交）；6. `06-底面.png`（仰视底托正交，核查掏底、印记位与防刮内壁）。严禁拿 45° 英雄图或微距图冒充六面图，严禁复制/镜像补图。
+- **旧 2.x 项目只读兼容**：存量 2.x 项目沿用 `01_hero_3q.png`、`02_front_ortho.png`、`03_side_profile.png`、`04_top_down.png`、`05_bottom_gallery.png`、`06_macro_setting.png` 六视角校验，不原位迁移。

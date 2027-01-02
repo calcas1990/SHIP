@@ -584,15 +584,6 @@ def evaluate_weight_and_bom(
     }
 
 
-def evaluate_unit_economics_via_shared_engine(spec: dict) -> dict:
-    """复用 v2.cooperation.evaluate_sku_unit_economics 单一真源计算单款允许成本/金重、工程体积折重、±15%原料压力与加权毛利。"""
-    scripts_dir = str(PACK_DIR / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    from v2.cooperation import evaluate_sku_unit_economics
-    return evaluate_sku_unit_economics(spec)
-
-
 def _strip_internal_fields(report: dict) -> dict:
     out = {k: v for k, v in report.items() if not k.startswith("_")}
     if "results" in out and isinstance(out["results"], list):

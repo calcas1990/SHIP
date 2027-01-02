@@ -5,7 +5,7 @@ description: "SHIP jewelry-rd 阶段 2：珠宝系列产品规划、SKU 金字�
 
 # 02 · 珠宝产品规划（Product Planning）
 
-本技能归属 [jewelry-rd 领域包](../../README.md)，承接阶段 1 冻结的定位与竞品基准，负责冻结 [COLLECTION_BRIEF.md](../../templates/COLLECTION_BRIEF.md) 的 §3–§4 与 `bom-budget.json`。
+本技能归属 [jewelry-rd 领域包](../../README.md)。按 3.0 默认顺序（先 `04-产品设计` 后 `05-产品规划`），承接 `04-产品设计` 冻结的产品家族与 3D 理论克重，负责冻结 [COLLECTION_BRIEF.md](../../templates/COLLECTION_BRIEF.md) 的商业规划红线、`05-产品规划/过程/bom-budget.json` 与 `05-产品规划/最终结果/产品规划总表.xlsx`（旧 2.x 项目先规划后设计仅作只读兼容）。
 
 ## 触发边界与防误触发隔离
 - **正向触发**：珠宝系列定位宣言、SKU 矩阵（引流/核心爆款/形象/定制配比）、克重与 BOM 预算上限、一口价毛利倍率/足金按克工费测算、MOQ 与开模摊销、大促倒推排期。
@@ -30,7 +30,7 @@ description: "SHIP jewelry-rd 阶段 2：珠宝系列产品规划、SKU 金字�
 - 石径和坯托复用
 - 两轮修改、银版试戴与国检周期
 - 自戴或送礼具体人群
-3. **人工拍板门禁**：财务表、SKU 矩阵与排期经决策者签字冻结后，方可交接 [03-product-design](../03-product-design/SKILL.md)。
+3. **人工拍板门禁**：财务表、M1–M4 去重货盘、三方合作测算与排期经决策者签字冻结后，按 3.0 顺序移交 [05-collection-vi-packaging](../05-collection-vi-packaging/SKILL.md)（`06-包装建议`；旧 2.x 项目先规划后设计仅作只读兼容）。
 
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_weight_bom.py --input bom-budget.json` 与 `python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 02`

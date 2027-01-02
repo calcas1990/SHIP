@@ -5,7 +5,7 @@ description: "SHIP jewelry-rd 阶段 3：珠宝系列视觉哲学、母形 DNA �
 
 # 03 · 珠宝产品设计（Product Design）
 
-本技能归属 [jewelry-rd 领域包](../../README.md)，承接阶段 2 冻结的 SKU 与克重预算，提交总控冻结 [COLLECTION_BRIEF.md](../../templates/COLLECTION_BRIEF.md) 的 §5 及单款工程三视图规格。
+本技能归属 [jewelry-rd 领域包](../../README.md)。按 3.0 默认顺序（先 `04-产品设计` 后 `05-产品规划`），承接 `02-市场调研` 与 `03-研发方向` 冻结的定位与母题方向，确立系列基本型、产品家族与工程三视图规格，并提交总控冻结 [COLLECTION_BRIEF.md](../../templates/COLLECTION_BRIEF.md) 对应章节（旧 2.x 项目先规划后设计仅作只读兼容）。
 
 ## 触发边界与防误触发隔离
 - **正向触发**：系列设计哲学宣言、几何/自然母形提炼与款式族谱、主副石切工与镶嵌工艺选型（爪/包/微钉/卡镶/轨道）、佩戴人体工学与毫米级三视图标注、金属表面工艺分区。
@@ -18,7 +18,7 @@ description: "SHIP jewelry-rd 阶段 3：珠宝系列视觉哲学、母形 DNA �
 2. **基础几何拆解**：将每款首饰拆解为 2–3 个清晰可控的几何部件（如戒臂 + 花头底托 + 镶爪），便于阶段 4 Blender 参数化建模与工厂精修。
 3. **宝石物理属性与镶嵌结构匹配**：核查 [jewelry-materials.json](../../references/jewelry-materials.json) 中每种主副石的莫氏硬度、折射率与耐热性，逐一锁定镶嵌方式、镶口结构与安装工序（蜡镶 vs 铸后冷镶）。
 4. 3A 先锁标杆有无、正面收边、背面虚实与石数，签系列固定特征与变化规则。优先获准标杆，逐款签高清正交母图，禁简笔画或线框替代。另列母题、比例量点、阵图及查重截图。
-5. 3B 在同款签版3A叠正侧俯及关键剖视尺寸至0.05mm，列工艺分区、倒角、印记区和打样清单并签。§4差额交总控重开02复算。
+5. 3B 在同款签版3A叠正侧俯及关键剖视尺寸至0.05mm，列工艺分区、倒角、印记区和打样清单并签。克重或配石偏离目标上限时同步回传 `05-产品规划`（[02-product-planning](../02-product-planning/SKILL.md)）复算。
 
 ## 珠宝硬门禁（一票否决项，对照 [engineering-gates.json](../../references/engineering-gates.json)）
 1. **莫氏硬度红线**：戒指、手链等高磕碰品类若采用莫氏硬度 `< 7.0` 宝石（珍珠、欧泊、绿松石、坦桑石、琥珀/珊瑚）或高脆性多裂隙祖母绿，**严禁露边高爪暴露镶**，必须改包镶/护边半包或转低磕碰品类（耳饰/吊坠）。
@@ -29,7 +29,7 @@ description: "SHIP jewelry-rd 阶段 3：珠宝系列视觉哲学、母形 DNA �
    - 耳饰：日常款单只总重 `<= 4.50g`（超 `6g` 须配大飞碟耳堵或改耳夹），耳针 `Ø0.75–0.85mm`、有效长 `9.5–11.0mm`；
    - 全品类：所有贴肤与镂空尖角倒圆角 `>= 0.20mm`，零割肤勾衣锐边。
 4. **外观维权复筛**：逐款对照阶段 1 外观禁区清单，与知名维权经典造型高度撞脸直接否决重绘。
-5. **人工拍板门禁**：设计稿与工程三视图规格经决策者确认后，移交 [04-3d-prototyping](../04-3d-prototyping/SKILL.md)。
+5. **人工拍板门禁**：设计稿、商标/外观专利排雷与工程三视图规格经决策者确认后，移交 [04-3d-prototyping](../04-3d-prototyping/SKILL.md) 完成三维模型、工程结构图、六面白底图与理论克重，再进入 [02-product-planning](../02-product-planning/SKILL.md)（`05-产品规划`）。
 
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 03 [--tech-pack FACTORY_TECH_PACK.json]`（起版单须填结构化 `productCategory`/`wearClass`/`settingMethod`/`settingStageCode`/`filletRadiusMm` 与爪径）；若改稿致预估克重或配石颗数偏离阶段 2 基线，立即运行 `python3 -B scripts/jewelry_weight_bom.py --delta-check ...` 复核（变动超 `±10%` 须重算毛利与建议零售价并重签）。

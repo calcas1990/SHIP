@@ -1,5 +1,6 @@
 {
   "schemaVersion": "1.0.0",
+  "layoutVersion": "3.0",
   "docType": "jewelry-factory-tech-pack",
   "collectionId": "COL-2026-01",
   "skuCode": "SKU-RG-001",
@@ -98,16 +99,17 @@
     "weightBudgetPass": false
   },
   "attachments": {
-    "referenceMesh": "04-3d-cad/SKU-RG-001/stl/SKU-RG-001_ref_mm.stl",
-    "blenderSource": "04-3d-cad/SKU-RG-001/blend/SKU-RG-001_v03_audited.blend",
-    "blenderRenderSource": "04-3d-cad/SKU-RG-001/blend/SKU-RG-001_v04_render.blend",
+    "renderScope": "orthographic",
+    "referenceMesh": "04-产品设计/最终结果/01-SKU-RG-001-款式名/02-三维模型/毫米工程模型.stl",
+    "blenderSource": "04-产品设计/最终结果/01-SKU-RG-001-款式名/02-三维模型/最终可编辑模型.blend",
+    "engineeringDrawingDir": "04-产品设计/最终结果/01-SKU-RG-001-款式名/03-工程结构图/",
     "renders": [
-      "04-3d-cad/SKU-RG-001/studio_renders/01_hero_3q.png",
-      "04-3d-cad/SKU-RG-001/studio_renders/02_front_ortho.png",
-      "04-3d-cad/SKU-RG-001/studio_renders/03_side_profile.png",
-      "04-3d-cad/SKU-RG-001/studio_renders/04_top_down.png",
-      "04-3d-cad/SKU-RG-001/studio_renders/05_bottom_gallery.png",
-      "04-3d-cad/SKU-RG-001/studio_renders/06_macro_setting.png"
+      "04-产品设计/最终结果/01-SKU-RG-001-款式名/04-六面白底图/01-正面.png",
+      "04-产品设计/最终结果/01-SKU-RG-001-款式名/04-六面白底图/02-背面.png",
+      "04-产品设计/最终结果/01-SKU-RG-001-款式名/04-六面白底图/03-左侧面.png",
+      "04-产品设计/最终结果/01-SKU-RG-001-款式名/04-六面白底图/04-右侧面.png",
+      "04-产品设计/最终结果/01-SKU-RG-001-款式名/04-六面白底图/05-顶面.png",
+      "04-产品设计/最终结果/01-SKU-RG-001-款式名/04-六面白底图/06-底面.png"
     ]
   }
 }

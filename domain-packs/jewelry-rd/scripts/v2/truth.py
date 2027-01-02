@@ -327,10 +327,11 @@ def audit(doc,old,vault,pin,delivery=False,compat_legacy_roles=False,profile=Non
             sound=spec["sound"]
             need(sound in inputs,"成片缺同版音单")
             order_sheet=parse(read(root/sound))
-            if order_sheet.get("audioMode")=="pure-instrumental":
+            if order_sheet.get("legacyAudioCompat") is not True:
                 need(order_sheet.get("voice",False) is False and "voice" not in order_sheet.get("stems",{})
-                     and "foley" not in order_sheet.get("stems",{}) and set(order_sheet.get("stems",{}))=={"bgm"},
-                     "新规范展示片仅允许纯音乐，禁止人声、旁白与拟音")
+                     and "foley" not in order_sheet.get("stems",{}) and set(order_sheet.get("stems",{}))=={"bgm"}
+                     and not order_sheet.get("cues"),
+                     "新规范展示片仅允许纯音乐，禁止人声、旁白与拟音（旧项目兼容须显式设 legacyAudioCompat=true）")
             for stem in order_sheet["stems"].values():
                 for obj in (stem,stem["license"]):
                     need(inputs.get(obj["path"])==obj["sha256"],"分轨或授权未锁入真源")
@@ -496,14 +497,3 @@ def commit(doc,project,vault,pin,delivery=False,compat_legacy_roles=False,profil
         return result
     finally:
         os.close(fd)
-
-
-def reconcile_cooperation_facts(cooperation_spec, audience="internal"):
-    """真源侧调用统一三方结算引擎复算并按受众过滤披露，禁止重复维护第二套计算公式。"""
-    from .cooperation import compute_three_party_economics, filter_disclosure
-    calc = compute_three_party_economics(cooperation_spec)
-    return filter_disclosure(
-        calc,
-        audience,
-        bilateral_disclosure=cooperation_spec.get("bilateralDisclosure"),
-    )

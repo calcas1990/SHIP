@@ -239,8 +239,14 @@ def contract(root,book,order=(),revoked=(),draft=False,audience=None):
                         ctx=dict(tenantId=m["tenantId"],projectId=m["projectId"],object=sku,rev=m["revision"])
                         purpose="display" if kind in ("prop","vi") else a.get("sceneType","scene")
                         need(purpose in ("wearing","display","scene"),"未知场景")
-                        fusion(root,ctx,a["fusion"],raw,purpose)
-                        paths.extend(member(root,a["fusion"][k]["path"]) for k in ("model","anchor","plate"))
+                        f_rec = a.get("commercialVisual") or a["fusion"]
+                        f_res = fusion(root,ctx,f_rec,raw,purpose)
+                        if f_res.get("requires3dAnchor", True):
+                            paths.extend(member(root,f_rec[k]["path"]) for k in ("model","anchor","plate"))
+                        else:
+                            ref_p = f_rec.get("referenceImage") or (f_rec.get("reference") or {}).get("path")
+                            if isinstance(ref_p, str) and ref_p.strip():
+                                paths.append(member(root, ref_p))
                     stats=measure(raw,limits)
                     feature=required(a["feature"],"landmark sourceBox targetBox")
                     need(feature["sourceBox"][2:]==feature["targetBox"][2:],"锁定图层被拉伸")

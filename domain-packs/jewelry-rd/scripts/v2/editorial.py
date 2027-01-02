@@ -871,7 +871,7 @@ def bw_minimal_theme():
 
 def select_bw_master(slide: dict) -> str:
     """按页面内容自动选择纯白瑞士极简画册母版。"""
-    lt = str(slide.get("bwMaster") or slide.get("layoutType") or "").strip()
+    lt = str(slide.get("bwMaster") or slide.get("layoutType") or slide.get("master") or "").strip()
     if lt in BW_MASTERS:
         return lt
     if lt in ("cover", "text_cover", "title"):
@@ -942,7 +942,20 @@ def resolve_bw_overflow(slide: dict, *, trim_table: bool = False) -> tuple[dict,
             else:
                 out["overflowSplitAdvisory"] = True
                 actions.append(f"table_rows_exceed_recommended_6_actual_{len(rows)}")
-        out["table"] = {"headers": headers, "rows": rows}
+        new_tbl = dict(tbl)
+        new_tbl["headers"] = headers
+        new_tbl["rows"] = rows
+        if isinstance(new_tbl.get("highlightRows"), list):
+            clean_hl: list[int] = []
+            for r_i in new_tbl["highlightRows"]:
+                try:
+                    idx_i = int(r_i)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= idx_i < len(rows) and idx_i not in clean_hl:
+                    clean_hl.append(idx_i)
+            new_tbl["highlightRows"] = clean_hl
+        out["table"] = new_tbl
 
     # 3. 调整图文比例（60%-68% 大图优先区间）
     total_chars = sum(len(b) for b in bullets) + len(str(out.get("title") or ""))

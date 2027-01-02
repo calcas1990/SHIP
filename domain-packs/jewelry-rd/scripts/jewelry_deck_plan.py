@@ -34,6 +34,16 @@ from pathlib import Path
 PACK_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACK_DIR / "scripts"))
 from v2 import backfill
+from v2.chart_png_utils import (
+    chart_allowed,
+    chart_data,
+    chart_json,
+    chart_sources,
+    check_png_palette_indices as _shared_check_png_palette_indices,
+    expand_presets_config,
+    paeth_predictor as _png_paeth_predictor,
+    unfilter_png_scanline as _png_unfilter_scanline,
+)
 PRESETS_PATH = PACK_DIR / "references/ppt-style-presets.json"
 BLUEPRINTS_PATH = PACK_DIR / "references/ppt-deck-blueprints.json"
 BOM_SCRIPT = PACK_DIR / "scripts/jewelry_weight_bom.py"
@@ -117,6 +127,74 @@ MAX_ACTION_TITLE_CJK = 18
 MAX_BULLET_CJK = 25
 
 
+def _scan_v3_project_assets(project_root: Path | str | None) -> dict:
+    """扫描 3.0 项目目录 04-产品设计/最终结果/（系列整体/设计图/工程结构图/六面图）与过程清单，自动回填提案素材。"""
+    if not project_root:
+        return {"skuAssets": {}, "heroImageRefs": [], "engineeringDrawingSkus": [], "designManifest": None}
+    root = Path(project_root).expanduser().resolve()
+    from v2.common import V3_SIX_VIEW_FILES, V3_STAGE_DIRS
+
+    design_stage = root / V3_STAGE_DIRS["04"]
+    final_dir = design_stage / "最终结果"
+    sku_assets: dict[str, dict] = {}
+    hero_refs: list[dict] = []
+    eng_skus: list[str] = []
+
+    def _imgs_in(d: Path) -> list[Path]:
+        if not d.is_dir():
+            return []
+        return [
+            f for f in sorted(d.iterdir())
+            if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in RASTER_IMAGE_EXTS
+        ]
+
+    # 1. 00-系列整体 主图
+    series_dir = final_dir / "00-系列整体"
+    for img in _imgs_in(series_dir)[:2]:
+        hero_refs.append({"path": str(img), "caption": "系列整体主视觉", "subcaption": img.stem, "mode": "cover"})
+
+    # 2. 逐款 01-设计图 / 03-工程结构图 / 04-六面白底图
+    if final_dir.is_dir():
+        for sub in sorted(final_dir.iterdir()):
+            if not sub.is_dir() or sub.name.startswith(".") or sub.name.startswith("00-"):
+                continue
+            m_sku = SKU_CODE_RE.search(sub.name)
+            parts_n = sub.name.split("-")
+            sku_code = m_sku.group(1).rstrip("-_") if m_sku else (parts_n[1] if len(parts_n) >= 3 and parts_n[0].isdigit() else sub.name)
+            design_imgs = _imgs_in(sub / "01-设计图")
+            eng_imgs = _imgs_in(sub / "03-工程结构图")
+            six_dir = sub / "04-六面白底图"
+            six_present = [fn for fn in V3_SIX_VIEW_FILES if (six_dir / fn).is_file()] if six_dir.is_dir() else []
+            sku_assets[sku_code] = {
+                "folder": str(sub.relative_to(root)),
+                "designImages": [str(p) for p in design_imgs],
+                "engineeringDrawings": [str(p) for p in eng_imgs],
+                "sixViewCount": len(six_present),
+                "sixViewsComplete": len(six_present) == len(V3_SIX_VIEW_FILES),
+            }
+            if eng_imgs:
+                eng_skus.append(sku_code)
+            if len(hero_refs) < 3 and design_imgs:
+                hero_refs.append({"path": str(design_imgs[0]), "caption": f"{sku_code} · 产品设计图", "subcaption": "01-设计图", "mode": "cover"})
+            if len(hero_refs) < 3 and eng_imgs:
+                hero_refs.append({"path": str(eng_imgs[0]), "caption": f"{sku_code} · 工程结构图", "subcaption": "03-工程结构图", "mode": "contain"})
+
+    manifest_p = design_stage / "过程" / "design-exploration-manifest.json"
+    design_manifest = None
+    if manifest_p.is_file():
+        try:
+            design_manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            design_manifest = None
+
+    return {
+        "skuAssets": sku_assets,
+        "heroImageRefs": hero_refs[:3],
+        "engineeringDrawingSkus": eng_skus,
+        "designManifest": design_manifest,
+    }
+
+
 def build_v3_proposal_plan(
     series_name: str,
     skus: list[dict],
@@ -129,8 +207,12 @@ def build_v3_proposal_plan(
     separate_stage_decks: bool = False,
     slides_override: list[dict] | None = None,
     bilateral_disclosure: dict | None = None,
+    include_section_dividers: bool = False,
+    project_root: Path | str | None = None,
+    kpis: list[dict] | None = None,
+    marketing_timeline: list[str] | None = None,
 ) -> dict:
-    """生成新规范（3.0）黑白极简 PPT 规划（统一受众过滤、单源合作/渠道复算与 7 类母版）：
+    """生成新规范（3.0）纯白瑞士极简高奢画册 PPT 规划（统一受众过滤、SSOT 规划快照、画册母版节奏调度与项目目录自动收口）：
     - scope='full'（默认）：完整项目输出 1 份七章精简领导提案（8–12 页）及同源 PDF；
     - scope='stage'：仅输出指定阶段独立 PPTX（支持 separate_stage_decks=True 各出独立册），不强制七章、不反向触发其他阶段；
     - scope='cooperation'：仅输出合作报价/洽谈页（按 audience=internal/factory/channel/executor 重组字段）。
@@ -142,6 +224,7 @@ def build_v3_proposal_plan(
         normalize_audience,
     )
     from v2.editorial import bw_minimal_theme, resolve_bw_overflow, select_bw_master
+    from v2.planning_ssot import normalize_planning_snapshot
 
     eff_audience = normalize_audience(audience)
     theme = bw_minimal_theme()
@@ -155,10 +238,30 @@ def build_v3_proposal_plan(
         "layoutStyle": {"presentation": "swiss", "bwMinimal": True, "imageBorderOnLight": False},
     }
 
-    # 单一真源复算合作数据（若传入原始 settlement/ourSide/factorySide/channelSide）
+    # 自动扫描项目目录（04 设计/结构/六面图 + 05 过程货盘 SSOT）
+    scanned_assets = _scan_v3_project_assets(project_root)
+    ssot_snap = normalize_planning_snapshot(
+        {
+            "seriesName": series_name,
+            "skus": skus,
+            "channelPlan": channel_plan,
+            "cooperation": cooperation,
+        },
+        project_root=Path(project_root) if project_root else None,
+    )
+    eff_skus = list(skus or [])
+    if not eff_skus and ssot_snap["skus"]:
+        eff_skus = ssot_snap["skus"]
+
+    # 单一真源复算合作数据（若传入原始未计算输入而非已算结果）
     coop_calc = None
     if isinstance(cooperation, dict) and cooperation:
-        if any(k in cooperation for k in ("settlement", "ourSide", "factorySide", "channelSide", "reverseQuote")):
+        already_computed = bool(
+            cooperation.get("calculationOrder")
+            or cooperation.get("feeEvidence")
+            or cooperation.get("feasibilityAssessment")
+        )
+        if not already_computed and any(k in cooperation for k in ("settlement", "ourSide", "factorySide", "channelSide", "reverseQuote")):
             coop_calc = compute_three_party_economics(cooperation)
         else:
             coop_calc = dict(cooperation)
@@ -177,14 +280,10 @@ def build_v3_proposal_plan(
         _jsonable(
             filter_disclosure(
                 {
+                    **(coop_calc or {}),
                     "seriesName": series_name,
                     "scope": scope,
                     "audience": eff_audience,
-                    "pieceSettlement": (coop_calc or {}).get("settlement"),
-                    "factoryEconomics": (coop_calc or {}).get("factorySide"),
-                    "channelEconomics": (coop_calc or {}).get("channelSide"),
-                    "ourSide": (coop_calc or {}).get("ourSide"),
-                    "reverseQuote": (coop_calc or {}).get("reverseQuote"),
                     "settlementTerms": (cooperation or {}).get("settlementTerms"),
                     "servicePackage": (cooperation or {}).get("servicePackage"),
                     "pendingTerms": (cooperation or {}).get("pendingTerms"),
@@ -196,6 +295,98 @@ def build_v3_proposal_plan(
         if coop_calc
         else None
     )
+
+    def _collect_sku_image_refs() -> list[dict]:
+        refs: list[dict] = list(scanned_assets["heroImageRefs"])
+        for s in eff_skus:
+            if not isinstance(s, dict):
+                continue
+            for img_k, cap_suffix in (("imagePath", "产品效果图"), ("designImage", "设计图"), ("engineeringDrawing", "工程结构图")):
+                p_val = str(s.get(img_k) or "").strip()
+                if p_val and len(refs) < 3 and not any(r.get("path") == p_val for r in refs):
+                    code = str(s.get("sku") or s.get("id") or "").strip()
+                    refs.append({
+                        "path": p_val,
+                        "caption": f"{code} · {cap_suffix}" if code else cap_suffix,
+                        "subcaption": str(s.get("name") or ""),
+                        "mode": "contain" if img_k == "engineeringDrawing" else "cover",
+                    })
+            for ref in (s.get("imageRefs") or []):
+                if isinstance(ref, dict) and ref.get("path") and len(refs) < 3:
+                    if not any(r.get("path") == ref["path"] for r in refs):
+                        refs.append(dict(ref))
+        return refs[:3]
+
+    def _build_channel_table() -> dict | None:
+        tiers = ssot_snap["tiers"]
+        if not tiers:
+            return None
+        rows = []
+        for t_code, info in tiers.items():
+            t_skus = info.get("skus") or []
+            rows.append([
+                str(t_code),
+                str(len(t_skus) or info.get("uniqueSkuCount", 0)),
+                str(info.get("initialLaunchUnits", 0)),
+                str(info.get("appointmentCount", 0)),
+                str(info.get("netProductionUnits", 0)),
+            ])
+        shared_n = len(ssot_snap["sharedSkus"])
+        excl_n = len(ssot_snap["exclusiveSkus"])
+        total_init = sum(int(float(info.get("initialLaunchUnits") or 0)) for info in tiers.values())
+        total_appt = sum(int(info.get("appointmentCount") or 0) for info in tiers.values())
+        total_net = sum(int(float(info.get("netProductionUnits") or 0)) for info in tiers.values())
+        rows.append([
+            "合计（去重）",
+            f"唯一{ssot_snap['seriesUniqueSkuCount']}/合{ssot_snap['channelSkuSum']}",
+            str(total_init),
+            str(total_appt),
+            f"{total_net}（共{shared_n}/专{excl_n}）",
+        ])
+        return {
+            "headers": ["渠道层级", "入选款数", "首批件数", "预约款数", "净生产/分布"],
+            "rows": rows,
+            "highlightRows": [len(rows) - 1],
+        }
+
+    def _build_series_kpis() -> list[dict]:
+        if isinstance(kpis, list) and kpis:
+            return kpis[:3]
+        out_k: list[dict] = []
+        uniq_n = ssot_snap["seriesUniqueSkuCount"] or len(eff_skus)
+        if uniq_n > 0:
+            ch_sum = ssot_snap["channelSkuSum"]
+            sub_txt = f"跨级渠道合计 {ch_sum} 款（共用 {len(ssot_snap['sharedSkus'])} 款）" if ch_sum else "全系列去重唯一款号"
+            out_k.append({"value": f"{uniq_n} 款", "label": "系列规划总款数", "sub": sub_txt})
+        bu = ssot_snap.get("bottomUpSales") or (coop_calc or {}).get("bottomUpSales")
+        if isinstance(bu, dict) and bu.get("consumerRetailSales") is not None:
+            out_k.append({
+                "value": f"{bu['consumerRetailSales']} 件",
+                "label": "底向上预计实销",
+                "sub": f"建议首铺 {bu.get('recommendedStoreAllocation', 0)} 件 · 月均 {bu.get('totalMonthlyConsumerUnits', 0)} 件",
+            })
+        elif ssot_snap["tiers"]:
+            tot_init = sum(int(float(info.get("initialLaunchUnits") or 0)) for info in ssot_snap["tiers"].values())
+            out_k.append({
+                "value": f"{tot_init} 件",
+                "label": "M1–M4 首铺件数",
+                "sub": f"覆盖 {len(ssot_snap['tiers'])} 个渠道层级",
+            })
+        prices = []
+        for s in ssot_snap["skus"]:
+            rp = s.get("retailPrice")
+            if rp not in ("", None):
+                try:
+                    prices.append(float(rp))
+                except (TypeError, ValueError):
+                    pass
+        if prices:
+            lo_p, hi_p = min(prices), max(prices)
+            p_val = f"¥{int(round(lo_p)):,}" if abs(lo_p - hi_p) < 1 else f"¥{int(round(lo_p)):,}–{int(round(hi_p)):,}"
+            out_k.append({"value": p_val, "label": "核心零售价带", "sub": "按 SSOT 规划价格带汇总"})
+        elif len(out_k) < 3:
+            out_k.append({"value": "7 章", "label": "全链路研发闭环", "sub": "先 04 产品设计后 05 产品规划"})
+        return out_k[:3]
 
     def _finalize_slides(raw_slides: list[dict]) -> list[dict]:
         finalized = []
@@ -209,14 +400,13 @@ def build_v3_proposal_plan(
             sl, overflow_actions = resolve_bw_overflow(sl)
             if overflow_actions:
                 sl["overflowActions"] = overflow_actions
-            sl.setdefault("footer", f"{series_name} · {idx:02d}")
+            sl.setdefault("footer", series_name)
             finalized.append(sl)
         return finalized
 
-    def _build_cooperation_slide(slide_no: int, chapter_code: str = "07") -> dict:
+    def _build_cooperation_slide(slide_no: int, chapter_code: str = "05") -> dict:
         st = (coop_disclosed or {}).get("pieceSettlement") or {}
         our = (coop_disclosed or {}).get("ourSide") or {}
-        fac = (coop_disclosed or {}).get("factoryEconomics") or {}
         ch = (coop_disclosed or {}).get("channelEconomics") or {}
         bilateral = (coop_disclosed or {}).get("bilateralDisclosure") or {}
 
@@ -240,11 +430,15 @@ def build_v3_proposal_plan(
                     str(p.get("cumulativeBillableUnits", 0)),
                     f"{p.get('periodFeeDelta', 0)} 元",
                 ])
-            tbl = {"headers": ["周期", "售出", "退货", "累计计费件", "本期变动"], "rows": rows} if rows else None
+            tbl = (
+                {"headers": ["周期", "售出", "退货", "累计计费件", "本期变动"], "rows": rows, "highlightRows": [len(rows) - 1]}
+                if rows
+                else None
+            )
             return {
                 "slideNo": slide_no,
                 "chapterCode": chapter_code,
-                "bwMaster": "cooperation_proposal",
+                "bwMaster": "cooperation_proposal" if tbl else "decision_page",
                 "title": "三方合作与工厂结算建议",
                 "bullets": bullets,
                 **({"table": tbl} if tbl else {}),
@@ -265,11 +459,15 @@ def build_v3_proposal_plan(
                 rows.append(["渠道毛利", f"{ch.get('grossProfit', 0)} 元"])
                 rows.append(["渠道项目贡献", f"{ch.get('projectContribution', 0)} 元"])
                 rows.append(["渠道资金占用", f"{ch.get('channelCapitalOutlay', 0)} 元"])
-            tbl = {"headers": ["渠道经营指标", "测算值"], "rows": rows} if rows else None
+            tbl = (
+                {"headers": ["渠道经营指标", "测算值"], "rows": rows, "highlightRows": [2] if len(rows) > 2 else [0]}
+                if rows
+                else None
+            )
             return {
                 "slideNo": slide_no,
                 "chapterCode": chapter_code,
-                "bwMaster": "cooperation_proposal",
+                "bwMaster": "cooperation_proposal" if tbl else "decision_page",
                 "title": "渠道选品支持与合作方案",
                 "bullets": bullets,
                 **({"table": tbl} if tbl else {}),
@@ -297,7 +495,7 @@ def build_v3_proposal_plan(
             "bwMaster": "cooperation_proposal",
             "title": "合作模式、回收门槛与保守情景",
             "bullets": bullets,
-            "table": {"headers": ["内部经营指标", "测算结果"], "rows": rows},
+            "table": {"headers": ["内部经营指标", "测算结果"], "rows": rows, "highlightRows": [3]},
             "notesSummary": "内部决策版：含三方投入回收、回本件数与不含渠道费保守情景。",
         }
 
@@ -319,6 +517,7 @@ def build_v3_proposal_plan(
             "proposalPptx": f"08-整体提案/最终结果/{series_name}-{eff_audience}.pptx",
             "proposalPdf": f"08-整体提案/最终结果/{series_name}-{eff_audience}.pdf" if scope == "full" else None,
             "chapters": [],
+            "planningSourceHash": ssot_snap["sourceHash"],
             "cooperationSummary": coop_disclosed,
             "slideCount": len(final_slides),
             "slides": final_slides,
@@ -353,11 +552,16 @@ def build_v3_proposal_plan(
             "proposalPptx": f"05-产品规划/最终结果/{series_name}-合作方案-{eff_audience}.pptx",
             "proposalPdf": None,
             "chapters": [],
+            "planningSourceHash": ssot_snap["sourceHash"],
             "cooperationSummary": coop_disclosed,
             "slideCount": len(final_slides),
             "slides": final_slides,
             "style": style_obj,
         }
+
+    sku_img_refs = _collect_sku_image_refs()
+    ch_table = _build_channel_table()
+    series_kpis = _build_series_kpis()
 
     if scope == "stage":
         req_stages = [str(s).strip().zfill(2) for s in (stages or []) if str(s).strip()]
@@ -372,7 +576,7 @@ def build_v3_proposal_plan(
             sub_decks = [
                 build_v3_proposal_plan(
                     series_name,
-                    skus,
+                    eff_skus,
                     channel_plan=channel_plan,
                     representative_skus=representative_skus,
                     scope="stage",
@@ -381,6 +585,10 @@ def build_v3_proposal_plan(
                     cooperation=cooperation if st_code == "05" else None,
                     separate_stage_decks=False,
                     bilateral_disclosure=bilateral_disclosure,
+                    include_section_dividers=include_section_dividers,
+                    project_root=project_root,
+                    kpis=kpis,
+                    marketing_timeline=marketing_timeline,
                 )
                 for st_code in req_stages
             ]
@@ -396,6 +604,7 @@ def build_v3_proposal_plan(
                 "modelingTriggered": "04" in req_stages,
                 "videoTriggered": "07" in req_stages,
                 "seriesName": series_name,
+                "planningSourceHash": ssot_snap["sourceHash"],
                 "decks": sub_decks,
                 "style": style_obj,
             }
@@ -421,6 +630,14 @@ def build_v3_proposal_plan(
                 "bullets": [],
             })
         for ch in chapters:
+            if include_section_dividers and len(req_stages) > 1:
+                slides.append({
+                    "chapterCode": ch["code"],
+                    "bwMaster": "section_divider",
+                    "title": ch["title"],
+                    "titleEn": f"STAGE {ch['code']}",
+                    "bullets": [],
+                })
             st_bp = bp_data.get(ch["code"])
             st_slides = (st_bp or {}).get("slides") or []
             if st_slides:
@@ -435,14 +652,10 @@ def build_v3_proposal_plan(
                     }
                     if tpl.get("subtitle"):
                         sl_item["subtitle"] = str(tpl["subtitle"]).replace("{seriesName}", series_name)
-                    if ch["code"] == "05" and "分级渠道布局" in sl_item["title"] and channel_plan and isinstance(channel_plan.get("tiers"), dict):
-                        sl_item["table"] = {
-                            "headers": ["渠道层级", "入选款数", "首批件数", "净生产需求"],
-                            "rows": [
-                                [t, str(len(info.get("skus") or [])), str(info.get("initialLaunchUnits", 0)), str(info.get("netProductionUnits", 0))]
-                                for t, info in channel_plan["tiers"].items()
-                            ],
-                        }
+                    if ch["code"] == "04" and sl_item["bwMaster"] in ("series_selection", "single_hero") and sku_img_refs:
+                        sl_item["imageRefs"] = sku_img_refs if sl_item["bwMaster"] == "series_selection" else sku_img_refs[:1]
+                    if ch["code"] == "05" and "分级渠道布局" in sl_item["title"] and ch_table:
+                        sl_item["table"] = ch_table
                     if ch["code"] == "05" and sl_item["bwMaster"] == "cooperation_proposal" and coop_disclosed:
                         sl_item = _build_cooperation_slide(len(slides) + 1, "05")
                     slides.append(sl_item)
@@ -470,23 +683,33 @@ def build_v3_proposal_plan(
             "proposalPptx": stage_pptx,
             "proposalPdf": None,
             "chapters": chapters,
+            "planningSourceHash": ssot_snap["sourceHash"],
+            "scannedProjectAssets": scanned_assets["skuAssets"] if project_root else None,
             "cooperationSummary": coop_disclosed,
             "slideCount": len(final_slides),
             "slides": final_slides,
             "style": style_obj,
         }
 
-    delivery = build_v3_delivery_plan(series_name, skus, scope="full")
+    delivery = build_v3_delivery_plan(series_name, eff_skus, scope="full")
     sku_codes = [e["sku"] for e in delivery["skuDeliverables"]]
     if representative_skus is not None:
         rep_skus = [s for s in representative_skus if s in sku_codes]
+    elif scanned_assets["engineeringDrawingSkus"]:
+        rep_skus = [s for s in scanned_assets["engineeringDrawingSkus"] if s in sku_codes][:2] or sku_codes[:1]
     else:
         hero_skus = [
             str(s.get("sku") or s.get("id") or "").strip()
-            for s in (skus or [])
+            for s in eff_skus
             if str(s.get("role") or s.get("operatingRole") or "").strip() == "主推款"
         ]
         rep_skus = [s for s in hero_skus if s in sku_codes][:2] or sku_codes[:1]
+
+    section_divider_en = {
+        "04": "Design & 3D",
+        "05": "Product Planning",
+        "07": "Marketing",
+    }
     chapters = []
     slides = [
         {
@@ -499,33 +722,62 @@ def build_v3_proposal_plan(
         }
     ]
     for ch in delivery["chapters"]:
+        if include_section_dividers and ch["code"] in section_divider_en:
+            slides.append({
+                "chapterCode": ch["code"],
+                "bwMaster": "section_divider",
+                "title": ch["title"],
+                "titleEn": section_divider_en[ch["code"]],
+                "bullets": [],
+            })
         item = dict(ch)
         bullets = [f"明细留存：{ch['stageDir']}/最终结果/"]
         tbl = None
         master_hint = None
-        if ch["code"] == "04":
+        extra_fields: dict = {}
+
+        if ch["code"] == "01" and series_kpis:
+            master_hint = "kpi_metrics"
+            extra_fields["kpis"] = series_kpis
+            extra_fields["subtitle"] = f"研发目标与核心指标基线 · 明细见 {ch['stageDir']}/最终结果/"
+        elif ch["code"] == "04":
             item["focus"] = ["系列全貌", "主推款", "设计亮点", "代表性结构图"]
             item["representativeDrawingSkus"] = rep_skus
             item["engineeringDrawingSkus"] = rep_skus
             item["engineeringDrawingDirs"] = {e["sku"]: e["engineeringDrawingDir"] for e in delivery["skuDeliverables"]}
             item["sixViewCount"] = delivery["counts"]["sixViewWhiteRenders"]
-            master_hint = "series_selection"
+            if scanned_assets["skuAssets"]:
+                item["scannedAssetStatus"] = scanned_assets["skuAssets"]
             bullets.append(f"代表性结构图：{', '.join(rep_skus)}")
-        if ch["code"] == "05" and channel_plan:
-            item["seriesUniqueSkuCount"] = channel_plan.get("seriesUniqueSkuCount", len(sku_codes))
-            item["channelSkuSum"] = channel_plan.get("channelSkuSum", len(sku_codes))
+            if len(sku_img_refs) >= 2:
+                master_hint = "series_selection"
+                extra_fields["imageRefs"] = sku_img_refs
+                extra_fields["subtitle"] = f"系列全貌与代表性结构图（{', '.join(rep_skus)}）"
+            elif len(sku_img_refs) == 1:
+                master_hint = "single_hero"
+                extra_fields["imageRefs"] = sku_img_refs
+            else:
+                master_hint = "decision_page"
+        elif ch["code"] == "05":
+            item["seriesUniqueSkuCount"] = ssot_snap["seriesUniqueSkuCount"] or len(sku_codes)
+            item["channelSkuSum"] = ssot_snap["channelSkuSum"] or len(sku_codes)
+            item["sharedSkus"] = ssot_snap["sharedSkus"]
+            item["exclusiveSkus"] = ssot_snap["exclusiveSkus"]
             bullets.append(f"唯一款数 {item['seriesUniqueSkuCount']} / 渠道款数合计 {item['channelSkuSum']}")
-            if isinstance(channel_plan.get("tiers"), dict) and channel_plan["tiers"]:
+            if ch_table:
                 master_hint = "channel_economics"
-                tbl = {
-                    "headers": ["渠道层级", "入选款数", "首批件数", "净生产需求"],
-                    "rows": [
-                        [t, str(len(info.get("skus") or [])), str(info.get("initialLaunchUnits", 0)), str(info.get("netProductionUnits", 0))]
-                        for t, info in channel_plan["tiers"].items()
-                    ],
-                }
-        if ch["code"] == "07":
+                tbl = ch_table
+        elif ch["code"] == "07":
             item["marketingOutputs"] = delivery["marketingOutputs"]
+            master_hint = "timeline"
+            extra_fields["milestones"] = list(marketing_timeline) if marketing_timeline else [
+                "发布｜核心母形主视觉与首铺造势",
+                "推广｜15–20s 4K 纯音乐展示片与新媒体扩散",
+                "销售｜M1–M4 终端陈列试戴与预约转化",
+                "复购｜年度限量衍生与会员回访",
+            ]
+            extra_fields["subtitle"] = "长期主线、四阶段节奏与 5 项监测指标"
+
         chapters.append(item)
         sl_obj = {
             "chapterCode": ch["code"],
@@ -533,6 +785,7 @@ def build_v3_proposal_plan(
             "bullets": bullets,
             **({"bwMaster": master_hint} if master_hint else {}),
             **({"table": tbl} if tbl else {}),
+            **extra_fields,
         }
         slides.append(sl_obj)
     if coop_disclosed:
@@ -551,6 +804,7 @@ def build_v3_proposal_plan(
         "scope": "full",
         "stages": [c["code"] for c in chapters],
         "audience": eff_audience,
+        "includeSectionDividers": bool(include_section_dividers),
         "requireSameSourcePdf": True,
         "fullProposalTriggered": True,
         "suggestedSlideRange": [8, 12],
@@ -567,6 +821,8 @@ def build_v3_proposal_plan(
         "chapter05RepresentativeDrawingSkus": rep_skus,
         "chapter05DrawingSkus": rep_skus,
         "requiredFolderDrawingSkus": sku_codes,
+        "planningSourceHash": ssot_snap["sourceHash"],
+        "scannedProjectAssets": scanned_assets["skuAssets"] if project_root else None,
         "cooperationSummary": coop_disclosed,
         "counts": delivery["counts"],
         "slideCount": len(final_slides),
@@ -576,7 +832,7 @@ def build_v3_proposal_plan(
 
 
 def load_presets() -> dict:
-    return json.loads(PRESETS_PATH.read_text(encoding="utf-8"))
+    return expand_presets_config(json.loads(PRESETS_PATH.read_text(encoding="utf-8")))
 
 
 def load_blueprints() -> dict:
@@ -1020,86 +1276,8 @@ _PNG_ADAM7_PASSES: tuple[tuple[int, int, int, int], ...] = (
 )
 
 
-def _png_paeth_predictor(a: int, b: int, c: int) -> int:
-    p = a + b - c
-    pa = abs(p - a)
-    pb = abs(p - b)
-    pc = abs(p - c)
-    if pa <= pb and pa <= pc:
-        return a
-    if pb <= pc:
-        return b
-    return c
-
-
-def _png_unfilter_scanline(raw_row: bytearray, prev_row: bytearray, filter_bpp: int) -> bytearray | None:
-    ftype = raw_row[0]
-    cur = bytearray(raw_row[1:])
-    stride = len(cur)
-    if ftype == 0:
-        return cur
-    if ftype == 1:
-        for i in range(filter_bpp, stride):
-            cur[i] = (cur[i] + cur[i - filter_bpp]) & 0xFF
-        return cur
-    if ftype == 2:
-        for i in range(stride):
-            cur[i] = (cur[i] + prev_row[i]) & 0xFF
-        return cur
-    if ftype == 3:
-        for i in range(stride):
-            left = cur[i - filter_bpp] if i >= filter_bpp else 0
-            cur[i] = (cur[i] + ((left + prev_row[i]) >> 1)) & 0xFF
-        return cur
-    if ftype == 4:
-        for i in range(stride):
-            left = cur[i - filter_bpp] if i >= filter_bpp else 0
-            up = prev_row[i]
-            ul = prev_row[i - filter_bpp] if i >= filter_bpp else 0
-            cur[i] = (cur[i] + _png_paeth_predictor(left, up, ul)) & 0xFF
-        return cur
-    return None
-
-
 def _png_check_palette_indices(row: bytearray, width: int, bit_depth: int, plte_entries: int) -> bool:
-    if bit_depth == 8:
-        for i in range(width):
-            if row[i] >= plte_entries:
-                return False
-        return True
-    if bit_depth == 4:
-        px = 0
-        for b in row:
-            if px < width:
-                if ((b >> 4) & 0x0F) >= plte_entries:
-                    return False
-                px += 1
-            if px < width:
-                if (b & 0x0F) >= plte_entries:
-                    return False
-                px += 1
-        return True
-    if bit_depth == 2:
-        px = 0
-        for b in row:
-            for shift in (6, 4, 2, 0):
-                if px >= width:
-                    return True
-                if ((b >> shift) & 0x03) >= plte_entries:
-                    return False
-                px += 1
-        return True
-    if bit_depth == 1:
-        px = 0
-        for b in row:
-            for shift in (7, 6, 5, 4, 3, 2, 1, 0):
-                if px >= width:
-                    return True
-                if ((b >> shift) & 0x01) >= plte_entries:
-                    return False
-                px += 1
-        return True
-    return False
+    return _shared_check_png_palette_indices(row, width, bit_depth, plte_entries)[0]
 
 
 def _decode_png_verified_wh(data: bytes) -> tuple[int, int] | None:
@@ -2931,143 +3109,7 @@ def reconcile_competitors(brief, summary):
     return first or second
 
 
-# Only signed, field-limited extracts are eligible. Never infer numbers from prose.
-def chart_allowed(item, deck, audience):
-    from datetime import date
-    return (item.get("permission") == "extract" and item.get("fields") == ["label","values"]
-            and "chart" in item.get("allowedPurposes", []) and deck in item.get("decks", [])
-            and audience in item.get("audiences", []) and item.get("privateOriginal") is False
-            and item.get("revoked") is False and date.fromisoformat(item["expires"]) >= date.today())
-
-
-def chart_data(data):
-    from datetime import date, timedelta
-    from decimal import Decimal
-    topic,rows = data["topic"],data["rows"]
-    units = {"price":["元"],"weight":["克"],"gold":["元/克"],"cost":["元"],"position":["元","%"]}
-    if set(data)!={"topic","rows","units","basis","asOf"} or not data["basis"] or data["units"]!=units[topic]:
-        return None
-    if date.fromisoformat(data["asOf"])!=date.today():
-        raise ValueError("CHART_STALE")
-    low,high = {"gold":(3,12),"cost":(1,7),"position":(3,8)}.get(topic,(5,7))
-    if not low<=len(rows)<=high:
-        return None
-    labels = [r["label"] for r in rows]
-    if len(set(labels))!=len(rows) or len({r["key"] for r in rows})!=len(rows):
-        raise ValueError("CHART_DUPLICATE")
-    count = len(rows[0]["values"])
-    if count not in {"gold":(1,), "cost":(2,), "position":(2,)}.get(topic,(1,2)):
-        return None
-    numbers = []
-    for r in rows:
-        if (set(r)!=({"key","label","values","total"} if topic=="cost" else {"key","label","values"})
-                or not re.fullmatch(r"[一-鿿A-Za-z0-9][一-鿿A-Za-z0-9-]{0,9}",r["label"])
-                or re.search(r"最[佳好高]|第一|绝对|顶级|唯一|国家级|UNKNOWN|TBD",r["label"],re.I)
-                or not r["key"] or len(r["values"])!=count or not isinstance(r["values"],list)
-                or any(not isinstance(v,str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,2})?",v)
-                       for v in r["values"])):
-            return None
-        vals = list(map(Decimal,r["values"]))
-        if topic=="cost":
-            if sum(vals)!=Decimal(r["total"]):
-                raise ValueError("CHART_COST")
-            if min(vals)<=0 or min(vals)*10<sum(vals):
-                return None
-        elif vals[0]<=0 or (topic=="position" and vals[1]>100) or (topic!="position" and vals!=sorted(vals)):
-            return None
-        numbers.append(vals)
-    if topic=="gold":
-        days = list(map(date.fromisoformat,labels))
-        if days[-1]!=date.today() or any(b-a!=timedelta(days=1) for a,b in zip(days,days[1:])):
-            return None
-    if topic=="position":
-        if any(len(set(axis))<2 for axis in zip(*numbers)):
-            return None
-        for i,(x,y) in enumerate(numbers):
-            if any(abs(x-u)*6<max(v[0] for v in numbers) and abs(y-vv)*8<max(v[1] for v in numbers)
-                   for u,vv in numbers[:i]):
-                return None
-    kind = {"gold":"line","cost":"stack","position":"xy"}.get(topic,
-            "column" if len(rows)<=5 and max(map(len,labels))<=6 else "bar")
-    return dict(data,kind=kind,box=[.75,1.78,11.83,4.78],style="swiss",
-                series={"gold":["金价"],"cost":["成本","毛利额"],"position":labels}.get(topic,
-                        ["下限","上限"] if count==2 else ["实测"]))
-
-
-def chart_json(path):
-    def unique(items):
-        if len(dict(items))!=len(items):
-            raise ValueError("CHART_DUPLICATE")
-        return dict(items)
-    return json.loads(path.read_bytes(),object_pairs_hook=unique)
-
-
-def chart_sources(root, scope, deck):
-    if not any(x.get("purpose")=="chart" and deck in x.get("decks",[]) for x in scope["inputs"]):
-        return []
-    audience, = {x["audience"] for x in scope["deliverables"] if x.get("deck")==deck}
-    found = {}
-    for item in scope["inputs"]:
-        if item.get("purpose")!="chart" or deck not in item.get("decks",[]) or item.get("permission")!="extract":
-            continue
-        if item.get("revision")!=scope["revision"] or not item.get("approvedBy") or not item.get("reviewer"):
-            raise ValueError("CHART_REVISION")
-        parent = item
-        seen = set()
-        while True:
-            path = root/parent["path"]
-            if (not chart_allowed(parent,deck,audience) or parent["sha256"] in seen
-                    or path.resolve()!=path or root not in path.parents or path.stat().st_nlink!=1
-                    or hashlib.sha256(path.read_bytes()).hexdigest()!=parent["sha256"]):
-                raise ValueError("CHART_RIGHTS")
-            seen.add(parent["sha256"])
-            if not parent.get("derived"):
-                break
-            parent, = [x for x in scope["inputs"] if x["sha256"]==parent["parentHash"]]
-        data = chart_json(root/item["path"])
-        topic = data["topic"]
-        stage = "02" if topic=="cost" else "01"
-        if deck not in (stage,"06") or stage not in scope["modules"] or topic in found:
-            raise ValueError("CHART_SCOPE")
-        spec = chart_data(data)
-        if spec:
-            gates = [g for g in scope["gates"] if g["stage"]==stage]
-            if not gates or any(g["status"]!="PASS" or g["revision"]!=scope["revision"]
-                    or g["scopeHash"]!=scope["approval"]["scopeHash"] or g["author"]==g["reviewer"]
-                    or item["sha256"] not in g.get("chartHashes",[]) for g in gates):
-                raise ValueError("CHART_EVIDENCE")
-            if topic=="cost" and [r["key"] for r in spec["rows"]]!=scope["skuIds"]:
-                raise ValueError("CHART_SKU")
-            if topic=="cost":
-                import subprocess,sys
-                from decimal import Decimal
-                base=scope["scenarioSources"]["1"]
-                budget=root/base["path"]
-                if budget.resolve()!=budget or root not in budget.parents or hashlib.sha256(budget.read_bytes()).hexdigest()!=base["sha256"]:
-                    raise ValueError("CHART_BOM_SOURCE")
-                run=subprocess.run([sys.executable,"-B",str(PACK_DIR/"scripts/jewelry_weight_bom.py"),
-                                    "--input",str(budget),"--json"],capture_output=True)
-                bom=json.loads(run.stdout,parse_float=Decimal)
-                if run.returncode or not bom["passed"] or bom["bomSourceSha256"]!=base["sha256"]:
-                    raise ValueError("CHART_BOM")
-                for result,row in zip(bom["results"],spec["rows"],strict=True):
-                    actual=result["bom"]
-                    if (row["key"]!=result["skuCode"] or actual["pricingMode"]!="fixed_price"
-                            or Decimal(row["total"])!=actual["retailPrice"]
-                            or Decimal(row["values"][0])!=actual["bomTotal"]):
-                        raise ValueError("CHART_COST_DRIFT")
-            if topic=="gold" and any(g["quotes"]["raw"]["tradeDate"]!=spec["rows"][-1]["label"]
-                    or g["quotes"]["raw"]["sampledOn"]!=data["asOf"]
-                    or str(g["quotes"]["raw"]["value"])!=spec["rows"][-1]["values"][0] for g in gates):
-                raise ValueError("CHART_QUOTE_DRIFT")
-            if topic in ("price","weight"):
-                for gate in gates:
-                    by_id={c["id"]:c[topic] for c in gate["competitors"]}
-                    if by_id!={r["key"]:r["values"] for r in spec["rows"]}:
-                        raise ValueError("CHART_COMPETITOR")
-            found[topic]=dict(spec,deck=deck,source=item["id"],digest=item["sha256"],audience=audience,
-                              revision=scope["revision"])
-    return [found[k] for k in ("price","weight","cost","gold","position") if k in found]
+# chart_allowed / chart_data / chart_json / chart_sources 已统一收敛至 v2.chart_png_utils 并于顶部重导出。
 
 
 def slot_keys(number, scope, variant):
@@ -4390,9 +4432,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="目标珠宝汇报 PPT 类型（旧 2.x 蓝图模式必填；--v3-proposal 模式无需指定）",
     )
-    parser.add_argument("--v3-proposal", type=Path, default=None, help="新规范 3.0 提案规划输入 JSON（含 seriesName、skus、可选 scope/stages/channelPlan/representativeSkus）")
-    parser.add_argument("--scope", choices=["full", "stage"], default=None, help="3.0 提案范围：full（默认七章+同源PDF）或 stage（仅指定阶段 PPT，不强制七章/PDF）")
+    parser.add_argument("--v3-proposal", type=Path, default=None, help="新规范 3.0 提案规划输入 JSON（含 seriesName、skus、可选 scope/stages/audience/cooperation/channelPlan/representativeSkus）")
+    parser.add_argument("--scope", choices=["full", "stage", "cooperation"], default=None, help="3.0 提案范围：full（默认七章+同源PDF）、stage（仅指定阶段 PPT）或 cooperation（仅合作报价方案）")
     parser.add_argument("--stages", default=None, help="配合 --scope stage 指定阶段编号，逗号分隔如 02,04")
+    parser.add_argument("--audience", default=None, help="3.0 目标受众：internal（内部领导）/ factory（工厂）/ channel（品牌或渠道）/ executor（项目执行人）")
+    parser.add_argument("--project-root", type=Path, default=None, help="可选：3.0 项目根目录（自动扫描 04 设计/结构/六面图 与 05 过程去重货盘回填规划）")
+    parser.add_argument("--separate-stage-decks", action="store_true", help="配合 --scope stage：多阶段各出独立 PPTX 规划")
+    parser.add_argument("--include-section-dividers", action="store_true", help="3.0 提案可选插入黑底右半锚定章节过渡页（section_divider）")
     parser.add_argument("--mode", choices=["draft", "final"], default="draft", help="出片严格档位（默认 draft 标 [UNKNOWN]；final 强制前置冻结、零缺失核心数据与财务对账）")
     parser.add_argument("--prototype-variant", choices=["v1_pre_mold", "v2_sample_return"], default="v1_pre_mold", help="04 产品工程与起版评审形态（V1 起版前评审 / V2 样品回版评审）")
     parser.add_argument("--build-state", choices=["INTERNAL_REVIEW", "FORMAL_PROPOSAL", "FINAL_APPROVED"], default=None, help="可选出片状态标签（内部评审版 / 正式提案版 / 最终批准版）")
@@ -4432,6 +4478,12 @@ def main() -> int:
                 if args.stages
                 else spec.get("stages")
             )
+            eff_audience = args.audience or spec.get("audience") or "internal"
+            eff_sep = bool(args.separate_stage_decks or spec.get("separateStageDecks"))
+            eff_dividers = bool(args.include_section_dividers or spec.get("includeSectionDividers"))
+            eff_proj = args.project_root.expanduser().resolve() if args.project_root else (
+                Path(spec["projectRoot"]).expanduser().resolve() if spec.get("projectRoot") else None
+            )
             v3_plan = build_v3_proposal_plan(
                 spec["seriesName"],
                 spec.get("skus", []),
@@ -4439,6 +4491,15 @@ def main() -> int:
                 representative_skus=spec.get("representativeSkus"),
                 scope=eff_scope,
                 stages=eff_stages,
+                audience=eff_audience,
+                cooperation=spec.get("cooperation"),
+                separate_stage_decks=eff_sep,
+                slides_override=spec.get("slides"),
+                bilateral_disclosure=spec.get("bilateralDisclosure"),
+                include_section_dividers=eff_dividers,
+                project_root=eff_proj,
+                kpis=spec.get("kpis"),
+                marketing_timeline=spec.get("marketingTimeline"),
             )
         except (OSError, ValueError, KeyError) as exc:
             print(f"[BLOCKED] 3.0 提案规划失败：{exc}", file=sys.stderr)
@@ -4452,7 +4513,11 @@ def main() -> int:
         if args.json:
             print(json.dumps(v3_plan, ensure_ascii=False, indent=2))
         else:
-            print(f"[OK] 3.0 提案规划完成：series={v3_plan['seriesName']} | scope={v3_plan['scope']} | chapters={len(v3_plan['chapters'])} | slides={v3_plan['slideCount']}")
+            print(
+                f"[OK] 3.0 提案规划完成：series={v3_plan['seriesName']} | scope={v3_plan['scope']} | "
+                f"audience={v3_plan.get('audience', 'internal')} | chapters={len(v3_plan.get('chapters') or [])} | "
+                f"slides={v3_plan.get('slideCount', len(v3_plan.get('decks') or []))}"
+            )
         return 0
 
     if not args.brief or not args.deck_type:

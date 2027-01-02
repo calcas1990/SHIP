@@ -24,7 +24,7 @@ description: "SHIP jewelry-rd 阶段 5：珠宝系列视觉哲学与 VI 规范�
 2. **防氧化材质红线**：凡含 `Ag925`、`Au750-RG`、`Au585` 等易氧化/易硫化材质（见 [jewelry-materials.json](../../references/jewelry-materials.json)），严禁使用含硫胶水或普通染色绒布，必须配置**无硫防氧化超纤绒内衬 + 独立密封 PE 抗氧化袋**。
 3. **印后工艺可制造红线**：烫金/烫银阳文字高 `>= 2.2mm`、线条粗细 `>= 0.25mm`（防糊版断线），印刷刀版统一留 `3.0mm` 出血。
 4. **国标印记与标签合规（一票否决）**：严格对齐 [standards-registry.json](../../references/standards-registry.json)（现行 GB 11887-2012 含第1号修改单、GB 28480-2012、GB/T 16552-2017；按上市日同步核验 GB 28480-2026 2027-04-01 与 GB 11887-2026 2027-11-01 换版节点，实施前不提前替代），挂牌/合格证必须逐项实填「厂家代号、纯度印记（如 `Au750`/`足金999`/`S925`/`Pt950`）、主石规范名称（培育/合成/处理须明示；素金无石款填 `NOT_APPLICABLE` 或 `无主石/素金`）、执行标准、检验合格」，严禁带「待确认/暂无/TBD」冻结。
-5. **包装成本回算红线**：单套全配包装成本变更交总控重开02复算 `jewelry_weight_bom.py`，占零售价比例 `<= 6%`（或 `COLLECTION_BRIEF.md` 约定上限）且不击穿总毛利底线。
+5. **包装成本回算红线**：单套全配包装成本变更同步回传 `05-产品规划`（[02-product-planning](../02-product-planning/SKILL.md)）复算 `jewelry_weight_bom.py`，占零售价比例 `<= 6%`（或 `COLLECTION_BRIEF.md` 约定上限）且不击穿总毛利底线。
 6. **AI 应用图视觉比例红线**：佩戴、开箱与陈列 AI 应用图实物视觉比例误差须 `<= 25%`（完整 Hard Mask 极性、人体毫米基线与 `jewelry_media_audit.py` 复算见 [high-fidelity-media-lock.md](../../references/high-fidelity-media-lock.md)），超限打回重绘并将旧图移入 `_archive_and_scripts/`。
 
 ## 验证与交接
