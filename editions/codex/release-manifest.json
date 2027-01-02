@@ -458,13 +458,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "cfd7aa4ea05523d8933f13e4b7b5d6e0494ad1dcd495e5709657d6f68fea7b72",
-        "bytes": 3597
+        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
+        "bytes": 4348
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "1cc93202e6e303ed83c735e454b9c6c6512f0c91de01913dc895779698f5a9c5",
-        "bytes": 3536
+        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
+        "bytes": 4033
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F04.md",
@@ -618,8 +618,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
-        "sha256": "9df0a2532431eee8222330353adfa08ee2c11b3b4b4c32154d6d1f154e96ac78",
-        "bytes": 2844
+        "sha256": "0e769ce580e60dcccb106acb788a5047490177473b9f9bebd401224815124367",
+        "bytes": 4439
       },
       {
         "path": "domain-packs/jewelry-rd/references/jewelry-materials.json",
@@ -1048,8 +1048,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/visual.md",
-        "sha256": "48015addbaf79dc15c0144ac782b9e37a022a6a00fb7e542a5a721d4177f0c4d",
-        "bytes": 7085
+        "sha256": "f3e12dd9d79229816824cf07cced67b9bad47abe9cf62cbec1c7849b6f0c9e46",
+        "bytes": 7971
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
@@ -1523,13 +1523,13 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "cfd7aa4ea05523d8933f13e4b7b5d6e0494ad1dcd495e5709657d6f68fea7b72",
-        "bytes": 3597
+        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
+        "bytes": 4348
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "1cc93202e6e303ed83c735e454b9c6c6512f0c91de01913dc895779698f5a9c5",
-        "bytes": 3536
+        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
+        "bytes": 4033
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/cards/F04.md",
@@ -1683,8 +1683,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
-        "sha256": "9df0a2532431eee8222330353adfa08ee2c11b3b4b4c32154d6d1f154e96ac78",
-        "bytes": 2844
+        "sha256": "0e769ce580e60dcccb106acb788a5047490177473b9f9bebd401224815124367",
+        "bytes": 4439
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/jewelry-materials.json",
@@ -2113,8 +2113,8 @@
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/references/v2/visual.md",
-        "sha256": "48015addbaf79dc15c0144ac782b9e37a022a6a00fb7e542a5a721d4177f0c4d",
-        "bytes": 7085
+        "sha256": "f3e12dd9d79229816824cf07cced67b9bad47abe9cf62cbec1c7849b6f0c9e46",
+        "bytes": 7971
       },
       {
         "path": "editions/antigravity/domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
@@ -2693,13 +2693,13 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "cfd7aa4ea05523d8933f13e4b7b5d6e0494ad1dcd495e5709657d6f68fea7b72",
-        "bytes": 3597
+        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
+        "bytes": 4348
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "1cc93202e6e303ed83c735e454b9c6c6512f0c91de01913dc895779698f5a9c5",
-        "bytes": 3536
+        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
+        "bytes": 4033
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/cards/F04.md",
@@ -2853,8 +2853,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
-        "sha256": "9df0a2532431eee8222330353adfa08ee2c11b3b4b4c32154d6d1f154e96ac78",
-        "bytes": 2844
+        "sha256": "0e769ce580e60dcccb106acb788a5047490177473b9f9bebd401224815124367",
+        "bytes": 4439
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/jewelry-materials.json",
@@ -3283,8 +3283,8 @@
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/references/v2/visual.md",
-        "sha256": "48015addbaf79dc15c0144ac782b9e37a022a6a00fb7e542a5a721d4177f0c4d",
-        "bytes": 7085
+        "sha256": "f3e12dd9d79229816824cf07cced67b9bad47abe9cf62cbec1c7849b6f0c9e46",
+        "bytes": 7971
       },
       {
         "path": "editions/codex/domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
@@ -4230,13 +4230,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "cfd7aa4ea05523d8933f13e4b7b5d6e0494ad1dcd495e5709657d6f68fea7b72",
-        "bytes": 3597
+        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
+        "bytes": 4348
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "1cc93202e6e303ed83c735e454b9c6c6512f0c91de01913dc895779698f5a9c5",
-        "bytes": 3536
+        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
+        "bytes": 4033
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F04.md",
@@ -4390,8 +4390,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
-        "sha256": "9df0a2532431eee8222330353adfa08ee2c11b3b4b4c32154d6d1f154e96ac78",
-        "bytes": 2844
+        "sha256": "0e769ce580e60dcccb106acb788a5047490177473b9f9bebd401224815124367",
+        "bytes": 4439
       },
       {
         "path": "domain-packs/jewelry-rd/references/jewelry-materials.json",
@@ -4820,8 +4820,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/visual.md",
-        "sha256": "48015addbaf79dc15c0144ac782b9e37a022a6a00fb7e542a5a721d4177f0c4d",
-        "bytes": 7085
+        "sha256": "f3e12dd9d79229816824cf07cced67b9bad47abe9cf62cbec1c7849b6f0c9e46",
+        "bytes": 7971
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
@@ -5402,13 +5402,13 @@
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F02.md",
-        "sha256": "cfd7aa4ea05523d8933f13e4b7b5d6e0494ad1dcd495e5709657d6f68fea7b72",
-        "bytes": 3597
+        "sha256": "f1d35eedf8a586571cb053d333684d3d9f6d5d8f241efdc046afe3cc518808c4",
+        "bytes": 4348
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F03.md",
-        "sha256": "1cc93202e6e303ed83c735e454b9c6c6512f0c91de01913dc895779698f5a9c5",
-        "bytes": 3536
+        "sha256": "b76e826f75daddfbe951c0e678826d49dd87fcb05d0a3bf0d34bf618c1189a93",
+        "bytes": 4033
       },
       {
         "path": "domain-packs/jewelry-rd/cards/F04.md",
@@ -5562,8 +5562,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/high-fidelity-media-lock.md",
-        "sha256": "9df0a2532431eee8222330353adfa08ee2c11b3b4b4c32154d6d1f154e96ac78",
-        "bytes": 2844
+        "sha256": "0e769ce580e60dcccb106acb788a5047490177473b9f9bebd401224815124367",
+        "bytes": 4439
       },
       {
         "path": "domain-packs/jewelry-rd/references/jewelry-materials.json",
@@ -5992,8 +5992,8 @@
       },
       {
         "path": "domain-packs/jewelry-rd/references/v2/visual.md",
-        "sha256": "48015addbaf79dc15c0144ac782b9e37a022a6a00fb7e542a5a721d4177f0c4d",
-        "bytes": 7085
+        "sha256": "f3e12dd9d79229816824cf07cced67b9bad47abe9cf62cbec1c7849b6f0c9e46",
+        "bytes": 7971
       },
       {
         "path": "domain-packs/jewelry-rd/scripts/blender_jewelry_audit.py",
