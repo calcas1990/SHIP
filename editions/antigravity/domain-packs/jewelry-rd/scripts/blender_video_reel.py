@@ -524,6 +524,91 @@ def validate_sequence_frames(
     return errors, [p for _, p in matched]
 
 
+def _is_safe_temp_cleanup_dir(target: Path, protected_paths: tuple[Path, ...] = ()) -> bool:
+    """仅允许清理位于系统临时目录（/tmp 或 SHIP_WORK_ROOT）下的临时帧/缓存目录，严禁触碰正式成果与源文件。"""
+    import tempfile
+    resolved = target.resolve()
+    forbidden_parts = ("00-原始资料", "最终结果", "02-三维模型", "05-产品展示视频", "99-系统管理")
+    if any(part in resolved.parts for part in forbidden_parts):
+        return False
+    allowed_roots = [Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()]
+    work_root = os.environ.get("SHIP_WORK_ROOT")
+    if work_root:
+        allowed_roots.append(Path(work_root).expanduser().resolve())
+    in_temp = any(resolved == ar or ar in resolved.parents for ar in allowed_roots)
+    if not in_temp or resolved in allowed_roots:
+        return False
+    for p in protected_paths:
+        pr = p.resolve()
+        if pr == resolved or resolved in pr.parents:
+            return False
+    return True
+
+
+def cleanup_temp_video_artifacts(
+    frames_dir: Path,
+    out_mp4: Path,
+    keep_temp: bool = False,
+) -> dict:
+    """视频合成且验证通过后，自动清理本次临时目录中的序列帧、渲染缓存与临时预览；严禁触碰正式成果与 .blend/.stl。"""
+    if keep_temp:
+        return {"cleaned": False, "reason": "keep_temp_requested", "removedFiles": 0}
+    target = Path(frames_dir).expanduser().resolve()
+    out_resolved = Path(out_mp4).expanduser().resolve()
+    if not target.is_dir():
+        return {"cleaned": False, "reason": "frames_dir_absent", "removedFiles": 0}
+    if not _is_safe_temp_cleanup_dir(target, protected_paths=(out_resolved, out_resolved.parent)):
+        return {"cleaned": False, "reason": "protected_non_temp_path", "removedFiles": 0}
+
+    removed = 0
+    preserved: list[str] = []
+    protected_exts = {".blend", ".stl", ".mp4", ".json", ".xlsx", ".pptx", ".pdf"}
+    for item in sorted(target.rglob("*"), reverse=True):
+        if item.is_file() or item.is_symlink():
+            if item.suffix.lower() in protected_exts:
+                preserved.append(str(item))
+                continue
+            try:
+                item.unlink()
+                removed += 1
+            except OSError:
+                continue
+        elif item.is_dir():
+            try:
+                if not any(item.iterdir()):
+                    item.rmdir()
+            except OSError:
+                continue
+    # 若同级存在临时 preview/keyframes 缓存目录且位于安全临时区，一并清理空/PNG 预览
+    parent_work = target.parent
+    preview_dir = parent_work / "preview"
+    if preview_dir.is_dir() and preview_dir != target and _is_safe_temp_cleanup_dir(preview_dir, protected_paths=(out_resolved,)):
+        for item in sorted(preview_dir.rglob("*.png"), reverse=True):
+            try:
+                item.unlink()
+                removed += 1
+            except OSError:
+                continue
+        for d in sorted(preview_dir.rglob("*"), reverse=True):
+            if d.is_dir():
+                try:
+                    if not any(d.iterdir()):
+                        d.rmdir()
+                except OSError:
+                    continue
+        try:
+            if not any(preview_dir.iterdir()):
+                preview_dir.rmdir()
+        except OSError:
+            pass
+    try:
+        if target.is_dir() and not any(target.iterdir()):
+            target.rmdir()
+    except OSError:
+        pass
+    return {"cleaned": True, "removedFiles": removed, "preservedProtectedFiles": preserved}
+
+
 def assemble_mp4(
     frames_dir: Path,
     out_mp4: Path,
@@ -532,7 +617,10 @@ def assemble_mp4(
     pattern: str = "frame_%04d.png",
     overwrite: bool = False,
     expected_frames: int | None = None,
-    sound=None, intermediate=False,
+    sound=None,
+    intermediate=False,
+    keep_temp: bool = False,
+    commercial_30s: bool = False,
 ) -> tuple[int, dict]:
     env = detect_media_env()
     if not env["ffmpegAvailable"]:
@@ -605,6 +693,7 @@ def assemble_mp4(
         rc,report=audit_video(out_mp4,len(png_files)/fps,.05,require_ffprobe=True)
         if rc:
             return rc,report
+    cleanup_info = cleanup_temp_video_artifacts(frames_dir, out_mp4, keep_temp=keep_temp)
     return 0, {
         "passed": True,
         "deliveryReady": False,
@@ -615,6 +704,8 @@ def assemble_mp4(
         "fps": int(fps),
         "codec": "h264",
         "pixelFormat": "yuv420p",
+        "commercial30s": bool(commercial_30s),
+        "tempCleanup": cleanup_info,
     }
 
 
@@ -703,6 +794,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--crf", type=int, default=18, help="H.264 CRF 质量（默认 18）")
     parser.add_argument("--pattern", default="frame_%04d.png", help="PNG 序列帧命名模式（默认 frame_%%04d.png）")
     parser.add_argument("--json", action="store_true", help="以结构化 JSON 输出")
+    parser.add_argument("--keep-temp", action="store_true", help="调试用：合片校验通过后保留临时序列帧与预览缓存（默认自动清理）")
+    parser.add_argument("--commercial-30s", action="store_true", help="仅在明确委托 30 秒商业广告片时启用（默认 15–20 秒产品展示片）")
     parser.add_argument("--preview-receipt", type=Path)
     return parser
 
@@ -753,6 +846,13 @@ def main() -> int:
         return 0
 
     if args.emit_blender_snippet:
+        if args.commercial_30s:
+            if args.duration_sec != 30.0:
+                print("[ERROR] --commercial-30s 模式须配合 --duration-sec 30", file=sys.stderr)
+                return 2
+        elif not (15.0 <= args.duration_sec <= 20.0):
+            print("[ERROR] 新规范产品展示片默认时长须在 15–20 秒（30 秒商业片请显式传 --commercial-30s --duration-sec 30）", file=sys.stderr)
+            return 2
         snippet = emit_blender_snippet(
             aspect=args.aspect,
             lighting=args.lighting,
@@ -809,7 +909,10 @@ for asset in {list((str((receipt.parent / payload[r]["path"]).resolve()),payload
             pattern=args.pattern,
             overwrite=args.overwrite,
             expected_frames=args.expected_frames,
-            sound=args.sound.resolve() if args.sound else None,intermediate=args.intermediate,
+            sound=args.sound.resolve() if args.sound else None,
+            intermediate=args.intermediate,
+            keep_temp=args.keep_temp,
+            commercial_30s=args.commercial_30s,
         )
         if args.json:
             print(json.dumps(rep, ensure_ascii=False, indent=2))

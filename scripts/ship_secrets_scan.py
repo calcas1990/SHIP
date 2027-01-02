@@ -497,6 +497,7 @@ scripts/v2/store.py
 scripts/v2/strategy.py
 scripts/v2/deck.py
 scripts/v2/motion.py
+scripts/v2/workspace_tools.py
 scripts/jewelry_v2.py""".split())
 
 

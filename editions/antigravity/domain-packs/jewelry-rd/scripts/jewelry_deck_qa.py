@@ -59,22 +59,41 @@ def qa_v3_proposal_chapters(
     folder_drawing_skus: list[str] | set[str] | None = None,
     project_root: Path | None = None,
 ) -> dict:
-    """校验新规范 3.0 领导汇报单份七章整体研发提案：
-    1. 固定七章顺序、同源 PPTX + PDF；
-    2. 禁止额外生成长版、短版、阶段册及重复报告；
-    3. 每款业务文件夹（03-工程结构图/）必须存在独立三维结构平面图；
-    4. PPT 第五章仅要求展示系列全貌、主推款、设计亮点与代表性结构图（>=1 款且属于有效款号），不强制把全部款塞进 PPT；
-    5. 建议 8–12 页，根据实际内容灵活调整（超出范围仅告警不阻断）。
+    """校验新规范 3.0 PPT 规划：
+    - scope='full'（默认）：固定七章顺序、同源 PPTX + PDF、禁长短版/阶段册/重复报告、每款业务目录有独立三维结构平面图、第五章展示代表性结构图、建议 8–12 页；
+    - scope='stage'：仅校验委托的指定阶段章节、不强制七章、不强制 PDF、不反向触发其他阶段。
     """
     errors: list[str] = []
     warnings: list[str] = []
-    expected_codes = ["01", "02", "03", "04", "05", "06", "07"]
+    scope = str(plan.get("scope") or "full")
     chapters = plan.get("chapters") or []
     actual_codes = [str(c.get("code") or "") for c in chapters]
+    if plan.get("extraEditions") or plan.get("duplicateReports"):
+        errors.append("[V3_QA_EXTRA_EDITION_FORBIDDEN] 领导汇报禁止额外生成长版、短版及重复报告")
+    if scope == "stage":
+        req_stages = [str(s).strip().zfill(2) for s in (plan.get("stages") or actual_codes) if str(s).strip()]
+        if not req_stages:
+            errors.append("[V3_QA_STAGE_EMPTY] 单独阶段方案须显式声明 stages")
+        elif actual_codes != req_stages:
+            errors.append(f"[V3_QA_STAGES_MISMATCH] 单独阶段方案章节须匹配委托阶段 {req_stages}，当前：{actual_codes}")
+        if not str(plan.get("proposalPptx") or "").endswith(".pptx"):
+            errors.append("[V3_QA_STAGE_PPTX_MISSING] 单独阶段方案须输出有效 .pptx 路径")
+        return {
+            "passed": len(errors) == 0,
+            "scope": "stage",
+            "stages": req_stages,
+            "requireSameSourcePdf": False,
+            "fullProposalTriggered": False,
+            "errors": errors,
+            "warnings": warnings,
+            "chapters": actual_codes,
+        }
+
+    expected_codes = ["01", "02", "03", "04", "05", "06", "07"]
     if actual_codes != expected_codes:
         errors.append(f"[V3_QA_CHAPTERS_MISMATCH] 提案章节须为固定七章 {expected_codes}，当前：{actual_codes}")
-    if plan.get("extraEditions") or plan.get("stageDecks") or plan.get("duplicateReports"):
-        errors.append("[V3_QA_EXTRA_EDITION_FORBIDDEN] 领导汇报禁止额外生成长版、短版、阶段册及重复报告")
+    if plan.get("stageDecks"):
+        errors.append("[V3_QA_EXTRA_EDITION_FORBIDDEN] 完整系列领导汇报禁止默认额外生成阶段册")
     ed = plan.get("edition")
     if isinstance(ed, str) and ed in ("short", "full") or (isinstance(ed, dict) and ed.get("edition") in ("short", "full")):
         errors.append("[V3_QA_LONG_SHORT_FORBIDDEN] 完整系列仅输出单份 PPTX 与同源 PDF，禁止拆分为长版/短版")
@@ -113,6 +132,8 @@ def qa_v3_proposal_chapters(
         warnings.append(f"[V3_QA_SLIDE_RANGE_ADVISORY] 当前 {slide_cnt} 页，领导汇报建议 8–12 页（可按实际内容灵活调整）")
     return {
         "passed": len(errors) == 0,
+        "scope": "full",
+        "requireSameSourcePdf": True,
         "errors": errors,
         "warnings": warnings,
         "chapters": actual_codes,
@@ -1539,8 +1560,11 @@ def build_parser() -> argparse.ArgumentParser:
             "图片角色与比例对账）及可选 L2 转图视觉自检（转图前自动清理旧 PNG 防污染，统一降级输出字段）。"
         ),
     )
-    parser.add_argument("--pptx", type=Path, required=True, help="待检 .pptx 文件路径")
-    parser.add_argument("--plan", type=Path, default=None, help="可选：对应 deck-plan.json（核验页数、色板、图片角色数量与按 deckType 自动适配语境）")
+    parser.add_argument("--pptx", type=Path, default=None, help="待检 .pptx 文件路径（--v3-proposal 仅校规划时可省略）")
+    parser.add_argument("--plan", type=Path, default=None, help="可选：对应 deck-plan.json 或 v3-proposal-plan.json")
+    parser.add_argument("--v3-proposal", action="store_true", help="按新规范 3.0（full 七章或 stage 阶段方案）执行轻量化检查")
+    parser.add_argument("--project-root", type=Path, default=None, help="可选：配合 --v3-proposal 校验逐款 03-工程结构图/ 落盘")
+    parser.add_argument("--cache-file", type=Path, default=None, help="可选：按内容哈希复用已通过质检结果，避免重复扫描与转图")
     parser.add_argument(
         "--copy-context",
         choices=["auto", "public_copy", "internal_review", "research"],
@@ -1556,8 +1580,74 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     args = build_parser().parse_args()
-    pptx_path = args.pptx.expanduser().resolve()
     plan_path = args.plan.expanduser().resolve() if args.plan else None
+    plan_obj = json.loads(plan_path.read_text(encoding="utf-8")) if (plan_path and plan_path.is_file()) else None
+
+    if args.v3_proposal or (isinstance(plan_obj, dict) and plan_obj.get("docType") == "jewelry-v3-proposal-plan"):
+        if not isinstance(plan_obj, dict):
+            print("[ERROR] --v3-proposal 模式需要提供有效的 --plan JSON", file=sys.stderr)
+            return 2
+        expected_skus = list(plan_obj.get("requiredFolderDrawingSkus") or [])
+        v3_rep = qa_v3_proposal_chapters(
+            plan_obj,
+            expected_skus,
+            project_root=args.project_root.expanduser().resolve() if args.project_root else None,
+        )
+        pptx_check = None
+        if args.pptx:
+            pptx_p = args.pptx.expanduser().resolve()
+            if not pptx_p.is_file():
+                v3_rep["passed"] = False
+                v3_rep["errors"].append(f"[V3_QA_PPTX_MISSING] PPTX 文件不存在：{pptx_p}")
+            else:
+                pptx_sha = hashlib.sha256(pptx_p.read_bytes()).hexdigest()
+                plan_sha = hashlib.sha256(plan_path.read_bytes()).hexdigest() if plan_path else ""
+                cache_hit = False
+                if args.cache_file and args.cache_file.is_file():
+                    try:
+                        cached = json.loads(args.cache_file.read_text(encoding="utf-8"))
+                        if cached.get("passed") and cached.get("pptxSha256") == pptx_sha and cached.get("planSha256") == plan_sha:
+                            pptx_check = dict(cached["pptxCheck"], cacheReused=True)
+                            cache_hit = True
+                    except (OSError, ValueError):
+                        pass
+                if not cache_hit:
+                    try:
+                        with zipfile.ZipFile(pptx_p) as zf:
+                            slide_files = [n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]
+                            pptx_check = {
+                                "validOoxml": True,
+                                "slideCount": len(slide_files),
+                                "pptxSha256": pptx_sha,
+                                "cacheReused": False,
+                            }
+                            if not slide_files:
+                                v3_rep["passed"] = False
+                                v3_rep["errors"].append("[V3_QA_PPTX_EMPTY] PPTX 未包含有效幻灯片")
+                    except zipfile.BadZipFile:
+                        v3_rep["passed"] = False
+                        v3_rep["errors"].append(f"[V3_QA_PPTX_CORRUPT] PPTX 不是合法 OOXML 压缩包：{pptx_p}")
+                        pptx_check = {"validOoxml": False}
+                if v3_rep["passed"] and args.cache_file and pptx_check and pptx_check.get("validOoxml"):
+                    args.cache_file.parent.mkdir(parents=True, exist_ok=True)
+                    args.cache_file.write_text(
+                        json.dumps({"passed": True, "pptxSha256": pptx_sha, "planSha256": plan_sha, "pptxCheck": pptx_check}, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+        v3_rep["pptxCheck"] = pptx_check
+        if args.json:
+            print(json.dumps(v3_rep, ensure_ascii=False, indent=2))
+        else:
+            tag = "[OK]" if v3_rep["passed"] else "[BLOCKED]"
+            print(f"{tag} 3.0 提案 QA：scope={v3_rep['scope']} | chapters={len(v3_rep['chapters'])} | errors={len(v3_rep['errors'])}")
+            for e in v3_rep["errors"]:
+                print(f"  [FAIL] {e}", file=sys.stderr)
+        return 0 if v3_rep["passed"] else 1
+
+    if not args.pptx:
+        print("[ERROR] 传统 2.x QA 模式需要传入 --pptx", file=sys.stderr)
+        return 2
+    pptx_path = args.pptx.expanduser().resolve()
 
     l1 = run_l1_static_qa(pptx_path, plan_path, copy_context=args.copy_context)
     tools = find_visual_tools()

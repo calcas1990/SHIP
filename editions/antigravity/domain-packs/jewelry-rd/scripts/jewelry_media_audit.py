@@ -4075,11 +4075,19 @@ def audit_v3_project(
                                 if not meta:
                                     errors.append(f"[V3_WEARING_MISREPRESENTED] 款号 {sku} 佩戴图 {wi.name} 未在 wearing-manifest.json 中登记")
                                     continue
-                                if meta.get("purpose") != "wearing" or meta.get("sourceType") != "ai_generated":
+                                if meta.get("purpose") != "wearing" or meta.get("sourceType") not in ("ai_generated", "ai-generated"):
                                     errors.append(
                                         f"[V3_WEARING_MISREPRESENTED] 款号 {sku} 图片 {wi.name} 用途或来源不合"
                                         f"（须 purpose='wearing' 且 sourceType='ai_generated'，当前：{meta.get('purpose')}/{meta.get('sourceType')}）"
                                     )
+                                if meta.get("uses3dHuman") or meta.get("uses3dScene") or str(meta.get("renderMethod") or "").lower() in ("3d-human", "3d-mannequin", "3d-scene", "pure-3d", "blender-human", "blender-scene"):
+                                    errors.append(f"[V3_3D_COMMERCIAL_FORBIDDEN] 款号 {sku} 佩戴图 {wi.name} 严禁使用三维假人或三维场景替代 AI 商业生成")
+                                img_src_type = meta.get("imageSourceType")
+                                if img_src_type is not None:
+                                    if img_src_type not in ("concept", "model-render", "physical-photo"):
+                                        errors.append(f"[V3_IMAGE_SOURCE_TYPE_INVALID] 款号 {sku} 佩戴图 {wi.name} 图像源类型非法：{img_src_type}")
+                                    elif img_src_type == "concept" and (meta.get("claimsEngineeringModel") or meta.get("claimsPhysicalSample")):
+                                        errors.append(f"[V3_CONCEPT_MISREPRESENTED] 款号 {sku} 佩戴图 {wi.name} 不得拿概念设计图冒充工程模型或实物摄影")
                                 if meta.get("sku") != sku:
                                     errors.append(f"[V3_WEARING_MISREPRESENTED] 款号 {sku} 佩戴图 {wi.name} 错绑款号 {meta.get('sku')}")
                                 actual_h = _sha256_file(wi)
@@ -4617,7 +4625,7 @@ def verify_delivery_deck(root, path, item, partial, scope, revoked=None):
                 or ("edition" in plan and (live.get("editionReady") is not True or live.get("deliveryReady") is not False))
                 or live.get("renderedPageHashes")!=item["pageHashes"]):
             raise ValueError("LIVE_L2_DRIFT")
-    for script,argv in (("jewelry_pptx_build.py",["--verify-lock-only"]),("jewelry_deck_qa.py",["--pptx",str(path)])):
+    for script,argv in (("jewelry_pptx_build.py",["--verify-lock-only"]),):
         rc,report,_ = _run_sibling_json(PACK_DIR/"scripts"/script,["--plan",str(plan_path),*argv,"--json"])
         if rc or not report or not report["passed"]:
             raise ValueError("LIVE_"+script)

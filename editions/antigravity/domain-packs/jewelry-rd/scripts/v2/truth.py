@@ -338,13 +338,17 @@ def audit(doc,old,vault,pin,delivery=False,compat_legacy_roles=False,profile=Non
                                   sound_path=root/sound,sound_hash=inputs[sound],sound_context=context)
             need(not rc and report["mix"]["voice"] is spec.get("voice",False),"成片规格或混音不合")
         if card in ("F01","F02","F03","F04","F05") or (artifact.startswith(b"\x89PNG") and card in ("D08","D09","E01","E02","E05","E06","E07","E08") and r["purpose"] not in ("engineering","reference","diagnostic")):
-            from .visual import delivery_pixels,fusion
+            from .visual import IMAGE_SOURCE_TYPES,delivery_pixels,fusion,validate_ai_commercial_reference
             delivery_pixels(artifact,r["artifactRef"]["id"])
             role={"F02":"wearing","F03":"scene","F05":"display"}.get(card,"display" if card.startswith("E") else None)
             if role:
-                record=spec["fusion"]
-                need(all(inputs.get(record[k]["path"])==record[k]["sha256"] for k in ("model","plate","anchor")),"合成素材未锁入真源")
-                fusion(root,context,record,artifact,role)
+                record=spec.get("commercialVisual") or spec.get("fusion")
+                need(isinstance(record,dict),"缺商业视觉参考或融合记录")
+                if record.get("layoutVersion")=="3.0" or record.get("imageSourceType") in IMAGE_SOURCE_TYPES:
+                    validate_ai_commercial_reference(record,root=root,ctx=context,role=role)
+                else:
+                    need(all(inputs.get(record[k]["path"])==record[k]["sha256"] for k in ("model","plate","anchor")),"合成素材未锁入真源")
+                    fusion(root,context,record,artifact,role)
         if r["card"]=="XDeck":
             from .backfill import audit_delivery
             audit_delivery(root,root/r["artifactRef"]["id"],spec["deckProof"],deps[key]["deck"],

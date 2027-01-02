@@ -493,8 +493,81 @@ def delivery_pixels(raw,name=""):
     return img
 
 
+IMAGE_SOURCE_TYPES = ("concept", "model-render", "physical-photo")
+FORBIDDEN_3D_COMMERCIAL_METHODS = (
+    "pure-3d",
+    "3d-human",
+    "3d-mannequin",
+    "3d-avatar",
+    "3d-scene",
+    "blender-human",
+    "blender-scene",
+    "cg-human",
+)
+
+
+def validate_ai_commercial_reference(record, root=None, ctx=None, role="wearing"):
+    """新规范 3.0 AI 商业视觉校验：
+    1. 明确区分三类图像源：concept（概念设计图）、model-render（模型效果图）、physical-photo（实物摄影）；
+    2. 允许前期直接使用用户确认的产品效果图（concept）作为 AI 参考，不强制 3D 模型、四件透明锚点或工厂返样；
+    3. 严禁拿 concept 冒充工程模型/实物摄影；
+    4. 严守底线：人物、配搭、场景、包装及空间商业效果必须由 AI 生成，严禁三维假人及三维场景替代。
+    """
+    need(isinstance(record, dict), "AI 商业视觉记录必须为 JSON 对象")
+    method = str(record.get("method") or record.get("renderMethod") or "").strip().lower()
+    need(
+        method not in FORBIDDEN_3D_COMMERCIAL_METHODS and not record.get("uses3dHuman") and not record.get("uses3dScene"),
+        f"商业视觉底线阻断：人物/配搭/场景/包装/空间必须由 AI 生成，严禁三维假人或三维场景替代（当前：{method or '3d'}）",
+    )
+    need(
+        method in ("ai-generated", "ai_generated", "photo-ai-3d", "ai-commercial"),
+        f"商业视觉须由 AI 图像生成（当前：{method}）",
+    )
+    src_type = str(record.get("imageSourceType") or record.get("sourceType") or "").strip().lower()
+    need(
+        src_type in IMAGE_SOURCE_TYPES,
+        f"图像源类型必须为 {IMAGE_SOURCE_TYPES} 之一（当前：{src_type}）",
+    )
+    if src_type == "concept":
+        need(
+            not record.get("claimsEngineeringModel") and not record.get("claimsPhysicalSample"),
+            "概念设计图（concept）严禁冒充工程三维模型或实物摄影",
+        )
+        need(
+            bool(record.get("userConfirmedRef") or record.get("confirmedDesignRef") or record.get("referenceImage")),
+            "概念设计图参考须绑定用户确认的产品效果图",
+        )
+    elif src_type == "model-render":
+        need(
+            bool(record.get("modelRef") or record.get("sixViewRefs") or record.get("referenceImage")),
+            "模型效果图（model-render）须绑定同版三维模型或六面正交参考",
+        )
+    elif src_type == "physical-photo":
+        need(
+            bool(record.get("physicalSampleRef") or record.get("referenceImage")),
+            "实物摄影（physical-photo）须绑定真实实物实拍参考",
+        )
+    if root is not None and ctx is not None and isinstance(record.get("reference"), dict):
+        evidence(root, record["reference"], ["read", "adapt"], ctx)
+    return dict(
+        passed=True,
+        role=role,
+        method=method,
+        imageSourceType=src_type,
+        requires3dAnchor=False,
+        requiresFactorySample=(src_type == "physical-photo"),
+        binding=digest(record),
+    )
+
+
 def fusion(root,ctx,record,raw,role):
-    """同画布 1:1 锚层。实心区逐像素锁定，边缘和环境供独立审片。"""
+    """同画布 1:1 锚层（2.x 兼容）或 3.0 AI 商业视觉参考绑定（不强制 3D 透明锚层与工厂返样）。"""
+    if isinstance(record, dict) and (
+        record.get("layoutVersion") == "3.0"
+        or record.get("imageSourceType") in IMAGE_SOURCE_TYPES
+    ):
+        need(record.get("output") in (None, digest(raw)), "AI 商业图输出摘要漂移")
+        return validate_ai_commercial_reference(record, root=root, ctx=ctx, role=role)
     from .motion import model_volume
     need(record.get("method")=="photo-ai-3d" and record["output"]==digest(raw),"缺摄影级 AI 融合或换图")
     need(identity(record)==identity(ctx) and record["role"]==role,"错款、错版或用途漂移")

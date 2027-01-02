@@ -66,16 +66,162 @@ def sha256_file(path: Path) -> str:
 
 
 def validate_v3_leadership_build_policy(plan: dict) -> list[str]:
-    """3.0 领导汇报出片策略守卫：仅允许单份可编辑 PPTX 与同源 PDF，禁止额外生成长版、短版、阶段册及重复报告。"""
+    """3.0 领导汇报出片策略守卫：
+    - scope='full'（默认）：仅允许单份七章可编辑 PPTX 与同源 PDF，禁止额外生成长版、短版、阶段册及重复报告；
+    - scope='stage'：仅输出指定阶段独立方案 PPTX，不强制七章、不强制生成 PDF、不反向触发其他阶段。
+    """
     if plan.get("layoutVersion") != "3.0" and plan.get("docType") != "jewelry-v3-proposal-plan":
         return []
     errs: list[str] = []
-    if plan.get("extraEditions") or plan.get("stageDecks") or plan.get("duplicateReports"):
-        errs.append("[V3_BUILD_EXTRA_EDITION_FORBIDDEN] 领导汇报禁止额外生成长版、短版、阶段册及重复报告")
-    ed = plan.get("edition")
-    if isinstance(ed, str) and ed in ("short", "full") or (isinstance(ed, dict) and ed.get("edition") in ("short", "full")):
-        errs.append("[V3_BUILD_LONG_SHORT_FORBIDDEN] 新项目仅输出单份领导汇报 PPTX + 同源 PDF，禁止拆分长版/短版")
+    scope = str(plan.get("scope") or "full")
+    if plan.get("extraEditions") or plan.get("duplicateReports"):
+        errs.append("[V3_BUILD_EXTRA_EDITION_FORBIDDEN] 领导汇报禁止额外生成长版、短版及重复报告")
+    if scope == "full":
+        if plan.get("stageDecks"):
+            errs.append("[V3_BUILD_EXTRA_EDITION_FORBIDDEN] 完整系列领导汇报禁止默认额外生成阶段册")
+        ed = plan.get("edition")
+        if isinstance(ed, str) and ed in ("short", "full") or (isinstance(ed, dict) and ed.get("edition") in ("short", "full")):
+            errs.append("[V3_BUILD_LONG_SHORT_FORBIDDEN] 新项目仅输出单份领导汇报 PPTX + 同源 PDF，禁止拆分长版/短版")
     return errs
+
+
+def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
+    """纯标准库构建 3.0 可编辑 OOXML .pptx（不依赖外部 python-pptx），供 v3-proposal 规划一键出片。"""
+    import zipfile
+    from xml.sax.saxutils import escape
+
+    slides = plan.get("slides") or []
+    if not slides:
+        raise ValueError("3.0 提案规划缺少 slides 内容")
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    p_ns = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    a_ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg_rel = "http://schemas.openxmlformats.org/package/2006/relationships"
+    ct_ns = "http://schemas.openxmlformats.org/package/2006/content-types"
+
+    def _rels(rows):
+        return (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<Relationships xmlns="{pkg_rel}">'
+            + "".join(f'<Relationship Id="rId{i}" Type="{r_ns}/{k}" Target="{t}"/>' for i, (k, t) in enumerate(rows, 1))
+            + "</Relationships>"
+        ).encode("utf-8")
+
+    ns_attr = f'xmlns:p="{p_ns}" xmlns:a="{a_ns}" xmlns:r="{r_ns}"'
+    overrides = [
+        '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>',
+        '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>',
+        '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>',
+    ]
+    pres_rels = [("slideMaster", "slideMasters/slideMaster1.xml")]
+    sld_ids = []
+    parts: dict[str, bytes] = {}
+    for idx, sl in enumerate(slides, 1):
+        overrides.append(
+            f'<Override PartName="/ppt/slides/slide{idx}.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'
+        )
+        pres_rels.append(("slide", f"slides/slide{idx}.xml"))
+        sld_ids.append(f'<p:sldId id="{255 + idx}" r:id="rId{idx + 1}"/>')
+        title = escape(str(sl.get("title") or f"Slide {idx}"))
+        bullets = [escape(str(b)) for b in (sl.get("bullets") or [])]
+        body_paras = "".join(
+            f'<a:p><a:r><a:rPr lang="zh-CN" sz="1800"/><a:t>{b}</a:t></a:r></a:p>' for b in bullets
+        ) or '<a:p><a:r><a:rPr lang="zh-CN" sz="1800"/><a:t> </a:t></a:r></a:p>'
+        slide_xml = (
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<p:sld {ns_attr}><p:cSld><p:spTree>'
+            '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+            '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
+            '<p:spPr><a:xfrm><a:off x="685800" y="548640"/><a:ext cx="10820400" cy="914400"/></a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>'
+            f'<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="2800" b="1"/><a:t>{title}</a:t></a:r></a:p></p:txBody></p:sp>'
+            '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
+            '<p:spPr><a:xfrm><a:off x="685800" y="1645920"/><a:ext cx="10820400" cy="4572000"/></a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>'
+            f'<p:txBody><a:bodyPr/><a:lstStyle/>{body_paras}</p:txBody></p:sp>'
+            "</p:spTree></p:cSld></p:sld>"
+        ).encode("utf-8")
+        parts[f"ppt/slides/slide{idx}.xml"] = slide_xml
+        parts[f"ppt/slides/_rels/slide{idx}.xml.rels"] = _rels([("slideLayout", "../slideLayouts/slideLayout1.xml")])
+
+    parts["[Content_Types].xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<Types xmlns="{ct_ns}">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        + "".join(overrides)
+        + "</Types>"
+    ).encode("utf-8")
+    parts["_rels/.rels"] = _rels([("officeDocument", "ppt/presentation.xml")])
+    parts["ppt/_rels/presentation.xml.rels"] = _rels(pres_rels)
+    parts["ppt/presentation.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<p:presentation {ns_attr}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>'
+        f'<p:sldIdLst>{"".join(sld_ids)}</p:sldIdLst>'
+        '<p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>'
+    ).encode("utf-8")
+    parts["ppt/slideLayouts/slideLayout1.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<p:sldLayout {ns_attr}><p:cSld><p:spTree>'
+        '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+        "</p:spTree></p:cSld></p:sldLayout>"
+    ).encode("utf-8")
+    parts["ppt/slideLayouts/_rels/slideLayout1.xml.rels"] = _rels([("slideMaster", "../slideMasters/slideMaster1.xml")])
+    parts["ppt/slideMasters/slideMaster1.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<p:sldMaster {ns_attr}><p:cSld><p:spTree>'
+        '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+        '</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" '
+        'accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'
+        '<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>'
+    ).encode("utf-8")
+    parts["ppt/slideMasters/_rels/slideMaster1.xml.rels"] = _rels([("slideLayout", "../slideLayouts/slideLayout1.xml")])
+
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for k, v in parts.items():
+            zf.writestr(k, v)
+    return {
+        "passed": True,
+        "outputPath": str(out_path),
+        "slideCount": len(slides),
+        "bytes": out_path.stat().st_size,
+        "pptxSha256": sha256_file(out_path),
+        "engine": "stdlib-ooxml-v3",
+    }
+
+
+def export_same_source_pdf(pptx_path: Path, pdf_path: Path | None = None) -> dict:
+    """由已生成 PPTX 通过 LibreOffice (soffice) 导出同源 PDF；无 soffice 时优雅降级返回状态。"""
+    import subprocess
+    import tempfile
+
+    soffice = shutil.which("soffice") or (
+        "/Applications/LibreOffice.app/Contents/MacOS/soffice"
+        if Path("/Applications/LibreOffice.app/Contents/MacOS/soffice").is_file()
+        else None
+    )
+    target_pdf = pdf_path or pptx_path.with_suffix(".pdf")
+    if not soffice or os.environ.get("JEWELRY_FORCE_NO_SOFFICE") == "1":
+        return {"exported": False, "status": "DEGRADED_NO_SOFFICE", "pdfPath": str(target_pdf)}
+    target_pdf.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target_pdf.parent) as profile:
+        env = os.environ.copy()
+        if sys.platform == "darwin":
+            env.update(SAL_USE_VCLPLUGIN="osx", LANG="zh_CN.UTF-8", LC_ALL="zh_CN.UTF-8")
+        proc = subprocess.run(
+            [soffice, "-env:UserInstallation=" + Path(profile).resolve().as_uri(),
+             "--headless", "--convert-to", "pdf", "--outdir", str(target_pdf.parent), str(pptx_path)],
+            capture_output=True, text=True, check=False, env=env,
+        )
+    generated = target_pdf.parent / f"{pptx_path.stem}.pdf"
+    if proc.returncode != 0 or not generated.is_file():
+        return {"exported": False, "status": "PDF_EXPORT_FAILED", "detail": (proc.stderr or proc.stdout).strip()[:200]}
+    if generated.resolve() != target_pdf.resolve():
+        generated.replace(target_pdf)
+    return {"exported": True, "status": "EXPORTED", "pdfPath": str(target_pdf), "pdfSha256": sha256_file(target_pdf)}
 
 
 def detect_runtime_env(plan_path: str = "deck-plan.json", out_path: str = "collection-deck.pptx") -> dict:
@@ -1429,6 +1575,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run-placements", action="store_true", help="纯标准库预演全部图文落位")
     parser.add_argument("--dry-run-layouts", action="store_true", help="纯标准库预演全部页面差异化 DrawingML 版式、纯几何拓扑哈希与防溢出自检")
     parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
+    parser.add_argument("--export-pdf", action="store_true", help="同源导出 PDF（3.0 full 默认尝试导出；3.0 stage 默认不强制）")
+    parser.add_argument("--no-pdf", action="store_true", help="跳过同源 PDF 导出")
     parser.add_argument("--verify-lock-only",action="store_true")
     return parser
 
@@ -1601,6 +1749,30 @@ def main() -> int:
         return 2
 
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    if plan.get("docType") == "jewelry-v3-proposal-plan":
+        v3_errs = validate_v3_leadership_build_policy(plan)
+        if v3_errs:
+            fail_v3 = {"passed": False, "deliveryReady": False, "errors": v3_errs}
+            print(json.dumps(fail_v3, ensure_ascii=False, indent=2) if args.json else "; ".join(v3_errs), file=sys.stderr)
+            return 1
+        out_path = args.out.expanduser().resolve()
+        res = build_v3_stdlib_pptx(plan, out_path)
+        scope = str(plan.get("scope") or "full")
+        want_pdf = (scope == "full" and not args.no_pdf) or bool(args.export_pdf)
+        pdf_res = export_same_source_pdf(out_path) if want_pdf else {"exported": False, "status": "NOT_REQUIRED_FOR_STAGE"}
+        out_rep = {
+            **res,
+            "scope": scope,
+            "stages": plan.get("stages"),
+            "requireSameSourcePdf": bool(plan.get("requireSameSourcePdf", scope == "full")),
+            "pdfExport": pdf_res,
+        }
+        if args.json:
+            print(json.dumps(out_rep, ensure_ascii=False, indent=2))
+        else:
+            print(f"[OK] 3.0 可编辑 PPTX 生成完成：{res['outputPath']} ({res['slideCount']} slides, scope={scope}, pdf={pdf_res['status']})")
+        return 0
+
     verified_checks: list[str] = []
     skipped_checks: list[str] = []
     warnings: list[str] = []

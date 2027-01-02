@@ -11,10 +11,10 @@
 | `01` | [市场调研](skills/01-market-research/SKILL.md) | 5 竞品材质×克重×价带拆解、基准金价、外观维权禁区、社媒词挖掘 | `jewelry_gate_check.py --stage 01` |
 | `02` | [产品规划](skills/02-product-planning/SKILL.md) | 系列定位、SKU 金字塔、克重/BOM/毛利红线、MOQ 与 6 大规划反模式 | `jewelry_weight_bom.py` |
 | `03` | [产品设计](skills/03-product-design/SKILL.md) | 视觉哲学与母形 DNA、莫氏硬度/耐热性镶嵌门禁、人体工学与三视图 | `jewelry_gate_check.py --stage 03` |
-| `04` | [3D 建模与起版](skills/04-3d-prototyping/SKILL.md) | Blender MCP 建模、水密/壁厚/宝石干涉审计、克重核算、分层渲染、15s 视频与锚点 | `blender_jewelry_audit.py` + `blender_video_reel.py` + `jewelry_weight_bom.py` |
-| `05` | [系列 VI 与包装](skills/05-collection-vi-packaging/SKILL.md) | 系列 VI 色板字体、包装公差与防氧化内衬、印后工艺、国标印记挂牌合规 | `jewelry_gate_check.py --stage 05` + `jewelry_media_audit.py` |
-| `06` | [推广宣传](skills/06-marketing-promotion/SKILL.md) | 主叙事与详情页文案、高保真视觉锁版、去 AI 味、中文社媒矩阵、广告法零禁词 | `jewelry_gate_check.py --stage 06` + `jewelry_media_audit.py` |
-| `07`（横向） | [汇报 PPT 出片](skills/07-deck-composer/SKILL.md) | 6 类正式汇报（兼容旧 4 份）两级选版、独立样张锁版、原生 `.pptx` 合成与 L1/L2 质检 | `jewelry_deck_plan.py` + `jewelry_pptx_build.py` + `jewelry_deck_qa.py` |
+| `04` | [3D 建模与起版](skills/04-3d-prototyping/SKILL.md) | Blender MCP 建模、水密/壁厚/宝石干涉审计、六面纯白图、15–20s 纯音乐产品展示片（F06）与起版单 | `blender_jewelry_audit.py` + `blender_video_reel.py` + `jewelry_weight_bom.py` |
+| `05` | [系列 VI 与包装](skills/05-collection-vi-packaging/SKILL.md) | 系列 VI 色板字体、包装公差与防氧化内衬、印后工艺、国标印记挂牌合规与按需 Excel 清单 | `jewelry_gate_check.py --stage 05` + `jewelry_media_audit.py` |
+| `06` | [推广宣传](skills/06-marketing-promotion/SKILL.md) | 主叙事与详情页文案、AI 商业视觉（三类图像源，禁三维假人/场景）、去 AI 味、广告法零禁词 | `jewelry_gate_check.py --stage 06` + `jewelry_media_audit.py` |
+| `07`（横向） | [汇报 PPT 出片](skills/07-deck-composer/SKILL.md) | 3.0 默认单份七章领导提案（8–12 页）+ 同源 PDF；单独委托支持 `--scope stage` 独立出片（旧 6 份只读兼容） | `jewelry_v2.py` + `jewelry_deck_plan.py` + `jewelry_pptx_build.py` + `jewelry_deck_qa.py` |
 
 ## 2. 单一真相源（SSOT）与交接契约
 

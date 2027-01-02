@@ -122,12 +122,75 @@ def build_v3_proposal_plan(
     skus: list[dict],
     channel_plan: dict | None = None,
     representative_skus: list[str] | None = None,
+    scope: str = "full",
+    stages: list[str] | None = None,
 ) -> dict:
-    """生成新规范（3.0）面向领导汇报的单份固定七章整体研发提案规划（同源 PPTX + PDF，建议 8–12 页灵活调整）：
-    每款独立三维结构平面图落盘业务目录 03-工程结构图/；PPT 第五章重点展示系列全貌、主推款、设计亮点与代表性结构图；
-    详细数据保留在对应业务文件夹；禁止额外生成长版、短版、阶段册及重复报告。
+    """生成新规范（3.0）PPT 规划：
+    - scope='full'（默认）：完整项目输出 1 份七章精简领导提案（8–12 页）及同源 PDF；
+      每款独立三维结构平面图落盘业务目录 03-工程结构图/；PPT 第五章展示系列全貌、主推款、设计亮点与代表性结构图；
+      禁止额外生成长版、短版、阶段册及重复报告。
+    - scope='stage'：明确委托单独阶段方案（如 stages=['02','04'] 市场调研+产品规划）时，
+      仅输出指定阶段 PPTX，不强制七章、不强制生成 PDF、不反向触发其他阶段。
     """
-    from v2.common import build_v3_delivery_plan
+    from v2.common import LAYOUT_V3, V3_PROPOSAL_CHAPTERS, V3_STAGE_DIRS, build_v3_delivery_plan
+    from v2.editorial import palette, tokens
+
+    skin_name = tokens()["colors"]["defaultSkin"]
+    style_obj = {
+        "routingLevel": "V3_LEADERSHIP_SWISS",
+        "pptSkin": skin_name,
+        "palette": palette(skin_name),
+        "layoutStyle": {"presentation": "swiss", "imageBorderOnLight": False},
+    }
+    if scope == "stage":
+        req_stages = [str(s).strip().zfill(2) for s in (stages or []) if str(s).strip()]
+        chapter_map = {c: (t, d) for c, t, d in V3_PROPOSAL_CHAPTERS}
+        if not req_stages:
+            raise ValueError("scope='stage' 必须显式指定 stages（如 ['02', '04']）")
+        unknown = [c for c in req_stages if c not in chapter_map]
+        if unknown:
+            raise ValueError(f"未知阶段编号：{unknown}（可选：{sorted(chapter_map)}）")
+        chapters = [{"code": c, "title": chapter_map[c][0], "stageDir": chapter_map[c][1]} for c in req_stages]
+        label = "与".join(chapter_map[c][0] for c in req_stages)
+        stage_dir = chapter_map[req_stages[-1]][1]
+        stage_pptx = f"{stage_dir}/最终结果/{series_name}-{label}方案.pptx"
+        slides = [
+            {
+                "slideNo": 1,
+                "chapterCode": "00",
+                "layoutType": "cover",
+                "title": f"{series_name} · {label}方案",
+                "bullets": [f"委托阶段：{', '.join(req_stages)}", "专项阶段交付，不触发未委托阶段"],
+            }
+        ]
+        for idx, ch in enumerate(chapters, 2):
+            slides.append({
+                "slideNo": idx,
+                "chapterCode": ch["code"],
+                "layoutType": "chapter_summary",
+                "title": f"{ch['code']} {ch['title']}",
+                "bullets": [f"核心结论与业务明细见 {ch['stageDir']}/最终结果/"],
+            })
+        return {
+            "docType": "jewelry-v3-proposal-plan",
+            "layoutVersion": LAYOUT_V3,
+            "scope": "stage",
+            "stages": req_stages,
+            "audience": "leadership",
+            "requireSameSourcePdf": False,
+            "fullProposalTriggered": False,
+            "modelingTriggered": "05" in req_stages,
+            "videoTriggered": False,
+            "forbidExtraEditions": True,
+            "seriesName": series_name,
+            "proposalPptx": stage_pptx,
+            "proposalPdf": None,
+            "chapters": chapters,
+            "slideCount": len(slides),
+            "slides": slides,
+            "style": style_obj,
+        }
+
     delivery = build_v3_delivery_plan(series_name, skus, scope="full")
     sku_codes = [e["sku"] for e in delivery["skuDeliverables"]]
     if representative_skus is not None:
@@ -140,24 +203,47 @@ def build_v3_proposal_plan(
         ]
         rep_skus = [s for s in hero_skus if s in sku_codes][:2] or sku_codes[:1]
     chapters = []
+    slides = [
+        {
+            "slideNo": 1,
+            "chapterCode": "00",
+            "layoutType": "cover",
+            "title": f"{series_name}整体研发提案",
+            "bullets": [f"唯一款数：{len(sku_codes)} 款", "面向领导汇报 · 七章单册"],
+        }
+    ]
     for ch in delivery["chapters"]:
         item = dict(ch)
+        bullets = [f"明细留存：{ch['stageDir']}/最终结果/"]
         if ch["code"] == "04" and channel_plan:
             item["seriesUniqueSkuCount"] = channel_plan.get("seriesUniqueSkuCount", len(sku_codes))
             item["channelSkuSum"] = channel_plan.get("channelSkuSum", len(sku_codes))
+            bullets.append(f"唯一款数 {item['seriesUniqueSkuCount']} / 渠道款数合计 {item['channelSkuSum']}")
         if ch["code"] == "05":
             item["focus"] = ["系列全貌", "主推款", "设计亮点", "代表性结构图"]
             item["representativeDrawingSkus"] = rep_skus
             item["engineeringDrawingSkus"] = rep_skus
             item["engineeringDrawingDirs"] = {e["sku"]: e["engineeringDrawingDir"] for e in delivery["skuDeliverables"]}
             item["sixViewCount"] = delivery["counts"]["sixViewWhiteRenders"]
+            bullets.append(f"代表性结构图：{', '.join(rep_skus)}")
         if ch["code"] == "07":
             item["marketingOutputs"] = delivery["marketingOutputs"]
         chapters.append(item)
+        slides.append({
+            "slideNo": len(slides) + 1,
+            "chapterCode": ch["code"],
+            "layoutType": "chapter_summary",
+            "title": f"{ch['code']} {ch['title']}",
+            "bullets": bullets,
+        })
     return {
         "docType": "jewelry-v3-proposal-plan",
         "layoutVersion": delivery["layoutVersion"],
+        "scope": "full",
+        "stages": [c["code"] for c in chapters],
         "audience": "leadership",
+        "requireSameSourcePdf": True,
+        "fullProposalTriggered": True,
         "suggestedSlideRange": [8, 12],
         "flexiblePagination": True,
         "presentationStyle": "结论优先、大图为主、文字精简，避免大量数据和冗长分析",
@@ -171,6 +257,9 @@ def build_v3_proposal_plan(
         "chapter05DrawingSkus": rep_skus,
         "requiredFolderDrawingSkus": sku_codes,
         "counts": delivery["counts"],
+        "slideCount": len(slides),
+        "slides": slides,
+        "style": style_obj,
     }
 
 
@@ -3972,7 +4061,7 @@ def build_parser() -> argparse.ArgumentParser:
             "（100% Python 3 标准库，零外部依赖，零硬编码假数据；支持 --mode draft/final 与 V1/V2 起版评审双态）。"
         ),
     )
-    parser.add_argument("--brief", type=Path, required=True, help="COLLECTION_BRIEF.md 路径")
+    parser.add_argument("--brief", type=Path, default=None, help="COLLECTION_BRIEF.md 路径（旧 2.x 蓝图模式必填；--v3-proposal 模式可选）")
     parser.add_argument(
         "--deck-type",
         choices=[
@@ -3986,9 +4075,12 @@ def build_parser() -> argparse.ArgumentParser:
             "packaging-marketing",
             "collection-vi",
         ],
-        required=True,
-        help="目标珠宝汇报 PPT 类型（6 份正式代号；兼容旧别名 design-3d-proposal / packaging-marketing / collection-vi）",
+        default=None,
+        help="目标珠宝汇报 PPT 类型（旧 2.x 蓝图模式必填；--v3-proposal 模式无需指定）",
     )
+    parser.add_argument("--v3-proposal", type=Path, default=None, help="新规范 3.0 提案规划输入 JSON（含 seriesName、skus、可选 scope/stages/channelPlan/representativeSkus）")
+    parser.add_argument("--scope", choices=["full", "stage"], default=None, help="3.0 提案范围：full（默认七章+同源PDF）或 stage（仅指定阶段 PPT，不强制七章/PDF）")
+    parser.add_argument("--stages", default=None, help="配合 --scope stage 指定阶段编号，逗号分隔如 02,04")
     parser.add_argument("--mode", choices=["draft", "final"], default="draft", help="出片严格档位（默认 draft 标 [UNKNOWN]；final 强制前置冻结、零缺失核心数据与财务对账）")
     parser.add_argument("--prototype-variant", choices=["v1_pre_mold", "v2_sample_return"], default="v1_pre_mold", help="04 产品工程与起版评审形态（V1 起版前评审 / V2 样品回版评审）")
     parser.add_argument("--build-state", choices=["INTERNAL_REVIEW", "FORMAL_PROPOSAL", "FINAL_APPROVED"], default=None, help="可选出片状态标签（内部评审版 / 正式提案版 / 最终批准版）")
@@ -4015,6 +4107,44 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
+    if args.v3_proposal is not None:
+        spec_path = args.v3_proposal.expanduser().resolve()
+        if not spec_path.is_file():
+            print(f"[ERROR] 未找到 3.0 提案输入文件：{spec_path}", file=sys.stderr)
+            return 2
+        try:
+            spec = json.loads(spec_path.read_text(encoding="utf-8"))
+            eff_scope = args.scope or str(spec.get("scope") or "full")
+            eff_stages = (
+                [s.strip() for s in args.stages.split(",") if s.strip()]
+                if args.stages
+                else spec.get("stages")
+            )
+            v3_plan = build_v3_proposal_plan(
+                spec["seriesName"],
+                spec.get("skus", []),
+                channel_plan=spec.get("channelPlan"),
+                representative_skus=spec.get("representativeSkus"),
+                scope=eff_scope,
+                stages=eff_stages,
+            )
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"[BLOCKED] 3.0 提案规划失败：{exc}", file=sys.stderr)
+            return 1
+        if args.out_dir:
+            out_dir = args.out_dir.expanduser().resolve()
+            out_dir.mkdir(parents=True, exist_ok=True)
+            plan_file = out_dir / "v3-proposal-plan.json"
+            plan_file.write_text(json.dumps(v3_plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            v3_plan["planFile"] = str(plan_file)
+        if args.json:
+            print(json.dumps(v3_plan, ensure_ascii=False, indent=2))
+        else:
+            print(f"[OK] 3.0 提案规划完成：series={v3_plan['seriesName']} | scope={v3_plan['scope']} | chapters={len(v3_plan['chapters'])} | slides={v3_plan['slideCount']}")
+        return 0
+
+    if not args.brief or not args.deck_type:
+        parser.error("旧 2.x 蓝图模式需要 --brief 与 --deck-type（新 3.0 提案请传 --v3-proposal）")
     brief_path = args.brief.expanduser().resolve()
     if not brief_path.is_file():
         print(f"[ERROR] 未找到 COLLECTION_BRIEF.md：{brief_path}", file=sys.stderr)

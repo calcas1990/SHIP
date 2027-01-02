@@ -28,9 +28,8 @@ description: "SHIP jewelry-rd 阶段 5：珠宝系列视觉哲学与 VI 规范�
 6. **AI 应用图视觉比例红线**：佩戴、开箱与陈列 AI 应用图实物视觉比例误差须 `<= 25%`（完整 Hard Mask 极性、人体毫米基线与 `jewelry_media_audit.py` 复算见 [high-fidelity-media-lock.md](../../references/high-fidelity-media-lock.md)），超限打回重绘并将旧图移入 `_archive_and_scripts/`。
 
 ## 验证与交接
-- 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 05 --packaging-spec 05-vi-packaging/packaging/packaging-spec.json`（终端陈列/开箱图落盘 `05-vi-packaging/display/<job-id>/` 零 API 任务包并跑 `jewelry_media_audit.py --scan-jobs <root>` 核验比例误差 `<= 25%`）。
-- 正式底稿落盘 `05-vi-packaging/05-vi-packaging.md`（附固定 5 段汇报摘要）与 `05-vi-packaging/packaging/packaging-spec.json`，分类资产落盘 `05-vi-packaging/{vi_system,packaging,display}/`，打回重绘旧图移入 `_archive_and_scripts/`，终稿归集至 `DELIVERABLES/03-给品牌与宣发包/`（见 [project-layout.md](../../references/project-layout.md)）。
-- 经决策者拍板 VI 规范、包装结构与合规挂牌后，交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [06-marketing-promotion](../06-marketing-promotion/SKILL.md)。
-- S5同版规格、净空、印样及成本必签，仅内预览。S6推广核证且§7色字齐才由 [07-deck-composer](../07-deck-composer/SKILL.md) 出05合册 vi-packaging-marketing。
+- 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 05 --packaging-spec 06-包装建议/过程/packaging-spec.json`（旧 2.x 兼容 `05-vi-packaging/packaging/packaging-spec.json`）。
+- 阶段成果落盘 `06-包装建议/最终结果/`（含 `包装物料及成本清单.xlsx` 与品牌视觉应用/首饰盒/手提袋/内托设计/随附卡证/包装组合效果图），过程与 `packaging-spec.json` 存 `06-包装建议/过程/`（见 [project-layout.md](../../references/project-layout.md)，禁生成 `DELIVERABLES/`；旧 2.x 只读兼容）。
+- 经决策者拍板 VI 规范、包装结构与合规挂牌后，交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [06-marketing-promotion](../06-marketing-promotion/SKILL.md)；完整系列结论汇入 `08-整体提案` 单份七章提案。
 
-人物佩戴、手部服饰、现实静物、VI 壁柜立柜平柜、包装盒和手提袋效果图须摄影级 AI 生成，与同款同版 3D 1:1 产品锚层融合。实拍参考、工程底图和内部诊断分开存放。
+人物佩戴、服饰配搭、静物场景、包装盒、手提袋与空间陈列商业效果图必须由 AI 图像生成，严禁三维假人及三维场景替代；区分 concept/model-render/physical-photo 三类图像源，前期允许直接使用用户确认的产品效果图作为 AI 参考（不再强制 3D 透明锚点或等工厂返样）。

@@ -72,7 +72,8 @@
     "scripts/v2/store.py",
     "scripts/v2/strategy.py",
     "scripts/v2/truth.py",
-    "scripts/v2/visual.py"
+    "scripts/v2/visual.py",
+    "scripts/v2/workspace_tools.py"
   ],
   "v2References": [
     "references/v2/index.json",

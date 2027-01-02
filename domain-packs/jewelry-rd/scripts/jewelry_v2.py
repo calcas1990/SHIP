@@ -92,10 +92,23 @@ def execute(job,root,vault=None,pin=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=["route","card","run","truth","recheck","bridge","migrate-roles","delivery-plan"])
+    parser.add_argument(
+        "command",
+        choices=[
+            "route","card","run","truth","recheck","bridge","migrate-roles","delivery-plan",
+            "init-project","init-layout","export-xlsx","v3-deck-plan","v3-deck-build","v3-deck-qa",
+        ],
+    )
     parser.add_argument("input",nargs="?",default=None,help="工作单 JSON 或原脚本文件名")
-    parser.add_argument("--input",dest="input_opt",default=None,help="输入文件路径（可用于 migrate-roles）")
-    parser.add_argument("--out",type=Path,default=None,help="输出文件路径（migrate-roles 可选，未传则仅打印 JSON）")
+    parser.add_argument("--input",dest="input_opt",default=None,help="输入文件路径（可用于 migrate-roles / export-xlsx / v3-deck-*）")
+    parser.add_argument("--out",type=Path,default=None,help="输出文件路径（migrate-roles / v3-deck-build 可选）")
+    parser.add_argument("--out-dir",type=Path,default=None,help="输出目录（v3-deck-plan 可选）")
+    parser.add_argument("--stages",default=None,help="按需阶段编号，逗号分隔如 02,04 或 full")
+    parser.add_argument("--scope",choices=["full","stage"],default=None,help="3.0 提案范围：full（默认七章+同源PDF）或 stage（仅指定阶段）")
+    parser.add_argument("--workbooks",default=None,help="按需导出的标准 Excel 键，逗号分隔如 planning,competitors")
+    parser.add_argument("--pptx",type=Path,default=None,help="待检 .pptx 路径（v3-deck-qa 可选）")
+    parser.add_argument("--export-pdf",action="store_true",help="同源导出 PDF（v3-deck-build）")
+    parser.add_argument("--no-pdf",action="store_true",help="跳过同源 PDF 导出（v3-deck-build）")
     parser.add_argument("--profile",type=Path,default=None,help="本地私有 local-profile.json 路径（仅用于私有 roleAliases 兼容或迁移）")
     parser.add_argument("--legacy-writer",action="append",default=[],help="显式指定历史旧 writer 名称（仅用于 migrate-roles）")
     parser.add_argument("--compat-legacy-roles",action="store_true",help="仅限 recheck 只读复验历史项目时按本地私有 roleAliases 兼容旧角色名")
@@ -107,6 +120,70 @@ def main():
         return bridge(sys.argv[2],sys.argv[3:])
     args=parser.parse_args()
     in_arg=args.input_opt or args.input
+    if args.command in ("init-project","init-layout"):
+        from v2.workspace_tools import init_v3_layout
+        need(args.project,"init-project 需要 --project <目录>")
+        job=json.loads(Path(in_arg).expanduser().resolve().read_text(encoding="utf-8")) if in_arg else {}
+        stages=args.stages or job.get("stages")
+        result=init_v3_layout(args.project,stages=stages,skus=job.get("skus"),marketing_modules=job.get("marketingModules"))
+        print(canonical(result).decode())
+        return 0
+    if args.command=="export-xlsx":
+        from v2.workspace_tools import export_standard_xlsx
+        need(args.project,"export-xlsx 需要 --project <目录>")
+        job=json.loads(Path(in_arg).expanduser().resolve().read_text(encoding="utf-8")) if in_arg else {}
+        wbs=args.workbooks or job.get("workbooks")
+        result=export_standard_xlsx(args.project,workbooks=wbs,data=job)
+        print(canonical(result).decode())
+        return 0 if result.get("passed") else 1
+    if args.command=="v3-deck-plan":
+        from jewelry_deck_plan import build_v3_proposal_plan
+        need(in_arg,"v3-deck-plan 需要输入 JSON 规格文件")
+        job=json.loads(Path(in_arg).expanduser().resolve().read_text(encoding="utf-8"))
+        eff_scope=args.scope or str(job.get("scope") or "full")
+        eff_stages=[s.strip() for s in args.stages.split(",") if s.strip()] if args.stages else job.get("stages")
+        result=build_v3_proposal_plan(
+            job["seriesName"],
+            job.get("skus",[]),
+            channel_plan=job.get("channelPlan"),
+            representative_skus=job.get("representativeSkus"),
+            scope=eff_scope,
+            stages=eff_stages,
+        )
+        if args.out_dir:
+            od=args.out_dir.expanduser().resolve()
+            od.mkdir(parents=True,exist_ok=True)
+            pf=od/"v3-proposal-plan.json"
+            pf.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+            result["planFile"]=str(pf)
+        print(canonical(result).decode())
+        return 0
+    if args.command=="v3-deck-build":
+        from jewelry_pptx_build import build_v3_stdlib_pptx,export_same_source_pdf,validate_v3_leadership_build_policy
+        need(in_arg and args.out,"v3-deck-build 需要输入规划 JSON 与 --out <目标.pptx>")
+        plan=json.loads(Path(in_arg).expanduser().resolve().read_text(encoding="utf-8"))
+        errs=validate_v3_leadership_build_policy(plan)
+        need(not errs,"; ".join(errs))
+        out_p=args.out.expanduser().resolve()
+        res=build_v3_stdlib_pptx(plan,out_p)
+        scope=str(plan.get("scope") or "full")
+        want_pdf=(scope=="full" and not args.no_pdf) or bool(args.export_pdf)
+        res["pdfExport"]=export_same_source_pdf(out_p) if want_pdf else {"exported":False,"status":"NOT_REQUIRED_FOR_STAGE"}
+        res["scope"]=scope
+        res["requireSameSourcePdf"]=bool(plan.get("requireSameSourcePdf",scope=="full"))
+        print(canonical(res).decode())
+        return 0
+    if args.command=="v3-deck-qa":
+        from jewelry_deck_qa import qa_v3_proposal_chapters
+        need(in_arg,"v3-deck-qa 需要输入规划 JSON")
+        plan=json.loads(Path(in_arg).expanduser().resolve().read_text(encoding="utf-8"))
+        rep=qa_v3_proposal_chapters(
+            plan,
+            list(plan.get("requiredFolderDrawingSkus") or []),
+            project_root=args.project.expanduser().resolve() if args.project else None,
+        )
+        print(canonical(rep).decode())
+        return 0 if rep.get("passed") else 1
     need(in_arg,"缺少输入文件路径")
     f=safe(in_arg)
     job=parse(read(f))

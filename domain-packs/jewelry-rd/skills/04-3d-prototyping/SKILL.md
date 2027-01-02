@@ -14,11 +14,11 @@ description: "SHIP jewelry-rd 阶段 4：本机 Blender + MCP 珠宝概念白模
 - **循证公差与 PBR 参考**：金属表面 PBR 材质与铸造/微镶公差对照 [craft-standards-matrix.json](../../references/craft-standards-matrix.json)；起版单极限工艺须带 `evidenceRefs` 与 `[UNVERIFIED_NEEDS_BENCH_TEST]` 或工厂 `BENCH:` 签字（见 [evidence-grounding.md](../../references/evidence-grounding.md)）。
 
 ## 五步 3D 闭环流程
-1. **建场与资产复用策略**：强制设定毫米尺度（`scale_length=0.001`, `MILLIMETERS`）与集合分层（`COL_METAL_CAST` 承力件 / 可选 `COL_FILIGREE_DECOR` 细金丝与微倒角装饰件 / `COL_GEMS` / `COL_FINDINGS` / `COL_STUDIO`）；**复杂有机花鸟/写实动植物/高浮雕严禁纯用代码基础几何体硬拼**，优先复用 `00-reference-readonly/` 标杆 `.blend` 或经授权专业雕刻资产。
+1. **建场与资产复用策略**：强制设定毫米尺度（`scale_length=0.001`, `MILLIMETERS`）与集合分层（`COL_METAL_CAST` 承力件 / 可选 `COL_FILIGREE_DECOR` 细金丝与微倒角装饰件 / `COL_GEMS` / `COL_FINDINGS` / `COL_STUDIO`）；**复杂有机花鸟/写实动植物/高浮雕严禁纯用代码基础几何体硬拼**，优先复用 `00-原始资料/` 标杆 `.blend` 或经授权专业雕刻资产（旧 2.x 兼容 `00-reference-readonly/`）。
 2. **分层建模与里程碑存档**：先出白模主轮廓（`v01_blockout.blend`）→ 再补底托/镶爪/蜂窝掏底（`v02_structure.blend`），每次存盘立即清理 `.blend1` 自动备份；定向镶爪用 `bmesh` 显式向量或曲线扫掠；每次缩放后立即 `transform_apply(scale=True)`；**严禁调用 `orphans_purge()`**。
 3. A档 WORKBENCH MatCap / EEVEE / CYCLES 32采样，用 get_screenshot_of_window_as_image 查四视角含低侧，签3A与白模正视叠图对比再进B。V1仅预审，V2实测、试版销项及工厂另签才量产。
 4. **L0 几何与克重硬门禁审计**：通过 `blender_jewelry_audit.py --emit-blender-snippet` 生成分层审计代码在 Blender MCP 中跑出 JSON 报告，再用 `--verify-report` 与 `jewelry_weight_bom.py` 离线核验全部硬门禁，全部全绿存 `v03_audited.blend`。
-5. **终稿 Gate 4 交付棚拍、15s 3D 视频与视觉锚点（B 档分层渲染）**：审计通过后切 `CYCLES`（`AgX`、`max_bounces=12`、`transmission_bounces=12`、`samples=256` + 降噪 + **黑卡控光**），输出完整 **6 视角精图（必含 `05_bottom_gallery` 仰视底托与 `06_macro_setting` 微距镶口）**、毫米级参考 STL、[FACTORY_TECH_PACK.json](../../templates/FACTORY_TECH_PACK.json)；并按 [3d-video-turntable-spec.md](../../references/3d-video-turntable-spec.md) 与 `blender_video_reel.py`（两段锁版：3 关键帧预览确认后再全量精渲合 MP4）按需输出 15 秒 3D 展示视频，同步冻结 `04-3d-cad/<sku>/media_anchors/` 四项交接物（`01_product_rgba.png`、`02_product_mask.png` 纯黑锁实体、`03_anatomy_scale_proxy.png`、`04_turntable_360.mp4`，见 [high-fidelity-media-lock.md](../../references/high-fidelity-media-lock.md)）。
+5. **终稿交付棚拍与 15–20s 纯音乐展示片（B 档分层渲染）**：审计通过后切 `CYCLES`（`AgX`、`max_bounces=12`、`transmission_bounces=12`、`samples=256` + 降噪 + **黑卡控光**），输出完整 **六面纯白正交图（`01-正面.png`..`06-底面.png`，左右分渲禁镜像）**、真实三维工程结构图、毫米级参考 STL、[FACTORY_TECH_PACK.json](../../templates/FACTORY_TECH_PACK.json)；并按 [3d-video-turntable-spec.md](../../references/3d-video-turntable-spec.md) 与 `blender_video_reel.py`（两段锁版：3 关键帧预览确认后再全量精渲合 MP4，验收通过后自动清理临时序列帧）每款输出 1 条 **15–20s 4K 16:9 纯音乐极简多景别产品展示片**，取消默认额外转台片，不再强制生成四件透明锚点。
 
 ## 珠宝硬门禁（一票否决项）
 1. **水密与变换归零**：`COL_METAL_CAST` 与 `COL_FILIGREE_DECOR` 金属件必须 `non_manifold_edges == 0`、`boundary_edges == 0`、`signed_volume > 0`，全场景 `rot=(0,0,0)` 且 `scale=(1,1,1)`。
@@ -29,7 +29,7 @@ description: "SHIP jewelry-rd 阶段 4：本机 Blender + MCP 珠宝概念白模
 
 ## 验证与交接
 - 运行：`python3 -B scripts/blender_jewelry_audit.py --verify-report audit.json`、`--verify-tech-pack FACTORY_TECH_PACK.json --audit-report audit.json --bom-report bom.json --project-root <dir>`、`jewelry_weight_bom.py --input FACTORY_TECH_PACK.json` 与 `blender_video_reel.py --check-env --json`；实测克重或石数变动超 `±10%` 即跑 `--delta-check` 反推新 BOM 与建议零售价并申请确认。
-- 正式底稿落盘 `04-3d-cad/04-prototyping-review.md`（附固定 5 段汇报摘要），单款产物落盘 `04-3d-cad/<sku>/{blend,stl,studio_renders,media_anchors,videos}/`，终稿归集至 `DELIVERABLES/02-给工厂起版包/` 与 `DELIVERABLES/04-视觉与视频资产包/`（见 [project-layout.md](../../references/project-layout.md)），严禁留存 `.blend1`。
-- 经决策者拍板 6 视角精图与起版单后，交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [05-collection-vi-packaging](../05-collection-vi-packaging/SKILL.md)；可选调用 [07-deck-composer](../07-deck-composer/SKILL.md) 生成「04-产品工程与起版评审方案」（`--deck-type 3d-prototyping`，支持 `V1` 起版前/`V2` 样品回版双态，兼容别名 `design-3d-proposal`）。
+- 逐款最终成果直接落盘 `05-产品设计/最终结果/<序号-款号-产品名称>/`（`02-三维模型`、`03-工程结构图`、`04-六面白底图`、`05-产品展示视频`、`09-工厂起版资料`），过程文件存 `05-产品设计/过程/`（见 [project-layout.md](../../references/project-layout.md)，禁生成 `DELIVERABLES/` 与 `.blend1`；旧 2.x 项目只读兼容）。
+- 经决策者拍板后交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [05-collection-vi-packaging](../05-collection-vi-packaging/SKILL.md)。
 
-Blender 仅限工程建模、纯产品极简渐变棚图、透明或正交 1:1 尺寸与轮廓锚点、产品展示与结构拆解视频。产品展示、转台、拆解与 30 秒广告成片必备克制极简纯音乐或东方器乐 BGM，加动作同步金属与阻尼 Foley。默认关闭旁白，开启另交干净稿和低沉温润语音轨。无声仅限中间件。
+Blender 仅限工程建模、工程结构图、六面纯白正交图与 15–20s 4K 16:9 纯音乐产品展示片，严禁三维假人及三维场景替代商业视觉。展示片仅用克制极简纯音乐或东方器乐 BGM，严禁人声、旁白、拟音（Foley）与静音正式片；30s 商业广告片仅明确委托时制作。

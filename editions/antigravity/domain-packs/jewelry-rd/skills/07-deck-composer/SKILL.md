@@ -5,8 +5,10 @@ description: "SHIP jewelry-rd 横向技能 07：基于 COLLECTION_BRIEF.md、6 �
 
 # 07 · 珠宝汇报 PPT 自动选版与原生出片（Deck Composer）
 
-本技能归属 [jewelry-rd 领域包](../../README.md) 横向汇报能力，遵循 **「全量正式底稿（含固定 5 段汇报摘要）+ 分类素材 → 里程碑确定性萃取 → 锁版出片」** 流水线，交付 6 份正式 `.pptx`（机器可读蓝图见 [ppt-deck-blueprints.json](../../references/ppt-deck-blueprints.json)，版式指标见 [ppt-layout-specs.md](../../references/ppt-layout-specs.md)，风格与几何上限见 [ppt-style-presets.json](../../references/ppt-style-presets.json)）：
-- `01-市场洞察与研发立项方案.pptx`（`market-research`）｜`02-系列商品规划与商业可行性方案.pptx`（`product-planning`）｜`03-系列创意与产品设计方案.pptx`（`product-design`，按真实产品家族展开）｜`04-产品工程与起版评审方案.pptx`（`3d-prototyping`，兼容 `design-3d-proposal`，支持 `V1` 起版前/`V2` 样品回版双态 + 7 级工程成熟度）｜`05-品牌体验与上市推广方案.pptx`（`vi-packaging-marketing`，兼容 `packaging-marketing`/`collection-vi`）｜`06-系列研发与商业上市总方案.pptx`（`master-proposal`，九章唯一归属去重 + 10 类过程噪音剔除）。
+本技能归属 [jewelry-rd 领域包](../../README.md) 横向汇报能力。**新项目（layoutVersion 3.0）默认通过 `jewelry_v2.py v3-deck-plan/build/qa` 或 `jewelry_deck_plan.py --v3-proposal` 执行**：
+- **完整项目（默认 `--scope full`）**：输出 **1 份**面向领导汇报的固定七章可编辑 PPTX（建议 8–12 页，结论优先、大图为主、文字精简）及同源 PDF，落盘 `08-整体提案/最终结果/<系列名>整体研发提案.{pptx,pdf}`，**禁止额外生成长版/短版/默认阶段册/重复报告**。
+- **单独委托阶段方案（`--scope stage --stages 02,04` 等）**：仅输出指定阶段独立方案 PPTX，不强制七章、不强制生成 PDF、不反向触发其他阶段。
+- 旧 2.x 项目的 6 份正式 `.pptx`（`01..06`）与 06 双版仅保持只读兼容（蓝图见 [ppt-deck-blueprints.json](../../references/ppt-deck-blueprints.json)，版式见 [ppt-layout-specs.md](../../references/ppt-layout-specs.md)，风格见 [ppt-style-presets.json](../../references/ppt-style-presets.json)）。
 
 ## 触发边界与防误触发隔离
 - **正向触发**：上述 6 类珠宝研发正式汇报 PPT、两级自动选版与 §7 VI 资料核对、10 级素材真实性分级与 3 种出片状态（`内部评审版 / 正式提案版 / 最终批准版`）、珠宝 PPT 原生表格与防溢出/广告法 QA。
@@ -31,11 +33,11 @@ description: "SHIP jewelry-rd 横向技能 07：基于 COLLECTION_BRIEF.md、6 �
 
 ## 验证与交接（`--help` 黑盒先行）
 ```sh
-python3 -B scripts/jewelry_deck_plan.py --help
-python3 -B scripts/jewelry_pptx_build.py --check-env --json
-python3 -B scripts/jewelry_deck_qa.py --help
+python3 -B scripts/jewelry_deck_plan.py --v3-proposal <spec.json> --out-dir 08-整体提案/过程 --json
+python3 -B scripts/jewelry_pptx_build.py --plan 08-整体提案/过程/v3-proposal-plan.json --out 08-整体提案/最终结果/<系列名>整体研发提案.pptx --json
+python3 -B scripts/jewelry_deck_qa.py --v3-proposal --plan 08-整体提案/过程/v3-proposal-plan.json --pptx 08-整体提案/最终结果/<系列名>整体研发提案.pptx --json
 ```
-- 过程文件落盘 `07-deck/`，审定终版 6 份 `.pptx` 归集至 `DELIVERABLES/01-全套汇报PPT/` 并经 `jewelry_media_audit.py --formal-deliverables` 核验；交摘要由总控登记至 [HANDOFF.md](../../templates/HANDOFF.md)。
+- 过程文件落盘 `08-整体提案/过程/`，终版落盘 `08-整体提案/最终结果/<系列名>整体研发提案.{pptx,pdf}`（单独阶段方案落盘对应阶段 `最终结果/`；禁建 `DELIVERABLES/`，旧 2.x 项目仅只读兼容）；已通过质检按内容哈希复用（`--cache-file`），避免重复转图。
 
 [XDECK-01 配图回填](../../references/v2/visual.md) 覆盖六册。骨架须留槽名与责任人，终稿从上游对象重算图槽。换版、撤权、少图、低清或图片未上页时退供稿，重签五锁并重跑构建、L1、L2 和交付复验。
 

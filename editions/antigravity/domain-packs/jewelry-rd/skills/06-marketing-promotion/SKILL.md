@@ -27,13 +27,12 @@ description: "SHIP jewelry-rd 阶段 6：珠宝系列发售主叙事、详情页
    - 培育钻、合成/处理宝石与电镀工艺**必须如实明示**，严禁模糊伪装为天然矿产或纯金；
    - 商业带货/挂链/合作达人内容须注明「广告」并按平台规则报备（蒲公英/星图/互选）。
 2. **声明证据化与解锁路径（防虚构）**：凡出现克重、克拉、色级净度（D-E/VVS）、证书机构（NGTC/GIA/IGI）或工时数据，必须与 `COLLECTION_BRIEF.md` 及 `FACTORY_TECH_PACK.json` 100% 一致；无证据支持的宣称一律拒写并输出 `[NEED_UNLOCK: 需提供对应证书/实测报告解锁]`。
-3. **能力契约视觉锁版与 360° 硬禁令**：AI 推广视觉严守 [high-fidelity-media-lock.md](../../references/high-fidelity-media-lock.md) 能力契约（不硬绑定单一商业模型或付费 API）：固定机位场景图须过带 Hard Mask 的局部重绘（流式 RGBA Alpha 防消失 + 局部块保真）、佩戴图须带 `03_anatomy_scale_proxy.png` 过 `<=25%` 比例与人工核对、氛围微动仅允许首尾帧 + `<=3` 参考图；**严禁使用 AI 视频模型生成珠宝 360° 翻转旋转**（须用阶段 4 Blender 真 3D 轨道视频），人工网页生图统一落盘 `<job-id>/` 任务包经 `--scan-jobs` 审核。
+3. **AI 商业视觉三类图像源与底线**：商业效果图、真人佩戴图、服饰配搭图、静物场景图及空间陈列图必须由 AI 图像生成，**严禁三维假人及三维场景替代**；明确区分 `concept`（概念设计图，允许前期直接用用户确认效果图作 AI 参考，禁冒充工程模型）、`model-render`（模型效果图）、`physical-photo`（实物摄影），不再强制前期四件透明锚点或等工厂返样。产品动态展示默认复用 05 阶段每款 1 条 15–20s 4K 16:9 纯音乐展示片（无人声/旁白/拟音），30s 商业广告片仅明确委托时制作。
 4. **人工终审门禁**：未经人类最终审定与当次授权，严禁自动对外发布任何社媒或广告投放。
 
 ## 验证与交接
-- 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 06 --copy 06-marketing-promotion.md --copy-context public_copy`（正式对外文案阻断任何残留 `[NEED_UNLOCK]`）与 `python3 -B scripts/jewelry_media_audit.py --project-root <collection-project-root> --formal-deliverables --brief COLLECTION_BRIEF.md --scan-jobs <collection-project-root> --json`（一键核验目录卫生、四大正式交付包、任务包状态机与 3A/3B 产物）。
-- 正式底稿落盘 `06-marketing/06-marketing-promotion.md`（附固定 5 段汇报摘要），分类资产落盘 `06-marketing/{copy_and_pr,wearing_shots,scene_shots,videos}/`，终稿归集至 `DELIVERABLES/03-给品牌与宣发包/` 与 `DELIVERABLES/04-视觉与视频资产包/`（见 [project-layout.md](../../references/project-layout.md)）。
-- 交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md)，逐渠道签主张，逐件验图、片与授权，按范围结项。
-- S6及包装推广双过可由 [07-deck-composer](../07-deck-composer/SKILL.md) 出05合册 vi-packaging-marketing，全案另出06九章总案。
+- 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 06 --copy <文案路径> --copy-context public_copy` 与 `python3 -B scripts/jewelry_media_audit.py --project-root <项目目录> --audit-v3 <spec.json>`。
+- 阶段成果落盘 `07-营销建议/最终结果/` 四模块（`01-产品价值与内容`、`02-终端视觉陈列`、`03-新媒体传播`、`04-公关与活动`），过程资料存 `07-营销建议/过程/`（见 [project-layout.md](../../references/project-layout.md)，禁生成 `DELIVERABLES/`；旧 2.x 只读兼容）。
+- 交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md)，完整系列汇入 `08-整体提案` 单份七章提案 PPTX + 同源 PDF；30s 商业广告片仅明确委托时制作。
 
-人物佩戴、手部服饰、现实静物、VI 壁柜立柜平柜、包装盒和手提袋效果图须摄影级 AI 生成，与同款同版 3D 1:1 产品锚层融合。实拍参考、工程底图和内部诊断分开存放。产品展示、转台、拆解与 30 秒广告成片必备克制极简纯音乐或东方器乐 BGM，加动作同步金属与阻尼 Foley。默认关闭旁白，开启另交干净稿和低沉温润语音轨。无声仅限中间件。
+人物佩戴、服饰配搭、静物场景、包装与空间商业效果图必须由 AI 图像生成，严禁三维假人及三维场景替代。产品展示片默认 15–20s 4K 16:9 仅纯音乐，严禁人声、旁白、拟音（Foley）与静音正式片。

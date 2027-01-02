@@ -227,17 +227,28 @@ LEADERSHIP_DECK_RULES = {
 
 
 def check_v3_leadership_deck(spec):
-    """核验 3.0 领导汇报单份七章提案规则：禁长短版/阶段册/重复报告，每款业务目录有独立三维结构平面图，PPT 第五章仅需代表性结构图。"""
-    need(not spec.get("extraEditions") and not spec.get("stageDecks") and not spec.get("duplicateReports"),
-         "领导汇报禁止额外生成长版、短版、阶段册及重复报告")
-    need(spec.get("edition") not in ("short", "full"), "新项目禁止拆分为长版/短版，须输出单份可编辑 PPTX 与同源 PDF")
-    need(str(spec.get("proposalPptx") or "").endswith(".pptx") and str(spec.get("proposalPdf") or "").endswith(".pdf"),
-         "完整系列默认输出一份可编辑 PPTX 及同源 PDF")
+    """核验 3.0 领导汇报单份七章提案规则（scope='full'）或单独委托阶段方案（scope='stage'）：
+    完整项目输出单份七章可编辑 PPTX 与同源 PDF；单独委托阶段仅输出指定阶段 PPTX，不强制七章、不强制 PDF、不反向触发其他阶段。"""
+    scope = str(spec.get("scope") or "full")
+    stages = spec.get("stages")
+    need(not spec.get("extraEditions") and not spec.get("duplicateReports"),
+         "领导汇报禁止额外生成长版、短版及重复报告")
+    if scope == "full":
+        need(not spec.get("stageDecks"), "完整系列领导汇报禁止默认额外生成阶段册")
+        need(spec.get("edition") not in ("short", "full"), "新项目禁止拆分为长版/短版，须输出单份可编辑 PPTX 与同源 PDF")
+        need(str(spec.get("proposalPptx") or "").endswith(".pptx") and str(spec.get("proposalPdf") or "").endswith(".pdf"),
+             "完整系列默认输出一份可编辑 PPTX 及同源 PDF")
+    else:
+        need(scope == "stage", f"不支持的 scope：{scope}")
+        target_pptx = spec.get("proposalPptx") or spec.get("stagePptx") or ""
+        need(str(target_pptx).endswith(".pptx"), "单独阶段方案须输出有效 .pptx 路径")
     from .editorial import validate_v3_proposal_chapters
     res = validate_v3_proposal_chapters(
         spec.get("chapters") or [],
         spec.get("skus") or spec.get("requiredFolderDrawingSkus") or [],
         sku_drawing_folders=spec.get("skuDrawingFolders"),
         slide_count=spec.get("slideCount"),
+        scope=scope,
+        stages=stages,
     )
     return dict(res, rules=LEADERSHIP_DECK_RULES)

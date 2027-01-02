@@ -2613,7 +2613,9 @@ def main() -> int:
         )
         if args.stage in ("01","02") and not brief_is_template_mode and not (args.allow_template and args.brief.read_bytes() == (PACK_DIR/"templates/COLLECTION_BRIEF.md").read_bytes()):
             try:
-                source = resolved_brief.parent / "01-market-research/price-sources.json"
+                source = resolved_brief.parent / "02-市场调研/过程/price-sources.json"
+                if not source.is_file():
+                    source = resolved_brief.parent / "01-market-research/price-sources.json"
                 lock = strict_json(source)
                 validate_stage("startup", lock, date.fromisoformat(args.as_of_date) if args.as_of_date else date.today())
                 if lock.get("closedDays"):
@@ -2639,6 +2641,7 @@ def main() -> int:
     elif resolved_brief is not None and not args.no_auto_conflict:
         found_cf = None
         for cand in (
+            resolved_brief.parent / "00-原始资料/CONFLICT_DECISIONS.md",
             resolved_brief.parent / "00-reference-readonly/CONFLICT_DECISIONS.md",
             resolved_brief.parent / "CONFLICT_DECISIONS.md",
         ):
@@ -2654,7 +2657,7 @@ def main() -> int:
             conflict_summary = {"status": "MISSING", "decisionEntries": 0}
             errors.append(
                 "[CONFLICT_DOC_MISSING] projectMode=takeover 存量接盘项目必须提供 "
-                "00-reference-readonly/CONFLICT_DECISIONS.md（无冲突也须显式签署 NO_CONFLICT 并附签字与日期）"
+                "00-原始资料/CONFLICT_DECISIONS.md（旧 2.x 项目兼容 00-reference-readonly/CONFLICT_DECISIONS.md，无冲突也须显式签署 NO_CONFLICT 并附签字与日期）"
             )
 
     if args.tech_pack:

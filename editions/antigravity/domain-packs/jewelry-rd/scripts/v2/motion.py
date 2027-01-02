@@ -1,8 +1,9 @@
-"""F06 九镜。只排镜和检查签约实件，不合成受限素材。"""
+"""F06 产品展示片：默认 15–20s 4K 16:9 极简多景别纯音乐；30s 商业广告片仅在显式委托时制作。"""
 import json
 import struct
 from decimal import Decimal
 from collections import Counter
+from pathlib import Path
 from jewelry_media_audit import _is_valid_image_bytes, _is_valid_stl
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ from .common import axis, count, data, digest, distinct, evidence, need, number,
 
 LAYERS=("body","mechanism","stones","surface","logo")
 AUDIO={"composition","master","performance","sample","effects"}
+PURE_MUSIC_AUDIO={"composition","master","performance","sample"}
 
 
 def model_volume(raw):
@@ -31,6 +33,59 @@ def model_volume(raw):
 
 def film(x,root):
     axis(x)
+    commercial_30 = bool(x.get("commercialAd", False) or x.get("commissioned30sAd", False))
+    legacy_compat = bool(x.get("legacyAudioCompat", False))
+    # 默认 3.0 产品展示片：15–20s、4K 16:9、30fps、极简多景别、仅纯音乐（严禁人声/旁白/拟音）
+    if not commercial_30 and not legacy_compat:
+        dur = number(x.get("duration", x.get("durationSec", 15)))
+        need(15 <= dur <= 20, f"F06 产品展示片默认时长须在 15–20 秒区间，当前：{dur}s")
+        fps = count(x.get("fps", 30), 1)
+        need(fps == 30, "F06 产品展示片默认采用 30fps")
+        need(x.get("width", 3840) == 3840 and x.get("height", 2160) == 2160, "F06 产品展示片须为 4K 16:9 (3840x2160)")
+        audit_pure_music_record({
+            "durationSec": dur,
+            "fps": fps,
+            "width": x.get("width", 3840),
+            "height": x.get("height", 2160),
+            "intermediate": bool(x.get("intermediate", False)),
+            "silent": bool(x.get("silent", False)),
+            "voice": bool(x.get("voice", False)),
+            "hasVoice": bool(x.get("hasVoice", False)),
+            "foley": bool(x.get("foley", False)),
+            "hasFoley": bool(x.get("hasFoley", False)),
+            "style": x.get("style", "minimal-instrumental"),
+            "stems": x.get("stems") if isinstance(x.get("stems"), dict) else None,
+            "cues": x.get("cues"),
+        })
+        shots_in = x.get("shots") or [
+            {"id": "S01", "view": "全貌"},
+            {"id": "S02", "view": "斜侧"},
+            {"id": "S03", "view": "局部微距"},
+            {"id": "S04", "view": "完整定格"},
+        ]
+        total_frames = int(dur * fps)
+        return dict(
+            card="F06",
+            mode="product-showcase",
+            cameraScript=x.get("cameraScript", "minimal-multi-shot"),
+            shots=shots_in,
+            frames=total_frames,
+            seconds=dur,
+            resolution="3840x2160",
+            fps=fps,
+            source=digest(x),
+            deliveryReady=False,
+            audio=dict(
+                rate=48000,
+                samples=int(dur * 48000),
+                audioMode="pure-instrumental",
+                required=["bgm"],
+                voice=False,
+                foley=False,
+                intermediate=False,
+            ),
+        )
+
     need(x["engineeringMaturity"] in {"ENG-M5","ENG-M6","ENG-M7"},"D08/D09 缺工程对象")
     sources={s["id"]:s for s in x["sources"]}
     need(len(sources)==len(x["sources"]),"重复素材")
@@ -85,11 +140,12 @@ def film(x,root):
         start=end
     actions=["read","display"]+(["paid"] if x["paid"] else [])
     asset("logo",actions)
-    need(x.get("music") is True or x.get("music") is False and not x.get("master") and x.get("intermediate") is True,"成片必须配乐与拟音")
+    need(x.get("music") is True or x.get("music") is False and not x.get("master") and x.get("intermediate") is True,"成片必须配纯音乐")
     if x["music"]:
         need(type(x.get("voice",False)) is bool,"旁白开关")
-        need(set(x["rights"])==AUDIO,"配乐权利链不全")
-        for role in AUDIO:
+        req_audio = AUDIO if legacy_compat else PURE_MUSIC_AUDIO
+        need(req_audio <= set(x["rights"]), "配乐权利链不全")
+        for role in req_audio:
             grant=x["rights"][role]
             if isinstance(grant,dict):
                 need(role=="sample" and grant.get("notUsedRef"),"缺音乐许可")
@@ -98,15 +154,19 @@ def film(x,root):
                 asset(grant,actions+["sync","adapt","distribute"])
         sheet=parse(asset("sound",["read"]))
         need(sheet.get("voice",False) is x.get("voice",False) and all(sheet[k]==x[k] for k in ("tenantId","projectId","object","rev")) and
-             sheet["stems"]["bgm"]==sources[x["rights"]["master"]] and
-             sheet["stems"]["foley"]==sources[x["rights"]["effects"]],"声音与九镜素材不符")
+             sheet["stems"]["bgm"]==sources[x["rights"]["master"]],"声音与素材不符")
+        if legacy_compat:
+            need(sheet["stems"]["foley"]==sources[x["rights"]["effects"]],"旧兼容模式拟音不符")
+        else:
+            need(not sheet.get("voice",False) and "foley" not in sheet["stems"] and "voice" not in sheet["stems"],"新规范成片严禁人声、旁白与拟音")
         if sheet.get("voice"):
             asset("voice",actions+["sync","adapt","distribute"])
             need(sheet["stems"]["voice"]==sources["voice"],"旁白素材错版")
         sound_order(sheet,root)
-        need(all(c["frame"]<start for c in sheet["cues"]),"动作帧越界")
+        if legacy_compat:
+            need(all(c["frame"]<start for c in sheet["cues"]),"动作帧越界")
     result=dict(shots=schedule,frames=start,seconds=30,grams=mass,source=digest(x),deliveryReady=False,
-                audio=dict(rate=48000,samples=1440000,required=["bgm","foley"],voice=x.get("voice",False),intermediate=not x["music"]))
+                audio=dict(rate=48000,samples=1440000,required=["bgm","foley"] if legacy_compat else ["bgm"],voice=x.get("voice",False),intermediate=not x["music"]))
     if x.get("master"):
         for gate in ("animatic","material","preview"):
             approval=parse(asset(gate,["read"]))

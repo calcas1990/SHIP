@@ -659,13 +659,36 @@ def verify_plan(plan,root,z=None):
             inspect_slide(z,slide)
 
 
-def validate_v3_proposal_chapters(chapters, skus, *, sku_drawing_folders=None, extra_editions=None, slide_count=None):
-    """核对 3.0 领导汇报单份固定七章提案：每款业务目录须有独立三维结构平面图，PPT 第五章仅展系列全貌/主推款/设计亮点与代表性结构图，禁止长短版与阶段册。"""
+def validate_v3_proposal_chapters(
+    chapters,
+    skus,
+    *,
+    sku_drawing_folders=None,
+    extra_editions=None,
+    slide_count=None,
+    scope="full",
+    stages=None,
+):
+    """核对 3.0 领导汇报单份固定七章提案（scope='full'）或单独阶段方案（scope='stage'，仅核对委托阶段，不强制七章、不强制 PDF、不反向触发其他阶段）。"""
     from .common import V3_PROPOSAL_CHAPTERS
     need(not extra_editions, f"禁止额外生成长版、短版、阶段册及重复报告：{extra_editions}")
-    expected = [c for c, _, _ in V3_PROPOSAL_CHAPTERS]
+    all_expected = [c for c, _, _ in V3_PROPOSAL_CHAPTERS]
     actual = [str(ch.get("code") or "") for ch in chapters]
-    need(actual == expected, f"整体提案章节须固定七章 {expected}，当前：{actual}")
+    if scope == "stage":
+        req_stages = [str(s).strip().zfill(2) for s in (stages or actual) if str(s).strip()]
+        need(bool(req_stages), "单独阶段方案须显式指定阶段编号（如 02,04）")
+        need(set(req_stages) <= set(all_expected), f"包含未知阶段编号：{sorted(set(req_stages) - set(all_expected))}")
+        need(actual == req_stages, f"单独阶段方案章节须严格匹配委托阶段 {req_stages}，当前：{actual}")
+        return dict(
+            passed=True,
+            scope="stage",
+            stages=req_stages,
+            chapters=actual,
+            requireSameSourcePdf=False,
+            fullProposalTriggered=False,
+            forbidExtraEditions=True,
+        )
+    need(actual == all_expected, f"整体提案章节须固定七章 {all_expected}，当前：{actual}")
     expected_skus = [str(s["sku"] if isinstance(s, dict) else s) for s in skus]
     need(expected_skus, "至少需要 1 款有效 SKU")
     ch5 = next((ch for ch in chapters if str(ch.get("code")) == "05"), {})
@@ -690,12 +713,14 @@ def validate_v3_proposal_chapters(chapters, skus, *, sku_drawing_folders=None, e
             note = f"当前 {sc} 页（建议 8–12 页，可按实际内容灵活调整）"
     return dict(
         passed=True,
-        chapters=expected,
+        scope="full",
+        chapters=all_expected,
         suggestedSlideRange=[8, 12],
         paginationNote=note,
         chapter05RepresentativeDrawingSkus=rep_skus,
         chapter05DrawingSkus=rep_skus,
         requiredFolderDrawingSkus=expected_skus,
+        requireSameSourcePdf=True,
         forbidExtraEditions=True,
     )
 

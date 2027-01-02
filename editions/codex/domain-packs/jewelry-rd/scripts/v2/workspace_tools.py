@@ -1,0 +1,508 @@
+"""轻量级 3.0 中文目录按需初始化与纯标准库 OOXML .xlsx 按需导出（零外部依赖）。"""
+import json
+import zipfile
+from decimal import Decimal
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from .common import (
+    LAYOUT_LEGACY,
+    LAYOUT_V3,
+    V3_MARKETING_SUBDIRS,
+    V3_PHASE_SUBDIRS,
+    V3_PLANNING_SHEETS,
+    V3_SKU_SUBDIRS,
+    V3_STAGE_DIRS,
+    V3_STORAGE_ONLY_STAGES,
+    detect_project_layout,
+    need,
+    sku_folder_name,
+)
+
+WORKBOOK_SPECS = {
+    "brief": ("01", "产品研发任务书.xlsx"),
+    "competitors": ("02", "竞品分析表.xlsx"),
+    "planning": ("04", "产品规划总表.xlsx"),
+    "prototyping": ("05", "产品打样清单.xlsx"),
+    "packaging": ("06", "包装物料及成本清单.xlsx"),
+}
+
+
+def _col_letter(idx: int) -> str:
+    out = ""
+    while idx > 0:
+        idx, rem = divmod(idx - 1, 26)
+        out = chr(65 + rem) + out
+    return out
+
+
+def _is_numeric(val) -> bool:
+    if isinstance(val, bool) or val is None:
+        return False
+    return isinstance(val, (int, float, Decimal))
+
+
+def _sheet_xml(headers: list[str], rows: list[list]) -> bytes:
+    all_rows = [list(headers), *[list(r) for r in rows]]
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+        "<sheetData>",
+    ]
+    for r_idx, row in enumerate(all_rows, 1):
+        lines.append(f'<row r="{r_idx}">')
+        for c_idx, val in enumerate(row, 1):
+            ref = f"{_col_letter(c_idx)}{r_idx}"
+            if val is None or val == "":
+                continue
+            if _is_numeric(val):
+                s_val = format(val, "f") if isinstance(val, Decimal) else str(val)
+                lines.append(f'<c r="{ref}" t="n"><v>{escape(s_val)}</v></c>')
+            else:
+                lines.append(
+                    f'<c r="{ref}" t="inlineStr"><is><t>{escape(str(val))}</t></is></c>'
+                )
+        lines.append("</row>")
+    lines.append("</sheetData></worksheet>")
+    return "".join(lines).encode("utf-8")
+
+
+def write_ooxml_xlsx(target: Path, sheets: list[tuple[str, list[str], list[list]]]) -> Path:
+    """用纯 Python 标准库写出合法、可被 Excel/LibreOffice/zipfile+xml 打开的 OOXML .xlsx。"""
+    need(bool(sheets), "至少需要 1 张工作表")
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    ns_main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    ns_pkg = "http://schemas.openxmlformats.org/package/2006/relationships"
+    ns_ct = "http://schemas.openxmlformats.org/package/2006/content-types"
+
+    overrides = [
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>',
+    ]
+    wb_sheets = []
+    wb_rels = [
+        f'<Relationship Id="rIdStyles" Type="{ns_rel}/styles" Target="styles.xml"/>'
+    ]
+    sheet_parts = {}
+    for idx, (name, headers, rows) in enumerate(sheets, 1):
+        safe_name = str(name).strip()[:31] or f"Sheet{idx}"
+        overrides.append(
+            f'<Override PartName="/xl/worksheets/sheet{idx}.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        )
+        wb_sheets.append(f'<sheet name="{escape(safe_name)}" sheetId="{idx}" r:id="rId{idx}"/>')
+        wb_rels.append(
+            f'<Relationship Id="rId{idx}" Type="{ns_rel}/worksheet" Target="worksheets/sheet{idx}.xml"/>'
+        )
+        sheet_parts[f"xl/worksheets/sheet{idx}.xml"] = _sheet_xml(headers, rows)
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<Types xmlns="{ns_ct}">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        + "".join(overrides)
+        + "</Types>"
+    ).encode("utf-8")
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<Relationships xmlns="{ns_pkg}">'
+        f'<Relationship Id="rId1" Type="{ns_rel}/officeDocument" Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    ).encode("utf-8")
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<workbook xmlns="{ns_main}" xmlns:r="{ns_rel}"><sheets>'
+        + "".join(wb_sheets)
+        + "</sheets></workbook>"
+    ).encode("utf-8")
+    workbook_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<Relationships xmlns="{ns_pkg}">'
+        + "".join(wb_rels)
+        + "</Relationships>"
+    ).encode("utf-8")
+    styles_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<styleSheet xmlns="{ns_main}">'
+        '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+        '<fills count="1"><fill><patternFill patternType="none"/></fill></fills>'
+        '<borders count="1"><border/></borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>'
+        "</styleSheet>"
+    ).encode("utf-8")
+
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", root_rels)
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", workbook_rels)
+        zf.writestr("xl/styles.xml", styles_xml)
+        for part_name, payload in sheet_parts.items():
+            zf.writestr(part_name, payload)
+    return target
+
+
+def _normalize_stage_codes(stages) -> list[str]:
+    if stages is None:
+        return []
+    if isinstance(stages, str):
+        raw = [s.strip() for s in stages.split(",") if s.strip()]
+    else:
+        raw = [str(s).strip() for s in stages if str(s).strip()]
+    if "full" in raw or "all" in raw:
+        return list(V3_STAGE_DIRS.keys())
+    out = []
+    for item in raw:
+        code = item.zfill(2) if item.isdigit() else item
+        need(code in V3_STAGE_DIRS, f"未知阶段编号：{item}（可选：{', '.join(V3_STAGE_DIRS)}）")
+        if code not in out:
+            out.append(code)
+    return out
+
+
+def init_v3_layout(
+    project_root: Path,
+    stages=None,
+    skus: list[dict] | None = None,
+    marketing_modules: list[str] | None = None,
+) -> dict:
+    """按实际委托阶段按需初始化 3.0 中文项目目录；旧 2.x 项目保持只读兼容，绝不原位迁移或写回。"""
+    root = Path(project_root).expanduser().resolve()
+    if root.exists() and detect_project_layout(root) == LAYOUT_LEGACY:
+        return {
+            "passed": True,
+            "layoutVersion": LAYOUT_LEGACY,
+            "readOnlyLegacy": True,
+            "created": [],
+            "warnings": ["[LEGACY_READONLY] 检测到旧 2.x 项目目录，保持只读兼容，未执行目录初始化或写回。"],
+        }
+
+    codes = _normalize_stage_codes(stages)
+    need(bool(codes), "请通过 stages 显式指定要初始化的阶段（如 02,04 或 full），不默认全建无用目录")
+    root.mkdir(parents=True, exist_ok=True)
+    created: list[str] = []
+
+    def _mk(p: Path):
+        if not p.exists():
+            p.mkdir(parents=True, exist_ok=True)
+            created.append(str(p.relative_to(root)))
+
+    for code in codes:
+        top = root / V3_STAGE_DIRS[code]
+        _mk(top)
+        if code in V3_STORAGE_ONLY_STAGES:
+            continue
+        for phase in V3_PHASE_SUBDIRS:
+            _mk(top / phase)
+        if code == "05" and skus:
+            final_dir = top / "最终结果"
+            _mk(final_dir / "00-系列整体")
+            seen = set()
+            idx = 0
+            for item in skus:
+                sku_code = str(item.get("sku") or item.get("id") or "").strip()
+                if not sku_code or sku_code in seen:
+                    continue
+                seen.add(sku_code)
+                idx += 1
+                sku_name = str(item.get("name") or sku_code).strip()
+                sku_dir = final_dir / sku_folder_name(idx, sku_code, sku_name)
+                _mk(sku_dir)
+                for sub in V3_SKU_SUBDIRS:
+                    _mk(sku_dir / sub)
+        if code == "07":
+            final_dir = top / "最终结果"
+            subs = marketing_modules if marketing_modules else list(V3_MARKETING_SUBDIRS)
+            for sub in subs:
+                need(sub in V3_MARKETING_SUBDIRS, f"未知 07 营销子目录：{sub}")
+                _mk(final_dir / sub)
+
+    return {
+        "passed": True,
+        "layoutVersion": LAYOUT_V3,
+        "readOnlyLegacy": False,
+        "projectRoot": str(root),
+        "stages": codes,
+        "createdCount": len(created),
+        "created": created,
+    }
+
+
+def _load_existing_json(root: Path, rel_candidates: tuple[str, ...]) -> dict:
+    for rel in rel_candidates:
+        p = root / rel
+        if p.is_file():
+            try:
+                obj = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(obj, dict):
+                    return obj
+            except (OSError, ValueError):
+                continue
+    return {}
+
+
+def _build_brief_sheets(data: dict) -> list[tuple[str, list[str], list[list]]]:
+    task = data.get("brief") or data
+    rows = [
+        ["系列名称", task.get("seriesName", "")],
+        ["研发背景", task.get("background", "")],
+        ["目标客群", task.get("targetAudience", "")],
+        ["销售目标", task.get("salesTarget", "")],
+        ["毛利率底线", task.get("marginFloor", "")],
+        ["开发预算上限", task.get("budgetCap", "")],
+        ["上市时间窗", task.get("launchWindow", "")],
+    ]
+    return [("产品研发任务书", ["项目", "内容"], rows)]
+
+
+def _build_competitor_sheets(data: dict) -> list[tuple[str, list[str], list[list]]]:
+    items = data.get("competitors") or []
+    headers = ["品牌", "款名", "品类", "材质成色", "克重(g)", "主石", "零售价(元)", "渠道", "核心卖点", "采样日期"]
+    rows = [
+        [
+            it.get("brand", ""),
+            it.get("name", ""),
+            it.get("category", ""),
+            it.get("material", ""),
+            it.get("weightG", ""),
+            it.get("mainStone", ""),
+            it.get("priceCny", ""),
+            it.get("channel", ""),
+            it.get("sellingPoint", ""),
+            it.get("sampledAt", ""),
+        ]
+        for it in items
+    ]
+    return [("竞品分析表", headers, rows)]
+
+
+def _build_planning_sheets(root: Path, data: dict) -> list[tuple[str, list[str], list[list]]]:
+    """生成固定 8 张工作表的《产品规划总表.xlsx》，直接复用已有 JSON/channel.py/bom 数据，不重复计算。"""
+    planning_json = _load_existing_json(
+        root,
+        (
+            f"{V3_STAGE_DIRS['04']}/过程/planning-data.json",
+            f"{V3_STAGE_DIRS['04']}/过程/channel-allocation.json",
+        ),
+    )
+    bom_json = _load_existing_json(
+        root,
+        (
+            f"{V3_STAGE_DIRS['04']}/过程/bom-budget.json",
+            "02-product-planning/bom-budget.json",
+        ),
+    )
+    merged = {**planning_json, **(data.get("planning") or data)}
+    channel_plan = merged.get("channelPlan") or merged.get("allocation") or {}
+    skus = merged.get("skus") or bom_json.get("skus") or []
+
+    # 1. 渠道规划
+    tier_rows = []
+    for tier_code, info in (channel_plan.get("tiers") or merged.get("channels") or {}).items():
+        if isinstance(info, dict):
+            tier_rows.append([
+                tier_code,
+                info.get("label", ""),
+                info.get("uniqueSkuCount", len(info.get("skus") or [])),
+                info.get("spotUnits", ""),
+                info.get("appointmentCount", ""),
+                info.get("pricingMode", ""),
+            ])
+    # 2. 产品规划
+    prod_rows = []
+    for s in skus:
+        prod_rows.append([
+            s.get("sku") or s.get("skuCode") or s.get("id") or "",
+            s.get("name", ""),
+            s.get("category", ""),
+            s.get("operatingRole") or s.get("role") or "",
+            s.get("attribute") or s.get("productAttribute") or "",
+            s.get("material", ""),
+            s.get("targetWeightG") or s.get("maxWeightG") or s.get("weightG") or "",
+            s.get("retailPriceCny") or s.get("priceCny") or "",
+            s.get("exclusiveTier", ""),
+        ])
+    # 3. 渠道配货（直接复用 channelPlan.allocations 或 perSkuSummary，不重复计算）
+    alloc_rows = []
+    for row in (channel_plan.get("allocations") or merged.get("allocations") or []):
+        alloc_rows.append([
+            row.get("tier", ""),
+            row.get("sku", ""),
+            row.get("mode", "spot"),
+            row.get("stores", ""),
+            row.get("perStore", ""),
+            row.get("reserve", ""),
+            row.get("netProduction", ""),
+        ])
+    # 4. 价格规划
+    price_rows = [
+        [
+            s.get("sku") or s.get("skuCode") or "",
+            s.get("name", ""),
+            s.get("priceTier", ""),
+            s.get("pricingMode", ""),
+            s.get("retailPriceCny") or s.get("priceCny") or "",
+        ]
+        for s in skus
+    ]
+    # 5. 成本利润（直接复用 bom / costRows）
+    cost_src = merged.get("costProfit") or bom_json.get("skus") or skus
+    cost_rows = [
+        [
+            c.get("sku") or c.get("skuCode") or "",
+            c.get("name", ""),
+            c.get("bomCostCny") or c.get("totalCostCny") or "",
+            c.get("retailPriceCny") or c.get("priceCny") or "",
+            c.get("grossMarginPct", ""),
+            c.get("stressGoldPlus15MarginPct", ""),
+            c.get("stressGoldMinus15MarginPct", ""),
+        ]
+        for c in cost_src
+    ]
+    # 6. 销售预测
+    forecast_rows = [
+        [
+            f.get("wave", ""),
+            f.get("tier", ""),
+            f.get("forecastUnits", ""),
+            f.get("forecastRevenueCny", ""),
+            f.get("bepUnits", ""),
+        ]
+        for f in (merged.get("salesForecast") or [])
+    ]
+    # 7. 上市计划
+    launch_rows = [
+        [
+            l.get("wave", ""),
+            l.get("skus", ""),
+            l.get("launchDate", ""),
+            l.get("firstBatchUnits", ""),
+            l.get("packagingLeadDays", ""),
+        ]
+        for l in (merged.get("launchPlan") or [])
+    ]
+    # 8. 研发任务
+    rd_rows = [
+        [
+            s.get("sku") or s.get("skuCode") or "",
+            s.get("name", ""),
+            s.get("targetWeightG") or s.get("maxWeightG") or "",
+            s.get("bomCostCny") or s.get("costCapCny") or "",
+            s.get("dueDate", ""),
+            s.get("owner", ""),
+        ]
+        for s in skus
+    ]
+
+    sheet_defs = [
+        (V3_PLANNING_SHEETS[0], ["渠道层级", "定位", "入选款数", "首铺现货件数", "预约款数", "定价模式"], tier_rows),
+        (V3_PLANNING_SHEETS[1], ["款号", "品名", "品类", "经营角色", "产品属性", "材质", "目标克重(g)", "建议零售价(元)", "专供渠道"], prod_rows),
+        (V3_PLANNING_SHEETS[2], ["渠道层级", "款号", "配货模式", "首铺门店数", "单店配货", "独立备货", "首批净生产数"], alloc_rows),
+        (V3_PLANNING_SHEETS[3], ["款号", "品名", "价格档位", "定价模式", "建议零售价(元)"], price_rows),
+        (V3_PLANNING_SHEETS[4], ["款号", "品名", "单件BOM成本(元)", "建议零售价(元)", "基准毛利率(%)", "金价+15%毛利(%)", "金价-15%毛利(%)"], cost_rows),
+        (V3_PLANNING_SHEETS[5], ["波次", "渠道层级", "预计销量(件)", "预计销售额(元)", "盈亏平衡点(件)"], forecast_rows),
+        (V3_PLANNING_SHEETS[6], ["波次", "入选款号", "上市日期", "首批生产量", "包材周期(天)"], launch_rows),
+        (V3_PLANNING_SHEETS[7], ["款号", "品名", "克重上限(g)", "成本上限(元)", "交付节点", "负责人"], rd_rows),
+    ]
+    return sheet_defs
+
+
+def _build_prototyping_sheets(data: dict) -> list[tuple[str, list[str], list[list]]]:
+    skus = data.get("skus") or data.get("prototyping") or []
+    headers = ["序号", "款号", "品名", "材质成色", "目标净重(g)", "主副石规格", "工艺要求", "打样数量", "状态"]
+    rows = [
+        [
+            idx,
+            s.get("sku") or s.get("skuCode") or "",
+            s.get("name", ""),
+            s.get("material", ""),
+            s.get("targetWeightG") or s.get("weightG") or "",
+            s.get("stones", ""),
+            s.get("craft", ""),
+            s.get("sampleQty", 1),
+            s.get("status", "待起版"),
+        ]
+        for idx, s in enumerate(skus, 1)
+    ]
+    return [("产品打样清单", headers, rows)]
+
+
+def _build_packaging_sheets(root: Path, data: dict) -> list[tuple[str, list[str], list[list]]]:
+    pkg_json = _load_existing_json(
+        root,
+        (
+            f"{V3_STAGE_DIRS['06']}/过程/packaging-spec.json",
+            "05-vi-packaging/packaging/packaging-spec.json",
+        ),
+    )
+    items = data.get("packagingItems") or pkg_json.get("items") or []
+    headers = ["物料名称", "适用渠道", "材质规格", "印后工艺", "起订量", "单价(元)", "占零售价比例(%)"]
+    rows = [
+        [
+            it.get("name", ""),
+            it.get("tier", ""),
+            it.get("material", ""),
+            it.get("finish", ""),
+            it.get("moq", ""),
+            it.get("unitCostCny", ""),
+            it.get("costRatioPct", ""),
+        ]
+        for it in items
+    ]
+    return [("包装物料及成本清单", headers, rows)]
+
+
+def export_standard_xlsx(project_root: Path, workbooks, data: dict | None = None) -> dict:
+    """按实际委托按需导出标准业务 Excel（纯标准库生成，不默认全量生成，旧 2.x 项目只读拒绝写回）。"""
+    root = Path(project_root).expanduser().resolve()
+    if root.exists() and detect_project_layout(root) == LAYOUT_LEGACY:
+        return {
+            "passed": False,
+            "layoutVersion": LAYOUT_LEGACY,
+            "readOnlyLegacy": True,
+            "exported": [],
+            "errors": ["[LEGACY_READONLY] 检测到旧 2.x 项目目录，保持只读兼容，禁止写回 3.0 Excel。"],
+        }
+
+    if isinstance(workbooks, str):
+        req = [w.strip() for w in workbooks.split(",") if w.strip()]
+    else:
+        req = [str(w).strip() for w in (workbooks or []) if str(w).strip()]
+    need(bool(req), f"请显式指定要导出的工作簿（可选：{', '.join(WORKBOOK_SPECS)}），不默认全量生成")
+    payload = data or {}
+    exported = []
+    for key in req:
+        need(key in WORKBOOK_SPECS, f"未知工作簿类型：{key}（可选：{', '.join(WORKBOOK_SPECS)}）")
+        stage_code, filename = WORKBOOK_SPECS[key]
+        out_path = root / V3_STAGE_DIRS[stage_code] / "最终结果" / filename
+        if key == "brief":
+            sheets = _build_brief_sheets(payload)
+        elif key == "competitors":
+            sheets = _build_competitor_sheets(payload)
+        elif key == "planning":
+            sheets = _build_planning_sheets(root, payload)
+        elif key == "prototyping":
+            sheets = _build_prototyping_sheets(payload)
+        else:
+            sheets = _build_packaging_sheets(root, payload)
+        write_ooxml_xlsx(out_path, sheets)
+        exported.append({
+            "workbook": key,
+            "path": str(out_path),
+            "relativePath": str(out_path.relative_to(root)),
+            "sheetNames": [s[0] for s in sheets],
+            "sheetCount": len(sheets),
+            "bytes": out_path.stat().st_size,
+        })
+
+    return {
+        "passed": True,
+        "layoutVersion": LAYOUT_V3,
+        "projectRoot": str(root),
+        "exportedCount": len(exported),
+        "exported": exported,
+    }
