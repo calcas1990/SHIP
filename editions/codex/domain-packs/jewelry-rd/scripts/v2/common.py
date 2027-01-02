@@ -21,8 +21,8 @@ V3_STAGE_DIRS = {
     "01": "01-研发目标",
     "02": "02-市场调研",
     "03": "03-研发方向",
-    "04": "04-产品规划",
-    "05": "05-产品设计",
+    "04": "04-产品设计",
+    "05": "05-产品规划",
     "06": "06-包装建议",
     "07": "07-营销建议",
     "08": "08-整体提案",
@@ -59,8 +59,8 @@ V3_PROPOSAL_CHAPTERS = (
     ("01", "研发目标", "01-研发目标"),
     ("02", "市场研究", "02-市场调研"),
     ("03", "研发方向", "03-研发方向"),
-    ("04", "产品规划", "04-产品规划"),
-    ("05", "产品设计与三维建模", "05-产品设计"),
+    ("04", "产品设计与三维建模", "04-产品设计"),
+    ("05", "产品规划", "05-产品规划"),
     ("06", "包装建议", "06-包装建议"),
     ("07", "营销建议", "07-营销建议"),
 )
@@ -102,7 +102,7 @@ def detect_project_layout(project_root):
 
 
 def card_to_v3_stage(card):
-    """旧卡号到新中文一级目录的显式映射（严禁用数组下标推算）。"""
+    """旧卡号到新中文一级目录的显式映射（严禁用数组下标推算；新序：先 04 产品设计，再 05 产品规划）。"""
     if card == "XDeck":
         return V3_STAGE_DIRS["08"]
     if not isinstance(card, str) or len(card) < 2:
@@ -111,16 +111,20 @@ def card_to_v3_stage(card):
     if prefix == "A":
         return V3_STAGE_DIRS["02"]
     if prefix == "B":
-        return V3_STAGE_DIRS["04"]
+        return V3_STAGE_DIRS["05"]
     if prefix == "C":
         return V3_STAGE_DIRS["03"]
     if prefix == "D":
-        return V3_STAGE_DIRS["05"]
+        return V3_STAGE_DIRS["04"]
     if prefix == "E":
-        num = int(card[1:]) if card[1:].isdigit() else 1
-        return V3_STAGE_DIRS["06"] if num <= 4 else V3_STAGE_DIRS["07"]
+        return V3_STAGE_DIRS["06"]
     if prefix == "F":
-        return V3_STAGE_DIRS["05"]
+        num = int(card[1:]) if card[1:].isdigit() else 1
+        if num in (1, 4):
+            return V3_STAGE_DIRS["04"]
+        if num in (2, 3, 5):
+            return V3_STAGE_DIRS["06"]
+        return V3_STAGE_DIRS["07"]
     if prefix == "G":
         return V3_STAGE_DIRS["07"]
     raise Block(f"未映射卡号：{card}")
@@ -168,7 +172,7 @@ def build_v3_delivery_plan(series_name, skus, scope="full"):
     sku_entries = []
     for idx, s in enumerate(unique_skus, 1):
         folder = sku_folder_name(idx, s["sku"], s["name"])
-        base = f"{V3_STAGE_DIRS['05']}/最终结果/{folder}"
+        base = f"{V3_STAGE_DIRS['04']}/最终结果/{folder}"
         sku_entries.append({
             "index": idx,
             "sku": s["sku"],
@@ -178,6 +182,7 @@ def build_v3_delivery_plan(series_name, skus, scope="full"):
             "engineeringDrawingDir": f"{base}/03-工程结构图",
             "sixViewFiles": [f"{base}/04-六面白底图/{fn}" for fn in V3_SIX_VIEW_FILES],
             "videoFile": f"{base}/05-产品展示视频/{s['sku']}-产品展示.mp4",
+            "marketingVideoStage": V3_STAGE_DIRS["07"],
             "videoSpec": {
                 "durationSec": 15,
                 "maxDurationSec": 20,
@@ -193,6 +198,7 @@ def build_v3_delivery_plan(series_name, skus, scope="full"):
                 "commercial": f"{base}/06-商业效果图",
                 "wearing": f"{base}/07-模特配搭图",
                 "stillLife": f"{base}/08-静物场景图",
+                "packagingStage": V3_STAGE_DIRS["06"],
             },
             "factoryPackDir": f"{base}/09-工厂起版资料",
         })
@@ -201,6 +207,7 @@ def build_v3_delivery_plan(series_name, skus, scope="full"):
         "layoutVersion": LAYOUT_V3,
         "seriesName": series_name,
         "scope": "full",
+        "workflowOrder": "design-before-planning",
         "uniqueSkuCount": n,
         "fullProposalTriggered": True,
         "counts": {
@@ -215,7 +222,7 @@ def build_v3_delivery_plan(series_name, skus, scope="full"):
         "proposalPptx": f"{proposal_base}.pptx",
         "proposalPdf": f"{proposal_base}.pdf",
         "marketingOutputs": [f"{V3_STAGE_DIRS['07']}/最终结果/{sub}" for sub in V3_MARKETING_SUBDIRS],
-        "planningWorkbook": f"{V3_STAGE_DIRS['04']}/最终结果/产品规划总表.xlsx",
+        "planningWorkbook": f"{V3_STAGE_DIRS['05']}/最终结果/产品规划总表.xlsx",
         "planningSheets": list(V3_PLANNING_SHEETS),
         "skuDeliverables": sku_entries,
     }

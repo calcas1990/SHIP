@@ -1,5 +1,5 @@
-"""柜位版本独立评分、渠道冲突、跨柜资源与补货。"""
-from decimal import Decimal as D
+"""柜位版本独立评分、渠道冲突、跨柜资源、单店底向上销量推算与补货。"""
+from decimal import Decimal as D, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 from itertools import combinations
 from .common import (
     TIERS,
@@ -20,6 +20,108 @@ from .common import (
 WEIGHTS = dict(demand=25,difference=20,contribution=25,supply=15,cabinet=15)
 ROLES = ("couture","image","volume","traffic")
 LEGACY_TO_OPERATING_ROLE = {"couture": "主推款", "image": "主推款", "volume": "辅助款", "traffic": "促销款"}
+BOTTOM_UP_REQUIRED_FACTORS = (
+    "storeCount",
+    "countersPerStore",
+    "seriesCount",
+    "seriesSalesShare",
+    "avgOrderValue",
+    "sellThroughRate",
+    "replenishmentCycleDays",
+)
+
+
+def derive_bottom_up_sales(spec: dict) -> dict:
+    """从单店实际经营能力底向上推算可承接销量，严禁自上而下拍脑袋预设总销量。
+    必填因子：storeCount / countersPerStore / seriesCount / seriesSalesShare /
+    avgOrderValue / sellThroughRate / replenishmentCycleDays。
+    """
+    need(isinstance(spec, dict), "storeCapacity 必须为对象")
+    need(
+        not spec.get("topDownPresetVolume") and not spec.get("arbitraryTotalVolume"),
+        "严禁自上而下拍脑袋预设总销量，须从单店实际经营能力底向上推算",
+    )
+    for k in BOTTOM_UP_REQUIRED_FACTORS:
+        need(k in spec and spec[k] is not None, f"单店底向上推算缺少必填因子：{k}")
+
+    store_count = count(spec["storeCount"], 1)
+    counters_per_store = count(spec["countersPerStore"], 1)
+    series_count = count(spec["seriesCount"], 1)
+    series_sales_share = positive(spec["seriesSalesShare"])
+    need(series_sales_share <= D(1), "单系列销售占比 seriesSalesShare 须在 (0, 1] 之间")
+    avg_order_value = positive(spec["avgOrderValue"])
+    sell_through_rate = positive(spec["sellThroughRate"])
+    need(sell_through_rate <= D(1), "动销率 sellThroughRate 须在 (0, 1] 之间")
+    replenishment_cycle_days = count(spec["replenishmentCycleDays"], 1)
+
+    horizon_days = count(spec["horizonDays"], 1) if spec.get("horizonDays") is not None else count(spec.get("horizonMonths", 1), 1) * 30
+    cycles = D(horizon_days) / D(replenishment_cycle_days)
+    months = D(horizon_days) / D(30)
+
+    has_counter_rev = spec.get("monthlyCounterRevenue") is not None
+    has_store_rev = spec.get("monthlyStoreRevenue") is not None
+    has_display_units = spec.get("perStoreDisplayUnits") is not None
+    need(
+        has_counter_rev or has_store_rev or has_display_units,
+        "单店底向上推算须提供 monthlyCounterRevenue、monthlyStoreRevenue 或 perStoreDisplayUnits 至少一项经营基数",
+    )
+
+    per_store_monthly_rev = None
+    demand_units_per_store_horizon = None
+    if has_store_rev:
+        per_store_monthly_rev = positive(spec["monthlyStoreRevenue"])
+    elif has_counter_rev:
+        per_store_monthly_rev = positive(spec["monthlyCounterRevenue"]) * D(counters_per_store)
+
+    if per_store_monthly_rev is not None:
+        series_monthly_rev_per_store = per_store_monthly_rev * series_sales_share
+        demand_units_per_store_horizon = (series_monthly_rev_per_store / avg_order_value) * months
+
+    display_cap_units_per_store_horizon = None
+    per_store_display_units = None
+    if has_display_units:
+        per_store_display_units = count(spec["perStoreDisplayUnits"], 1)
+        display_cap_units_per_store_horizon = D(per_store_display_units) * sell_through_rate * cycles
+
+    if demand_units_per_store_horizon is not None and display_cap_units_per_store_horizon is not None:
+        per_store_horizon_real = min(demand_units_per_store_horizon * sell_through_rate, display_cap_units_per_store_horizon)
+    elif demand_units_per_store_horizon is not None:
+        per_store_horizon_real = demand_units_per_store_horizon * sell_through_rate
+    else:
+        per_store_horizon_real = display_cap_units_per_store_horizon
+
+    total_consumer_sales = int((per_store_horizon_real * D(store_count)).to_integral_value(rounding=ROUND_FLOOR))
+    per_store_monthly_units = (per_store_horizon_real / months).quantize(D("0.01"), rounding=ROUND_HALF_UP)
+    total_monthly_units = (D(total_consumer_sales) / months).quantize(D("0.01"), rounding=ROUND_HALF_UP)
+    if per_store_display_units is not None:
+        rec_store_allocation = per_store_display_units * store_count
+    else:
+        eff_cycles = max(D(1), cycles)
+        per_store_alloc = int((per_store_horizon_real / eff_cycles / sell_through_rate).to_integral_value(rounding=ROUND_CEILING)) if per_store_horizon_real > 0 else 0
+        rec_store_allocation = per_store_alloc * store_count
+
+    implied_horizon_rev = (D(total_consumer_sales) * avg_order_value).quantize(D("0.01"), rounding=ROUND_HALF_UP)
+    return {
+        "method": "bottom_up_store_capacity",
+        "topDownPresetBlocked": True,
+        "horizonDays": horizon_days,
+        "replenishmentCycles": cycles.quantize(D("0.01"), rounding=ROUND_HALF_UP),
+        "factors": {
+            "storeCount": store_count,
+            "countersPerStore": counters_per_store,
+            "seriesCount": series_count,
+            "seriesSalesShare": series_sales_share,
+            "avgOrderValue": avg_order_value,
+            "sellThroughRate": sell_through_rate,
+            "replenishmentCycleDays": replenishment_cycle_days,
+            "equalSeriesShareReference": (D(1) / D(series_count)).quantize(D("0.0001"), rounding=ROUND_HALF_UP),
+        },
+        "perStoreMonthlyUnits": per_store_monthly_units,
+        "totalMonthlyConsumerUnits": total_monthly_units,
+        "consumerRetailSales": total_consumer_sales,
+        "recommendedStoreAllocation": rec_store_allocation,
+        "impliedHorizonRetailRevenue": implied_horizon_rev,
+    }
 
 
 def mismatch(c):
@@ -294,8 +396,28 @@ def plan_series_allocation(x):
         },
     }
 
+    bottom_up = derive_bottom_up_sales(x["storeCapacity"]) if isinstance(x.get("storeCapacity"), dict) else None
+    full_initial_alloc = scopes_summary["fullAssortment"]["totalInitialLaunchUnits"]
+    full_net_prod = scopes_summary["fullAssortment"]["totalNetProductionUnits"]
+    raw_layers = x.get("volumeLayers") if isinstance(x.get("volumeLayers"), dict) else {}
+    need(
+        not raw_layers.get("equateVolumeLayers") and not raw_layers.get("treatShipmentsAsRetailSales"),
+        "严禁混用或等同工厂出货量、渠道采购量、门店铺货量与消费者实际购买量",
+    )
+    volume_layers = {
+        "factoryShipments": count(raw_layers["factoryShipments"], 0) if raw_layers.get("factoryShipments") is not None else full_net_prod,
+        "channelPurchases": count(raw_layers["channelPurchases"], 0) if raw_layers.get("channelPurchases") is not None else (first_batch_units if first_batch_units > 0 else "unknown"),
+        "storeAllocation": count(raw_layers["storeAllocation"], 0) if raw_layers.get("storeAllocation") is not None else full_initial_alloc,
+        "consumerRetailSales": (
+            count(raw_layers["consumerRetailSales"], 0)
+            if raw_layers.get("consumerRetailSales") is not None
+            else (bottom_up["consumerRetailSales"] if bottom_up is not None else "unknown")
+        ),
+        "layersStrictlySeparated": True,
+    }
+
     return {
-        "workbook": "04-产品规划/最终结果/产品规划总表.xlsx",
+        "workbook": "05-产品规划/最终结果/产品规划总表.xlsx",
         "sheets": list(V3_PLANNING_SHEETS),
         "seriesUniqueSkuCount": len(catalog),
         "channelSkuSum": channel_sku_sum,
@@ -303,9 +425,11 @@ def plan_series_allocation(x):
         "appointmentSkus": sorted(appointment_skus),
         "tiers": tier_rows,
         "scopes": scopes_summary,
+        "bottomUpSales": bottom_up,
+        "volumeLayers": volume_layers,
         "uncoveredTiers": [t for t in TIERS if t not in tier_rows],
         "referenceOnlyPricing": True,
-        "binding": digest({"products": catalog, "tiers": tier_rows, "scopes": scopes_summary}),
+        "binding": digest({"products": catalog, "tiers": tier_rows, "scopes": scopes_summary, "volumeLayers": volume_layers}),
     }
 
 

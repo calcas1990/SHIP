@@ -42,6 +42,25 @@ TRIGGERS.update(cad04=r"CAD(?:04|审计|回读|几何|建模)|STL(?:导出|回�
                 layout07=r"排版07|双版(?:终稿|出册|汇报|提案)|瑞士网格|06双版|母版M(?:0[1-9]|1[0-2])")
 TRIGGERS["craft03"]+="|工艺核价|成型决策|热序|肌理词典|链扣公差"
 LEGACY = {"01":"A","02":"B","03":"CD","04":"D","05":"E","06":"FG","07":"XDeck"}
+V3_PRE_STAGE_SEARCH_RULES = {
+    "01": "先查品类行业大盘基准与研发周期参考",
+    "02": "先联网查整体市场大局、消费趋势、国外顶奢与国内知名品牌真实在售竞品（六同对比，留来源与日期）",
+    "03": "先查文化历史文献/文物纹样演变与多形态参考，不凭空臆造",
+    "04": "先搜市面同类基本型竞品实拍图，再联网查商标（14/35/18/26类等）与外观设计专利排雷，无雷再做矩阵拓展与3D建模",
+    "05": "先联网查竞品系列组盘逻辑与M1–M4分级渠道配货打法、深圳水贝等产业带最新同类工艺工厂批发工费与实时金价，再算单店底向上销量、成本利润与三方合作",
+    "06": "先查头部品牌同级门店陈列、道具工艺与包材材质参考",
+    "07": "先查行业最新快闪案例、跨界共创标杆、平台热点与最新广告法/国标宣传红线",
+}
+V3_CONFIRMATION_CARD_POLICY = {
+    "stageEndGateRequired": True,
+    "midStageClarifyRequired": True,
+    "optionCountRange": [2, 4],
+    "recommendedMarker": "★",
+    "internalDefaultFullData": True,
+    "externalMaskOnlyWhenExplicit": True,
+    "reuseExistingVerifiedResearch": True,
+    "unknownLabelWhenUnverifiable": "待核实/未知",
+}
 
 
 def match(text, idx):
@@ -188,11 +207,19 @@ def route(x):
     if not explicit and not opts and not ext and not re.search("珠宝|首饰|黄金|吊坠|项链|钻石|戒指|耳饰|配链|穿链|佩戴图|竞品|整店|柜位|审美锚|商业片|配托|婚嫁旅程|自戴旅程|[A-G]\\d\\d|XDeck",text,re.I) and not x.get("jewelry"):
         need(False,"请限定珠宝对象")
     edges={k:list(idx.get(k,{}).get("requires",[])) for k in selected}
-    # 新规范硬顺序：先规划（B）后逐款设计（D），研发方向（C）可在规划前完成母形与概念探索，但不提前批量画具体款
-    if layout_version==LAYOUT_V3 and "D01" in edges:
-        for plan_card in ("B01","B02","B03","B04"):
-            if plan_card in selected and plan_card not in edges["D01"]:
-                edges["D01"].append(plan_card)
+    # 新规范硬顺序（layoutVersion 3.0）：先 04 产品设计（D01..D09），再 05 产品规划（B01..B07）承接产品家族与 3D 理论克重
+    if layout_version==LAYOUT_V3:
+        if "C01" in edges and "B01" in edges["C01"]:
+            edges["C01"]=[p for p in edges["C01"] if p!="B01"]
+            if "A01" in selected and "A01" not in edges["C01"]:
+                edges["C01"].append("A01")
+        if "D09" in edges and "B04" in edges["D09"]:
+            edges["D09"]=[p for p in edges["D09"] if p!="B04"]
+        design_anchor=next((c for c in ("D09","D08","D02","D01") if c in selected),None)
+        if design_anchor:
+            for plan_card in ("B01","B02","B04"):
+                if plan_card in edges and design_anchor not in edges[plan_card]:
+                    edges[plan_card].append(design_anchor)
     if "XDeck" in selected:
         edges["XDeck"]=[k for k in selected if k!="XDeck"]
     if "store" in ext and "B07" in edges:
@@ -206,11 +233,11 @@ def route(x):
     production={}
     for k in order:
         if k in ("F02","F03","F05","E02","E05","E06","E07","E08"):
-            production[k]="商业视觉仅使用 AI 图像生成，复用已确认设计图与六面图锚定，严禁用三维人物或三维场景代替"
+            production[k]="商业视觉仅使用 AI 图像生成，复用已确认设计图与六面图锚定，严禁用三维人物或三维场景代替（归口 06-包装建议）"
         elif k in ("D08","D09","F01","F04"):
-            production[k]="真实三维模型仅负责产品与工程（结构平面图与正/背/左/右/顶/底六面纯白正交图）"
+            production[k]="真实三维模型仅负责产品与工程（结构平面图与正/背/左/右/顶/底六面纯白正交图，归口 04-产品设计）"
         elif k=="F06":
-            production[k]="单条 15-20s 4K 16:9 极简多景别产品展示片，仅纯音乐，无人声、无拟音、无静音"
+            production[k]="单条 15-20s 4K 16:9 极简多景别产品展示片，仅纯音乐，无人声、无拟音、无静音（归口 07-营销建议）"
     if re.search("纯3[Dd]|纯三维|只用[Bb]lender",text) and set(order)&{"F02","F03","F05"}:
         need(False,"场景与佩戴禁止纯三维，请改用摄影级 AI 与同版 3D 锚点")
     stage_map={k:card_to_v3_stage(k) for k in order}
@@ -220,8 +247,13 @@ def route(x):
     audience=normalize_audience(x.get("audience"))
     req_scope=str(x.get("scope") or ("cooperation" if ext==["cooperation"] else "full" if opts=="full" else "stage"))
     separate_stage_decks=bool(x.get("separateStageDecks")) or bool(re.search("分别出|各出独立|单独出两份",text))
+    active_stage_codes=sorted({c["code"] for c in chapter_map.values() if c["code"] in V3_PRE_STAGE_SEARCH_RULES})
+    pre_stage_search={c:V3_PRE_STAGE_SEARCH_RULES[c] for c in active_stage_codes}
     return dict(production=production,state="rescope" if removed and (opts or explicit or ext) else "plan",cards=order,
-                layoutVersion=layout_version,planningBeforeDesign=layout_version==LAYOUT_V3,
+                layoutVersion=layout_version,workflowOrder="design-before-planning" if layout_version==LAYOUT_V3 else "legacy-2.x",
+                designBeforePlanning=layout_version==LAYOUT_V3,planningBeforeDesign=False,
+                preStageResearchRequired=layout_version==LAYOUT_V3,preStageSearchChecklist=pre_stage_search,
+                confirmationCardPolicy=V3_CONFIRMATION_CARD_POLICY if layout_version==LAYOUT_V3 else None,
                 audience=audience,scope=req_scope,separateStageDecks=separate_stage_decks,
                 stageMap=stage_map,chapterMap=chapter_map,
                 proposalChapters=[{"code":c,"title":t,"stageDir":d} for c,t,d in V3_PROPOSAL_CHAPTERS] if layout_version==LAYOUT_V3 and "XDeck" in order else [],

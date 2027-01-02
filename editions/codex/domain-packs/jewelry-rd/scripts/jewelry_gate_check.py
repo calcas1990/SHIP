@@ -2464,8 +2464,8 @@ def verify_v3_layout(project_root: Path) -> dict:
                 if invalid_phases:
                     errors.append(f"[V3_PHASE_SUBDIR_INVALID] {child.name} 仅允许 过程/ 与 最终结果/ 两个直接子目录，发现：{', '.join(invalid_phases)}")
 
-    # 检查 05-产品设计/最终结果 下逐款目录命名与子目录
-    design_final = root / V3_STAGE_DIRS["05"] / "最终结果"
+    # 检查 04-产品设计/最终结果 下逐款目录命名与子目录
+    design_final = root / V3_STAGE_DIRS["04"] / "最终结果"
     if design_final.is_dir():
         sku_subdir_set = set(V3_SKU_SUBDIRS)
         for item in sorted(design_final.iterdir()):

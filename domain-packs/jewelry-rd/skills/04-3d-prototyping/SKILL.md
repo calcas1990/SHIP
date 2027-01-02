@@ -29,7 +29,7 @@ description: "SHIP jewelry-rd 阶段 4：本机 Blender + MCP 珠宝概念白模
 
 ## 验证与交接
 - 运行：`python3 -B scripts/blender_jewelry_audit.py --verify-report audit.json`、`--verify-tech-pack FACTORY_TECH_PACK.json --audit-report audit.json --bom-report bom.json --project-root <dir>`、`jewelry_weight_bom.py --input FACTORY_TECH_PACK.json` 与 `blender_video_reel.py --check-env --json`；实测克重或石数变动超 `±10%` 即跑 `--delta-check` 反推新 BOM 与建议零售价并申请确认。
-- 逐款最终成果直接落盘 `05-产品设计/最终结果/<序号-款号-产品名称>/`（`02-三维模型`、`03-工程结构图`、`04-六面白底图`、`05-产品展示视频`、`09-工厂起版资料`），过程文件存 `05-产品设计/过程/`（见 [project-layout.md](../../references/project-layout.md)，禁生成 `DELIVERABLES/` 与 `.blend1`；旧 2.x 项目只读兼容）。
+- 逐款最终成果直接落盘 `04-产品设计/最终结果/<序号-款号-产品名称>/`（`02-三维模型`、`03-工程结构图`、`04-六面白底图`、`05-产品展示视频`、`09-工厂起版资料`，其中产品场景/佩戴图归 `06-包装建议`、展示视频由 `07-营销建议` 统筹发布），过程文件存 `04-产品设计/过程/`（见 [project-layout.md](../../references/project-layout.md)，禁生成 `DELIVERABLES/` 与 `.blend1`；旧 2.x 项目只读兼容）。
 - 经决策者拍板后交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md) 移交 [05-collection-vi-packaging](../05-collection-vi-packaging/SKILL.md)。
 
 Blender 仅限工程建模、工程结构图、六面纯白正交图与 15–20s 4K 16:9 纯音乐产品展示片，严禁三维假人及三维场景替代商业视觉。展示片仅用克制极简纯音乐或东方器乐 BGM，严禁人声、旁白、拟音（Foley）与静音正式片；30s 商业广告片仅明确委托时制作。

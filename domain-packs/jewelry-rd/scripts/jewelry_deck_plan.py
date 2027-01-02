@@ -335,7 +335,7 @@ def build_v3_proposal_plan(
                 "subtitle": f"受众：{'内部领导' if eff_audience == 'internal' else '工厂洽谈' if eff_audience == 'factory' else '品牌与渠道' if eff_audience == 'channel' else '项目执行'}",
                 "bullets": [],
             },
-            _build_cooperation_slide(2, "04"),
+            _build_cooperation_slide(2, "05"),
         ]
         final_slides = _finalize_slides(slides)
         return {
@@ -350,7 +350,7 @@ def build_v3_proposal_plan(
             "videoTriggered": False,
             "forbidExtraEditions": True,
             "seriesName": series_name,
-            "proposalPptx": f"04-产品规划/最终结果/{series_name}-合作方案-{eff_audience}.pptx",
+            "proposalPptx": f"05-产品规划/最终结果/{series_name}-合作方案-{eff_audience}.pptx",
             "proposalPdf": None,
             "chapters": [],
             "cooperationSummary": coop_disclosed,
@@ -378,7 +378,7 @@ def build_v3_proposal_plan(
                     scope="stage",
                     stages=[st_code],
                     audience=eff_audience,
-                    cooperation=cooperation if st_code == "04" else None,
+                    cooperation=cooperation if st_code == "05" else None,
                     separate_stage_decks=False,
                     bilateral_disclosure=bilateral_disclosure,
                 )
@@ -393,46 +393,67 @@ def build_v3_proposal_plan(
                 "audience": eff_audience,
                 "requireSameSourcePdf": False,
                 "fullProposalTriggered": False,
-                "modelingTriggered": "05" in req_stages,
-                "videoTriggered": False,
+                "modelingTriggered": "04" in req_stages,
+                "videoTriggered": "07" in req_stages,
                 "seriesName": series_name,
                 "decks": sub_decks,
                 "style": style_obj,
             }
 
+        bp_data = load_blueprints().get("v3ProposalBlueprint", {}).get("stageDeckBlueprints", {})
         chapters = [{"code": c, "title": chapter_map[c][0], "stageDir": chapter_map[c][1]} for c in req_stages]
         label = "与".join(chapter_map[c][0] for c in req_stages)
         stage_dir = chapter_map[req_stages[-1]][1]
-        stage_pptx = f"{stage_dir}/最终结果/{series_name}-{label}方案.pptx"
-        slides = [
-            {
+        if len(req_stages) == 1 and req_stages[0] in bp_data:
+            fn = bp_data[req_stages[0]]["filenamePattern"].replace("{seriesName}", series_name)
+            stage_pptx = f"{stage_dir}/最终结果/{fn}"
+        else:
+            stage_pptx = f"{stage_dir}/最终结果/{series_name}-{label}方案.pptx"
+
+        slides: list[dict] = []
+        if len(req_stages) > 1:
+            slides.append({
                 "slideNo": 1,
                 "chapterCode": "00",
                 "bwMaster": "text_cover",
                 "title": f"{series_name} · {label}方案",
                 "subtitle": f"专项阶段交付（{', '.join(req_stages)}）",
                 "bullets": [],
-            }
-        ]
+            })
         for ch in chapters:
-            ch_sl = {
-                "chapterCode": ch["code"],
-                "title": f"{ch['code']} {ch['title']}",
-                "bullets": [f"核心结论与业务明细见 {ch['stageDir']}/最终结果/"],
-            }
-            if ch["code"] == "04" and channel_plan and isinstance(channel_plan.get("tiers"), dict):
-                ch_sl["bwMaster"] = "channel_economics"
-                ch_sl["table"] = {
-                    "headers": ["渠道层级", "入选款数", "首批件数", "净生产需求"],
-                    "rows": [
-                        [t, str(len(info.get("skus") or [])), str(info.get("initialLaunchUnits", 0)), str(info.get("netProductionUnits", 0))]
-                        for t, info in channel_plan["tiers"].items()
-                    ],
-                }
-            slides.append(ch_sl)
-        if coop_disclosed and "04" in req_stages:
-            slides.append(_build_cooperation_slide(len(slides) + 1, "04"))
+            st_bp = bp_data.get(ch["code"])
+            st_slides = (st_bp or {}).get("slides") or []
+            if st_slides:
+                for raw_idx, tpl in enumerate(st_slides):
+                    if len(req_stages) > 1 and raw_idx == 0 and tpl.get("bwMaster") == "text_cover":
+                        continue
+                    sl_item = {
+                        "chapterCode": ch["code"],
+                        "bwMaster": tpl.get("bwMaster", "decision_page"),
+                        "title": str(tpl.get("title", "")).replace("{seriesName}", series_name),
+                        "bullets": [str(b).replace("{seriesName}", series_name) for b in (tpl.get("bullets") or [])],
+                    }
+                    if tpl.get("subtitle"):
+                        sl_item["subtitle"] = str(tpl["subtitle"]).replace("{seriesName}", series_name)
+                    if ch["code"] == "05" and "分级渠道布局" in sl_item["title"] and channel_plan and isinstance(channel_plan.get("tiers"), dict):
+                        sl_item["table"] = {
+                            "headers": ["渠道层级", "入选款数", "首批件数", "净生产需求"],
+                            "rows": [
+                                [t, str(len(info.get("skus") or [])), str(info.get("initialLaunchUnits", 0)), str(info.get("netProductionUnits", 0))]
+                                for t, info in channel_plan["tiers"].items()
+                            ],
+                        }
+                    if ch["code"] == "05" and sl_item["bwMaster"] == "cooperation_proposal" and coop_disclosed:
+                        sl_item = _build_cooperation_slide(len(slides) + 1, "05")
+                    slides.append(sl_item)
+            else:
+                slides.append({
+                    "chapterCode": ch["code"],
+                    "title": f"{ch['code']} {ch['title']}",
+                    "bullets": [f"核心结论与业务明细见 {ch['stageDir']}/最终结果/"],
+                })
         final_slides = _finalize_slides(slides)
+        suggested_range = (bp_data.get(req_stages[0]) or {}).get("suggestedSlideRange") if len(req_stages) == 1 else [len(final_slides), len(final_slides)]
         return {
             "docType": "jewelry-v3-proposal-plan",
             "layoutVersion": LAYOUT_V3,
@@ -441,9 +462,10 @@ def build_v3_proposal_plan(
             "audience": eff_audience,
             "requireSameSourcePdf": False,
             "fullProposalTriggered": False,
-            "modelingTriggered": "05" in req_stages,
-            "videoTriggered": False,
+            "modelingTriggered": "04" in req_stages,
+            "videoTriggered": "07" in req_stages,
             "forbidExtraEditions": True,
+            "suggestedSlideRange": suggested_range,
             "seriesName": series_name,
             "proposalPptx": stage_pptx,
             "proposalPdf": None,
@@ -481,7 +503,15 @@ def build_v3_proposal_plan(
         bullets = [f"明细留存：{ch['stageDir']}/最终结果/"]
         tbl = None
         master_hint = None
-        if ch["code"] == "04" and channel_plan:
+        if ch["code"] == "04":
+            item["focus"] = ["系列全貌", "主推款", "设计亮点", "代表性结构图"]
+            item["representativeDrawingSkus"] = rep_skus
+            item["engineeringDrawingSkus"] = rep_skus
+            item["engineeringDrawingDirs"] = {e["sku"]: e["engineeringDrawingDir"] for e in delivery["skuDeliverables"]}
+            item["sixViewCount"] = delivery["counts"]["sixViewWhiteRenders"]
+            master_hint = "series_selection"
+            bullets.append(f"代表性结构图：{', '.join(rep_skus)}")
+        if ch["code"] == "05" and channel_plan:
             item["seriesUniqueSkuCount"] = channel_plan.get("seriesUniqueSkuCount", len(sku_codes))
             item["channelSkuSum"] = channel_plan.get("channelSkuSum", len(sku_codes))
             bullets.append(f"唯一款数 {item['seriesUniqueSkuCount']} / 渠道款数合计 {item['channelSkuSum']}")
@@ -494,13 +524,6 @@ def build_v3_proposal_plan(
                         for t, info in channel_plan["tiers"].items()
                     ],
                 }
-        if ch["code"] == "05":
-            item["focus"] = ["系列全貌", "主推款", "设计亮点", "代表性结构图"]
-            item["representativeDrawingSkus"] = rep_skus
-            item["engineeringDrawingSkus"] = rep_skus
-            item["engineeringDrawingDirs"] = {e["sku"]: e["engineeringDrawingDir"] for e in delivery["skuDeliverables"]}
-            item["sixViewCount"] = delivery["counts"]["sixViewWhiteRenders"]
-            bullets.append(f"代表性结构图：{', '.join(rep_skus)}")
         if ch["code"] == "07":
             item["marketingOutputs"] = delivery["marketingOutputs"]
         chapters.append(item)
@@ -513,11 +536,18 @@ def build_v3_proposal_plan(
         }
         slides.append(sl_obj)
     if coop_disclosed:
-        slides.append(_build_cooperation_slide(len(slides) + 1, "07"))
+        slides.append(_build_cooperation_slide(len(slides) + 1, "05"))
+    slides.append({
+        "chapterCode": "08",
+        "bwMaster": "decision_page",
+        "title": "关键决策与放行清单",
+        "bullets": ["确认系列基本型、渠道规划、包装陈列与推广排期", "详表与逐款工程图纸均留存对应中文业务目录"],
+    })
     final_slides = _finalize_slides(slides)
     return {
         "docType": "jewelry-v3-proposal-plan",
         "layoutVersion": delivery["layoutVersion"],
+        "workflowOrder": "design-before-planning",
         "scope": "full",
         "stages": [c["code"] for c in chapters],
         "audience": eff_audience,
@@ -532,6 +562,8 @@ def build_v3_proposal_plan(
         "proposalPptx": delivery["proposalPptx"],
         "proposalPdf": delivery["proposalPdf"],
         "chapters": chapters,
+        "chapter04RepresentativeDrawingSkus": rep_skus,
+        "chapter04DrawingSkus": rep_skus,
         "chapter05RepresentativeDrawingSkus": rep_skus,
         "chapter05DrawingSkus": rep_skus,
         "requiredFolderDrawingSkus": sku_codes,

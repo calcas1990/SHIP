@@ -34,5 +34,5 @@ description: "SHIP jewelry-rd 阶段 2：珠宝系列产品规划、SKU 金字�
 
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_weight_bom.py --input bom-budget.json` 与 `python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 02`
-- 阶段成果落盘 `04-产品规划/最终结果/产品规划总表.xlsx`（固定 8 张工作表，可用 `jewelry_v2.py export-xlsx --workbooks planning` 复用测算数据按需导出），测算底稿与 `bom-budget.json` 存 `04-产品规划/过程/`（见 [project-layout.md](../../references/project-layout.md)；旧 2.x 项目只读兼容）。
-- 总控刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），锁定每款净重上限与毛利底线；完整系列结论汇入 `08-整体提案` 单份七章提案，仅在明确委托单独阶段方案时用 `--scope stage --stages 04` 独立出片。
+- 阶段成果落盘 `05-产品规划/最终结果/产品规划总表.xlsx`（承接 `04-产品设计` 产品家族与 3D 理论克重，固定 8 张工作表，可用 `jewelry_v2.py export-xlsx --workbooks planning` 复用测算数据按需导出），测算底稿与 `bom-budget.json` 存 `05-产品规划/过程/`（见 [project-layout.md](../../references/project-layout.md)；旧 2.x 项目只读兼容）。
+- 总控刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），锁定每款净重上限与毛利底线；完整系列结论汇入 `08-整体提案` 单份七章提案，仅在明确委托单独阶段方案时用 `--scope stage --stages 05` 独立出片。

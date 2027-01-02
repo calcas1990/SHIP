@@ -836,7 +836,7 @@ def validate_v3_proposal_chapters(
     need(actual == all_expected, f"整体提案章节须固定七章 {all_expected}，当前：{actual}")
     expected_skus = [str(s["sku"] if isinstance(s, dict) else s) for s in skus]
     need(expected_skus, "至少需要 1 款有效 SKU")
-    ch5 = next((ch for ch in chapters if str(ch.get("code")) == "05"), {})
+    ch_design = next((ch for ch in chapters if str(ch.get("code")) == "04"), {})
     if sku_drawing_folders is not None:
         if isinstance(sku_drawing_folders, dict):
             covered = {str(k) for k, v in sku_drawing_folders.items() if v}
@@ -844,13 +844,13 @@ def validate_v3_proposal_chapters(
             covered = {str(k) for k in sku_drawing_folders}
         missing_folder = sorted(set(expected_skus) - covered)
         need(not missing_folder, f"每款产品须在业务目录 03-工程结构图/ 输出独立三维结构平面图，缺失：{missing_folder}")
-    elif isinstance(ch5.get("engineeringDrawingDirs"), dict):
-        missing_dirs = sorted(set(expected_skus) - set(ch5["engineeringDrawingDirs"].keys()))
+    elif isinstance(ch_design.get("engineeringDrawingDirs"), dict):
+        missing_dirs = sorted(set(expected_skus) - set(ch_design["engineeringDrawingDirs"].keys()))
         need(not missing_dirs, f"每款产品须声明独立 03-工程结构图/ 目录，缺失：{missing_dirs}")
-    rep_skus = list(ch5.get("representativeDrawingSkus") or ch5.get("engineeringDrawingSkus") or [])
-    need(len(rep_skus) >= 1, "第五章须至少展示 1 款代表性三维结构平面图")
+    rep_skus = list(ch_design.get("representativeDrawingSkus") or ch_design.get("engineeringDrawingSkus") or [])
+    need(len(rep_skus) >= 1, "第四章（产品设计与三维建模）须至少展示 1 款代表性三维结构平面图")
     unknown_rep = sorted(set(rep_skus) - set(expected_skus))
-    need(not unknown_rep, f"第五章代表性结构图含未知款号：{unknown_rep}")
+    need(not unknown_rep, f"第四章代表性结构图含未知款号：{unknown_rep}")
     note = None
     if slide_count is not None:
         sc = int(slide_count)
@@ -859,9 +859,12 @@ def validate_v3_proposal_chapters(
     return dict(
         passed=True,
         scope="full",
+        workflowOrder="design-before-planning",
         chapters=all_expected,
         suggestedSlideRange=[8, 12],
         paginationNote=note,
+        chapter04RepresentativeDrawingSkus=rep_skus,
+        chapter04DrawingSkus=rep_skus,
         chapter05RepresentativeDrawingSkus=rep_skus,
         chapter05DrawingSkus=rep_skus,
         requiredFolderDrawingSkus=expected_skus,

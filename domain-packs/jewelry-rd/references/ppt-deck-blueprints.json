@@ -1,7 +1,7 @@
 {
   "schemaVersion": "2.0.0",
   "docType": "jewelry-ppt-deck-blueprints",
-  "description": "SHIP jewelry-rd 汇报蓝图 SSOT：完整系列默认单份面向领导汇报的固定七章整体研发提案 PPTX + 同源 PDF（建议 8–12 页灵活调整，结论优先、大图为主、文字精简；每款独立三维结构平面图落盘业务目录 03-工程结构图/，PPT 第五章仅展系列全貌、主推款、设计亮点与代表性结构图；禁止长版、短版、阶段册及重复报告）；旧 6 份/4 份蓝图仅作历史项目只读兼容",
+  "description": "SHIP jewelry-rd 汇报蓝图 SSOT：完整系列默认单份面向领导汇报的固定七章整体研发提案 PPTX + 同源 PDF（建议 8–12 页灵活调整，结论优先、大图为主、文字精简；新顺序先 04 产品设计再 05 产品规划；每款独立三维结构平面图落盘业务目录 04-产品设计/最终结果/<款>/03-工程结构图/，PPT 第四章仅展系列全貌、主推款、设计亮点与代表性结构图；同时内置 01–07 独立阶段 PPT 完整多页框架供 --scope stage 调用）；旧 6 份/4 份蓝图仅作历史项目只读兼容",
   "v3ProposalBlueprint": {
     "singleProposalDefault": true,
     "requireSameSourcePdf": true,
@@ -33,7 +33,7 @@
     "presentationStyle": "结论优先、大图为主、文字精简，避免大量数据和冗长分析",
     "requirePerSkuEngineeringDrawingInFolder": true,
     "requireAllSkusEngineeringDrawingInPpt": false,
-    "chapter05Focus": ["系列全貌", "主推款", "设计亮点", "代表性结构图"],
+    "chapter04Focus": ["系列全貌", "主推款", "设计亮点", "代表性结构图"],
     "detailedDataLocation": "详细成本、商品规划、工程参数、市场调研、营销执行明细保留在对应业务文件夹",
     "forbidLongShortEditions": true,
     "forbidStageDecksAndDuplicateReports": true,
@@ -44,11 +44,117 @@
       {"code": "01", "title": "研发目标", "stageDir": "01-研发目标", "deliverable": "产品研发任务书.xlsx"},
       {"code": "02", "title": "市场研究", "stageDir": "02-市场调研", "deliverable": "竞品分析表.xlsx"},
       {"code": "03", "title": "研发方向", "stageDir": "03-研发方向", "deliverable": "研发方向提案"},
-      {"code": "04", "title": "产品规划", "stageDir": "04-产品规划", "deliverable": "产品规划总表.xlsx"},
-      {"code": "05", "title": "产品设计与三维建模", "stageDir": "05-产品设计", "deliverable": "产品打样清单.xlsx与逐款03-工程结构图/（PPT展示系列全貌、主推款、设计亮点与代表性结构图）"},
-      {"code": "06", "title": "包装建议", "stageDir": "06-包装建议", "deliverable": "包装物料及成本清单.xlsx"},
-      {"code": "07", "title": "营销建议", "stageDir": "07-营销建议", "deliverable": "01-产品价值与内容/02-终端视觉陈列/03-新媒体传播/04-公关与活动"}
-    ]
+      {"code": "04", "title": "产品设计与三维建模", "stageDir": "04-产品设计", "deliverable": "产品打样清单.xlsx与逐款03-工程结构图/（PPT展示系列全貌、主推款、设计亮点与代表性结构图）"},
+      {"code": "05", "title": "产品规划", "stageDir": "05-产品规划", "deliverable": "产品规划总表.xlsx（8表）与三方合作测算"},
+      {"code": "06", "title": "包装建议", "stageDir": "06-包装建议", "deliverable": "包装物料及成本清单.xlsx、产品场景/佩戴配搭图、VI与门店陈列道具"},
+      {"code": "07", "title": "营销建议", "stageDir": "07-营销建议", "deliverable": "01-产品价值与内容/02-终端视觉陈列/03-新媒体传播/04-公关与活动（含15-20s纯音乐展示片）"}
+    ],
+    "stageDeckBlueprints": {
+      "01": {
+        "filenamePattern": "{seriesName}-研发目标方案.pptx",
+        "stageDir": "01-研发目标",
+        "suggestedSlideRange": [2, 4],
+        "slides": [
+          {"bwMaster": "text_cover", "title": "{seriesName} · 研发目标方案", "subtitle": "阶段 01 · 立项背景、量化目标与研发里程碑", "bullets": []},
+          {"bwMaster": "single_hero", "title": "立项背景、目标客群与购买场景", "bullets": ["先查品类行业大盘基准与研发周期参考，再定本系列切入点", "明确核心目标客群与自戴/礼赠关键购买场景"]},
+          {"bwMaster": "channel_economics", "title": "量化目标与预算约束", "bullets": ["锁定款数、价带、销量、销售额、利润、利润率与研发预算上限", "底稿留存 01-研发目标/最终结果/产品研发任务书.xlsx"]},
+          {"bwMaster": "decision_page", "title": "研发周期、关键里程碑与待拍板事项", "bullets": ["明确 01→08 关键节点与周期约束", "确认本阶段结论后进入 02 市场研究"]}
+        ]
+      },
+      "02": {
+        "filenamePattern": "{seriesName}-市场研究方案.pptx",
+        "stageDir": "02-市场调研",
+        "suggestedSlideRange": [6, 8],
+        "slides": [
+          {"bwMaster": "text_cover", "title": "{seriesName} · 市场研究方案", "subtitle": "阶段 02 · 大盘、趋势、人群、场景与六同竞品分析", "bullets": []},
+          {"bwMaster": "channel_economics", "title": "整体市场大局与品类格局", "bullets": ["先联网核查品类大盘规模、价格带结构与增长格局（标注来源与日期）"]},
+          {"bwMaster": "single_hero", "title": "消费趋势洞察", "bullets": ["提炼结构性消费趋势、审美演变与材质偏好变化"]},
+          {"bwMaster": "dual_compare", "title": "核心人群画像、完整预算与痛点", "bullets": ["拆分核心客群画像、完整预算区间与购买决策阻力"]},
+          {"bwMaster": "dual_compare", "title": "消费场景、触发时机与替代品", "bullets": ["明确自戴/礼赠触发时机、高频场景与跨品类替代选项"]},
+          {"bwMaster": "series_selection", "title": "竞品专项分析（国外顶奢 + 国内知名六同对比）", "bullets": ["同品类/同类型/同元素/同尺寸/同人群/同价位六同实拍对比，留来源与日期"]},
+          {"bwMaster": "dual_compare", "title": "品牌自身基因、工艺与渠道能力缺口", "bullets": ["盘点基因、工艺、供应链与渠道优势，直指能力短板"]},
+          {"bwMaster": "decision_page", "title": "市场机会收敛与研发建议", "bullets": ["明确可切入细分空白与避雷红线", "详表留存 02-市场调研/最终结果/竞品分析表.xlsx"]}
+        ]
+      },
+      "03": {
+        "filenamePattern": "{seriesName}-研发方向方案.pptx",
+        "stageDir": "03-研发方向",
+        "suggestedSlideRange": [5, 7],
+        "slides": [
+          {"bwMaster": "text_cover", "title": "{seriesName} · 研发方向方案", "subtitle": "阶段 03 · 四维定调、顶层战略与母形文化演进", "bullets": []},
+          {"bwMaster": "channel_economics", "title": "四维研发定调与核心逻辑", "bullets": ["明确开发方向 / 风格选择 / 场景选择 / 元素选择", "底部凝练一句贯通全系列的研发核心逻辑"]},
+          {"bwMaster": "dual_compare", "title": "顶层设计战略四宫格", "bullets": ["设计理念 / 协同统一 / 产品策略（锁基本型不改基础形态、有序拓展、控边界） / 品牌资产"]},
+          {"bwMaster": "single_hero", "title": "消费者购买理由与母题氛围", "bullets": ["提炼 4–5 条情绪与价值购买理由，配右侧母题氛围大图"]},
+          {"bwMaster": "series_selection", "title": "历史与文化元素演变过程", "bullets": ["历史文化元素必选：先查文献与文物纹样，横向呈现 3–4 时代线描与审美演进"]},
+          {"bwMaster": "series_selection", "title": "元素形态选择参考图谱", "bullets": ["按需展示多形态线稿网格筛选过程与剔除依据"]},
+          {"bwMaster": "decision_page", "title": "系列基本型方向收敛与工艺路线", "bullets": ["锁定基本型探索方向与工艺路线，确认后进入 04 产品设计"]}
+        ]
+      },
+      "04": {
+        "filenamePattern": "{seriesName}-产品设计与三维建模方案.pptx",
+        "stageDir": "04-产品设计",
+        "suggestedSlideRange": [10, 12],
+        "slides": [
+          {"bwMaster": "text_cover", "title": "{seriesName} · 产品设计与三维建模方案", "subtitle": "阶段 04 · 12 步基本型确立、排雷、设计矩阵与 3D 工程放行", "bullets": []},
+          {"bwMaster": "series_selection", "title": "概念探索与设计演进", "bullets": ["承接 03 基本型方向，展示 AI 与手绘多轮收敛演进"]},
+          {"bwMaster": "dual_compare", "title": "造型推演与比例特征测试", "bullets": ["对比圆角曲率、内外比例与面积、特征加减测试结果"]},
+          {"bwMaster": "single_hero", "title": "基本型黄金比例规范", "bullets": ["标注几何网格、黄金螺旋与外框长宽比硬规范"]},
+          {"bwMaster": "single_hero", "title": "基本型正式确立与识别印记定义", "bullets": ["大尺寸矢量轮廓展示，明确全系列不可篡改识别印记"]},
+          {"bwMaster": "series_selection", "title": "市面同类基本型产品横向对比", "bullets": ["先搜市面同类实拍图，抠图成透明背景统一尺度横排比对"]},
+          {"bwMaster": "dual_compare", "title": "竞品形态矢量线稿对比与优劣点评", "bullets": ["左列我方基本型优势，右列竞品抠图与统一描绘矢量线稿及逐款点评"]},
+          {"bwMaster": "channel_economics", "title": "商标与外观专利注册查询排雷", "bullets": ["联网检索 14/35/18/26 类商标与外观专利，附检索结论确认无雷后再拓展"]},
+          {"bwMaster": "series_selection", "title": "基本型演化公式与产品母形家族", "bullets": ["基本型 + 辅助图形 = 独立品牌印记 + 多个产品母形家族"]},
+          {"bwMaster": "series_selection", "title": "设计矩阵总览与分类别 AI 生成图谱", "bullets": ["每类按基本型生成至少 10 款不同材质/工艺/品类方案，透明底横排并标 SKU 数与材质分布"]},
+          {"bwMaster": "dual_compare", "title": "成型基本型 vs 国内外顶奢/知名品牌印记对比", "bullets": ["同形态专项对比 + 跨品牌印记综合辨识度对比"]},
+          {"bwMaster": "decision_page", "title": "3D 建模、工程结构图与起版放行清单", "bullets": ["真实三维视图 + 三维结构平面图（正/侧/俯/背及剖面拆解） + 体积折算理论克重回填 + 六面白底图 + 工艺良率与起版清单"]}
+        ]
+      },
+      "05": {
+        "filenamePattern": "{seriesName}-产品规划方案.pptx",
+        "stageDir": "05-产品规划",
+        "suggestedSlideRange": [7, 9],
+        "slides": [
+          {"bwMaster": "text_cover", "title": "{seriesName} · 产品规划方案", "subtitle": "阶段 05 · 承接 04 产品家族与 3D 理论克重的商业测算与配货", "bullets": []},
+          {"bwMaster": "dual_compare", "title": "竞品系列与 M1–M4 分级渠道规划对标", "bullets": ["先联网核查竞品系列组盘逻辑与 M1–M4 配货陈列打法"]},
+          {"bwMaster": "single_hero", "title": "本系列定位与经营底线", "bullets": ["承接 04 确立的产品家族与理论克重，锁定毛利与库存底线"]},
+          {"bwMaster": "channel_economics", "title": "系列总款数与 M1–M4 分级渠道布局", "bullets": ["写清总款数、每级渠道款数、跨级共用与单级专供、主推/辅助/促销角色与柜台布局"]},
+          {"bwMaster": "channel_economics", "title": "单店 7 因子底向上销量与四层数量口径", "bullets": ["分列工厂出货/渠道采购/门店铺货/消费者实购四层口径，核算首批铺货与净生产需求"]},
+          {"bwMaster": "channel_economics", "title": "成本结构、水贝三层工费与 ±15% 原料压力", "bullets": ["先查产业带最新批发工费与实时金价，严格分离生产/出厂/零售三层工费，缺依据标未知"]},
+          {"bwMaster": "cooperation_proposal", "title": "工厂真实利润、打版回收与三方合作反推", "bullets": ["先算工厂真实利润与打版回收，实算我方人员工时+外支，核查四要素，不成立直出不可行"]},
+          {"bwMaster": "decision_page", "title": "上市波次、试销阈值与待决策事项", "bullets": ["明确首铺波次与翻单阈值，底稿留存 05-产品规划/最终结果/产品规划总表.xlsx（8表）"]}
+        ]
+      },
+      "06": {
+        "filenamePattern": "{seriesName}-包装建议方案.pptx",
+        "stageDir": "06-包装建议",
+        "suggestedSlideRange": [7, 9],
+        "slides": [
+          {"bwMaster": "text_cover", "title": "{seriesName} · 包装建议方案", "subtitle": "阶段 06 · 产品视觉包装、基础 VI、核心陈列、门店与实体包材", "bullets": []},
+          {"bwMaster": "series_selection", "title": "产品视觉包装（AI 静物场景与真人佩戴配搭）", "bullets": ["从产品视觉起步：每款输出 AI 静物场景图与真人佩戴/服饰配搭图（禁三维假人/场景）"]},
+          {"bwMaster": "dual_compare", "title": "系列基础 VI 规范", "bullets": ["明确基本色、辅助色、标准字体与核心图形应用规范"]},
+          {"bwMaster": "series_selection", "title": "核心陈列系统（平柜/立柜/壁柜与特色道具）", "bullets": ["平柜常规 1 节 3 组、1 节 1500mm×500mm 由 3 组 500mm×500mm 拼成（行业门店参考基准按实店校准）", "覆盖立柜、壁柜陈列与融入基本型的特色定制道具"]},
+          {"bwMaster": "dual_compare", "title": "店面基础 VI 与材质细节", "bullets": ["覆盖店面整体形象、橱窗与门店海报、拉丝金属/皮革压印/发光灯槽细节与户外海报"]},
+          {"bwMaster": "series_selection", "title": "实体包装系统与单套成本", "bullets": ["精装收藏大盒 + 常规包装盒、手提袋、内托与随盒卡证配件，成本留存包装物料及成本清单.xlsx"]},
+          {"bwMaster": "dual_compare", "title": "门店店员服装与发布会模特走秀服装", "bullets": ["统一终端服务与发布会视觉形象"]},
+          {"bwMaster": "decision_page", "title": "包装与陈列落地清单及待拍板事项", "bullets": ["确认包材成本占比、陈列打样与落地排期后进入 07 营销建议"]}
+        ]
+      },
+      "07": {
+        "filenamePattern": "{seriesName}-营销建议方案.pptx",
+        "stageDir": "07-营销建议",
+        "suggestedSlideRange": [7, 9],
+        "slides": [
+          {"bwMaster": "text_cover", "title": "{seriesName} · 营销建议方案", "subtitle": "阶段 07 · 长期主线、年度节奏、主题快闪、跨界共创与全渠道落地", "bullets": []},
+          {"bwMaster": "single_hero", "title": "长期推广主线与三大支柱", "bullets": ["同一核心母形反复曝光：巡展快闪 + 跨界共创 + 年度限量"]},
+          {"bwMaster": "channel_economics", "title": "年度推广节奏时间轴与 5 项监测指标", "bullets": ["发布 → 推广 → 销售 → 复购四阶段节奏", "监测：母型识别率、互动完成率、预约到店率、销售达成率、复购率"]},
+          {"bwMaster": "single_hero", "title": "主题快闪店全景空间视觉", "bullets": ["先查行业最新快闪标杆，呈现核心母形空间视觉体验"]},
+          {"bwMaster": "dual_compare", "title": "快闪活动五大特色与平面功能分区", "bullets": ["兼顾有文化/有艺术/有互动/有传播/有销售，附平面功能分区面积图"]},
+          {"bwMaster": "series_selection", "title": "快闪互动体验装置与文创周边礼品", "bullets": ["设计可打卡、可留资、可转化的互动装置与文创周边"]},
+          {"bwMaster": "dual_compare", "title": "品牌跨界共创方案与四大合作价值", "bullets": ["非遗/艺术/IP 共创（拟邀方注明待洽谈），沉淀差异化/记忆点/话题性/价值感"]},
+          {"bwMaster": "decision_page", "title": "展示片、新媒体矩阵与 M1–M4 渠道落地", "bullets": ["单款 15–20s 4K 纯音乐展示片与按需商业片、新媒体排期与分级渠道落地（不自动发帖或邀约）"]}
+        ]
+      }
+    }
   },
   "formalStageDocs": {
     "01": "01-market-research/01-market-research.md",

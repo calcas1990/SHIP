@@ -26,7 +26,455 @@ NON_RETAIL_MOVEMENT_TYPES = frozenset({"allocation", "transfer", "consignment_ou
 QUOTE_STATUS_VERIFIED = "verified_factory_quote"
 QUOTE_STATUS_ESTIMATED = "estimated_pending_verification"
 PENDING_VERIFICATION_LABEL = "待核实"
+UNKNOWN_STATUS = "unknown"
+UNKNOWN_LABEL = "未知"
 LABOR_TIER_KEYS = ("productionCost", "exFactoryLabor", "retailLabor")
+FEE_EVIDENCE_KEYS = ("laborFee", "moldFee", "channelServiceFee", "designFee", "freeThreshold")
+CALCULATION_ORDER_V4 = (
+    "bottom_up_market_capacity",
+    "four_layer_volume_separation",
+    "three_party_real_cost_and_profit",
+    "fee_structure_and_feasibility_verdict",
+)
+
+
+def _is_unknown_val(val) -> bool:
+    if val is None:
+        return True
+    if isinstance(val, str) and val.strip().lower() in ("", "unknown", "未知", "tbd", "n/a"):
+        return True
+    return False
+
+
+def validate_parameter_adjustments(spec: dict) -> list[dict]:
+    """规则 1：禁止迎合质疑随意调参；所有关键参数调整必须附新的事实依据（adjustmentBasis）。"""
+    need(
+        not spec.get("adjustToPleaseChallenge") and not spec.get("tuneForBetterLook"),
+        "严禁为迎合质疑或凑出好看结果随意篡改关键参数假设",
+    )
+    raw_list = spec.get("parameterAdjustments")
+    if spec.get("isParameterAdjustment") and not raw_list:
+        basis = str(spec.get("adjustmentBasis") or "").strip()
+        need(bool(basis) and not _is_unknown_val(basis), "关键参数调整缺少新的事实依据（adjustmentBasis）")
+        return [{"parameter": str(spec.get("adjustedParameter") or "unspecified"), "adjustmentBasis": basis}]
+    if not raw_list:
+        return []
+    need(isinstance(raw_list, list), "parameterAdjustments 必须为列表")
+    records = []
+    for idx, item in enumerate(raw_list):
+        need(isinstance(item, dict), f"parameterAdjustments[{idx}] 必须为对象")
+        param = str(item.get("parameter") or item.get("field") or "").strip()
+        need(bool(param), f"parameterAdjustments[{idx}] 缺少参数名 parameter")
+        basis_type = str(item.get("basisType") or "").strip().lower()
+        need(basis_type not in ("none", "pleasing", "guess", "arbitrary"), f"参数 {param} 禁止无事实依据或迎合质疑调参")
+        basis = str(item.get("adjustmentBasis") or item.get("evidence") or item.get("newFact") or "").strip()
+        need(bool(basis) and not _is_unknown_val(basis), f"参数 {param} 调整缺少新的事实依据（adjustmentBasis），禁止随意篡改假设")
+        records.append({
+            "parameter": param,
+            "from": item.get("from"),
+            "to": item.get("to"),
+            "adjustmentBasis": basis,
+            "evidenceRef": str(item.get("evidenceRef") or ""),
+        })
+    return records
+
+
+def separate_volume_layers(
+    spec: dict,
+    *,
+    bottom_up: dict | None = None,
+    factory_shipped: int | None = None,
+    settlement_net_units: int | None = None,
+) -> dict:
+    """规则 3：严格区分四层数量口径，严禁混用或等同：
+    1) factoryShipments（工厂出货量）
+    2) channelPurchases（渠道采购量）
+    3) storeAllocation（门店铺货量）
+    4) consumerRetailSales（消费者实际购买量）
+    """
+    raw = spec.get("volumeLayers") if isinstance(spec.get("volumeLayers"), dict) else {}
+    need(
+        not spec.get("equateVolumeLayers")
+        and not raw.get("equateVolumeLayers")
+        and not spec.get("treatShipmentsAsRetailSales")
+        and not raw.get("treatShipmentsAsRetailSales"),
+        "严禁混用或等同工厂出货量、渠道采购量、门店铺货量与消费者实际购买量",
+    )
+
+    def _pick(key: str, fallback, fb_basis: str):
+        if key in raw and not _is_unknown_val(raw[key]):
+            return count(raw[key], 0), "explicit_input"
+        if key in raw and _is_unknown_val(raw[key]):
+            return UNKNOWN_STATUS, UNKNOWN_STATUS
+        if fallback is not None:
+            return count(fallback, 0), fb_basis
+        return UNKNOWN_STATUS, UNKNOWN_STATUS
+
+    fac_ship, fac_basis = _pick("factoryShipments", factory_shipped, "factory_side_input")
+    ch_purch, ch_basis = _pick("channelPurchases", (spec.get("channelSide") or {}).get("purchasedUnits"), "channel_side_input")
+    st_alloc, st_basis = _pick(
+        "storeAllocation",
+        bottom_up["recommendedStoreAllocation"] if bottom_up is not None else (spec.get("channelSide") or {}).get("storeAllocationUnits"),
+        "bottom_up_derived" if bottom_up is not None else "channel_side_input",
+    )
+    cons_sales, cons_basis = _pick(
+        "consumerRetailSales",
+        bottom_up["consumerRetailSales"] if bottom_up is not None else settlement_net_units,
+        "bottom_up_derived" if bottom_up is not None else "settlement_retail_net",
+    )
+
+    sell_through_vs_alloc = None
+    if isinstance(cons_sales, int) and isinstance(st_alloc, int) and st_alloc > 0:
+        sell_through_vs_alloc = _q2(D(cons_sales) / D(st_alloc))
+    channel_inv_gap = None
+    if isinstance(ch_purch, int) and isinstance(cons_sales, int):
+        channel_inv_gap = ch_purch - cons_sales
+
+    return {
+        "factoryShipments": fac_ship,
+        "channelPurchases": ch_purch,
+        "storeAllocation": st_alloc,
+        "consumerRetailSales": cons_sales,
+        "layerBasis": {
+            "factoryShipments": fac_basis,
+            "channelPurchases": ch_basis,
+            "storeAllocation": st_basis,
+            "consumerRetailSales": cons_basis,
+        },
+        "sellThroughVsAllocation": sell_through_vs_alloc,
+        "channelInventoryGap": channel_inv_gap,
+        "layersStrictlySeparated": True,
+    }
+
+
+def evaluate_our_rd_cost(our_in: dict) -> dict:
+    """规则 5：我方研发投入按实际人员工时（staffItems）与实际外部支出（externalExpenses）核算；
+    禁止凭空设定几十万元模糊总成本；缺失工时或单价依据时显式标明「未知」（unknown）。
+    """
+    need(
+        not our_in.get("arbitraryLumpSumCost"),
+        "严禁凭空设定模糊总成本，我方研发投入须按实际人员工时与外部支出核算",
+    )
+    staff_raw = our_in.get("staffItems")
+    ext_raw = our_in.get("externalExpenses")
+    has_structured = (staff_raw is not None) or (ext_raw is not None)
+
+    staff_rows = []
+    ext_rows = []
+    unknown_items = []
+    known_staff_total = D(0)
+    known_ext_total = D(0)
+
+    if isinstance(staff_raw, list):
+        for idx, item in enumerate(staff_raw):
+            need(isinstance(item, dict), f"staffItems[{idx}] 必须为对象")
+            role = str(item.get("role") or f"角色{idx + 1}").strip()
+            headcount = count(item.get("headcount", 1), 1)
+            raw_hours = item.get("hours")
+            raw_rate = item.get("hourlyRate")
+            basis = str(item.get("basis") or "").strip()
+            if _is_unknown_val(raw_hours) or _is_unknown_val(raw_rate):
+                unknown_items.append(f"staff:{role}")
+                staff_rows.append({
+                    "role": role,
+                    "headcount": headcount,
+                    "hours": UNKNOWN_STATUS if _is_unknown_val(raw_hours) else number(raw_hours),
+                    "hourlyRate": UNKNOWN_STATUS if _is_unknown_val(raw_rate) else number(raw_rate),
+                    "subtotal": UNKNOWN_STATUS,
+                    "status": UNKNOWN_STATUS,
+                    "label": UNKNOWN_LABEL,
+                    "basis": basis or UNKNOWN_LABEL,
+                })
+            else:
+                hrs = number(raw_hours)
+                rate = number(raw_rate)
+                sub = _q2(D(headcount) * hrs * rate)
+                known_staff_total += sub
+                staff_rows.append({
+                    "role": role,
+                    "headcount": headcount,
+                    "hours": hrs,
+                    "hourlyRate": rate,
+                    "subtotal": sub,
+                    "status": "verified" if basis else "estimated_without_basis",
+                    "label": "已核实" if basis else PENDING_VERIFICATION_LABEL,
+                    "basis": basis or "未填依据",
+                })
+
+    if isinstance(ext_raw, list):
+        for idx, item in enumerate(ext_raw):
+            need(isinstance(item, dict), f"externalExpenses[{idx}] 必须为对象")
+            name = str(item.get("item") or item.get("category") or f"外部支出{idx + 1}").strip()
+            raw_amt = item.get("amount")
+            basis = str(item.get("basis") or item.get("vendor") or item.get("receiptRef") or "").strip()
+            if _is_unknown_val(raw_amt):
+                unknown_items.append(f"external:{name}")
+                ext_rows.append({
+                    "item": name,
+                    "amount": UNKNOWN_STATUS,
+                    "status": UNKNOWN_STATUS,
+                    "label": UNKNOWN_LABEL,
+                    "basis": basis or UNKNOWN_LABEL,
+                })
+            else:
+                amt = _q2(number(raw_amt))
+                known_ext_total += amt
+                ext_rows.append({
+                    "item": name,
+                    "amount": amt,
+                    "status": "verified" if basis else "estimated_without_basis",
+                    "label": "已核实" if basis else PENDING_VERIFICATION_LABEL,
+                    "basis": basis or "未填依据",
+                })
+
+    if has_structured:
+        known_total = _q2(known_staff_total + known_ext_total)
+        has_unknown = len(unknown_items) > 0
+        return {
+            "mode": "itemized_staff_and_external",
+            "staffItems": staff_rows,
+            "externalExpenses": ext_rows,
+            "knownStaffTotal": _q2(known_staff_total),
+            "knownExternalTotal": _q2(known_ext_total),
+            "knownTotalFixedCost": known_total,
+            "hasUnknownItems": has_unknown,
+            "unknownItems": unknown_items,
+            "costStatus": UNKNOWN_STATUS if has_unknown else "itemized_verified",
+            "costLabel": UNKNOWN_LABEL if has_unknown else "已按人员工时与外部支出核算",
+        }
+
+    # 向后兼容仅传 fixedCost 的旧调用：缺依据时显式标「未知」，不伪装实盘
+    raw_fixed = our_in.get("fixedCost")
+    fixed_basis = str(our_in.get("fixedCostBasis") or our_in.get("costBasis") or "").strip()
+    if _is_unknown_val(raw_fixed):
+        return {
+            "mode": "missing_breakdown",
+            "staffItems": [],
+            "externalExpenses": [],
+            "knownStaffTotal": D("0.00"),
+            "knownExternalTotal": D("0.00"),
+            "knownTotalFixedCost": D("0.00"),
+            "hasUnknownItems": True,
+            "unknownItems": ["ourSide.fixedCost"],
+            "costStatus": UNKNOWN_STATUS,
+            "costLabel": UNKNOWN_LABEL,
+        }
+    fixed_val = _q2(number(raw_fixed))
+    has_basis = bool(fixed_basis) and not _is_unknown_val(fixed_basis)
+    return {
+        "mode": "legacy_fixed_cost",
+        "staffItems": [],
+        "externalExpenses": [],
+        "knownStaffTotal": D("0.00"),
+        "knownExternalTotal": D("0.00"),
+        "knownTotalFixedCost": fixed_val,
+        "hasUnknownItems": not has_basis and fixed_val > 0,
+        "unknownItems": [] if (has_basis or fixed_val == 0) else ["ourSide.fixedCost(缺少人员工时与外部支出依据)"],
+        "costStatus": "documented_legacy" if (has_basis or fixed_val == 0) else UNKNOWN_STATUS,
+        "costLabel": "已有总成本依据" if (has_basis or fixed_val == 0) else UNKNOWN_LABEL,
+    }
+
+
+def evaluate_fee_evidence(
+    spec: dict,
+    *,
+    labor_eval: dict | None = None,
+    terms: dict | None = None,
+) -> dict:
+    """规则 6：工费、模具费、渠道服务费、设计费及免收门槛逐项记录依据状态；缺依据显式标「未知」(unknown)。"""
+    need(
+        not spec.get("allowGuessedFees"),
+        "严禁靠猜填数伪装实盘，缺依据的关键费用与门槛必须显式标为「未知」(unknown)",
+    )
+    explicit = spec.get("feeBasis") or spec.get("costEvidence") or {}
+    fac_in = spec.get("factorySide") or {}
+    our_in = spec.get("ourSide") or {}
+    t = terms or {}
+
+    def _entry(key: str, default_val, default_basis: str | None, default_verified: bool = False) -> dict:
+        raw = explicit.get(key)
+        if isinstance(raw, dict):
+            val = raw.get("value", default_val)
+            basis = str(raw.get("basis") or raw.get("source") or "").strip()
+            st = str(raw.get("status") or "").strip().lower()
+            if _is_unknown_val(val) or st in ("unknown", "未知") or (not basis and st not in ("verified", "confirmed")):
+                return {"value": UNKNOWN_STATUS if _is_unknown_val(val) else val, "status": UNKNOWN_STATUS, "label": UNKNOWN_LABEL, "basis": basis or UNKNOWN_LABEL}
+            return {"value": val, "status": st or "verified", "label": "已核实" if (st in ("", "verified", "confirmed")) else PENDING_VERIFICATION_LABEL, "basis": basis}
+        if isinstance(raw, str) and raw.strip():
+            if _is_unknown_val(raw):
+                return {"value": UNKNOWN_STATUS if _is_unknown_val(default_val) else default_val, "status": UNKNOWN_STATUS, "label": UNKNOWN_LABEL, "basis": UNKNOWN_LABEL}
+            return {"value": default_val, "status": "verified", "label": "已核实", "basis": raw.strip()}
+        if default_verified and not _is_unknown_val(default_val):
+            return {"value": default_val, "status": "verified", "label": "已核实", "basis": default_basis or "已核实报价/协议"}
+        if default_basis and not _is_unknown_val(default_basis) and not _is_unknown_val(default_val):
+            return {"value": default_val, "status": "estimated_with_basis", "label": PENDING_VERIFICATION_LABEL, "basis": default_basis}
+        return {
+            "value": UNKNOWN_STATUS if _is_unknown_val(default_val) else default_val,
+            "status": UNKNOWN_STATUS,
+            "label": UNKNOWN_LABEL,
+            "basis": UNKNOWN_LABEL,
+        }
+
+    # 1. 工费
+    labor_val = labor_eval["tiers"]["exFactoryLabor"]["midTotal"] if labor_eval else fac_in.get("productionCost")
+    labor_verified = bool(labor_eval and labor_eval.get("isFirmQuote"))
+    labor_basis = (
+        (labor_eval.get("marketResearch") or {}).get("source")
+        if labor_eval
+        else str(fac_in.get("laborFeeBasis") or "").strip() or None
+    )
+    # 2. 模具费
+    mold_val = fac_in.get("moldAndSamplingCost")
+    mold_basis = str(fac_in.get("moldFeeBasis") or "").strip() or None
+    # 3. 渠道服务费
+    ch_fee_obj = our_in.get("channelServiceFee") or {}
+    ch_fee_val = ch_fee_obj.get("amount")
+    ch_fee_verified = bool(ch_fee_obj.get("confirmed"))
+    ch_fee_basis = str(ch_fee_obj.get("basis") or "").strip() or ("已签约确认" if ch_fee_verified else None)
+    # 4. 设计费 / 按件收费单价
+    design_val = t.get("unitRate")
+    design_basis = str(t.get("designFeeBasis") or t.get("unitRateBasis") or "").strip() or None
+    design_verified = bool(t.get("contractSigned") and design_val is not None and design_basis)
+    # 5. 免收门槛
+    thresh_val = t.get("freeUnits", t.get("startFromUnit"))
+    thresh_basis = str(t.get("freeThresholdBasis") or "").strip() or None
+    thresh_verified = bool(t.get("contractSigned") and thresh_val is not None and thresh_basis)
+
+    items = {
+        "laborFee": _entry("laborFee", labor_val, labor_basis, labor_verified),
+        "moldFee": _entry("moldFee", mold_val, mold_basis, bool(mold_basis)),
+        "channelServiceFee": _entry("channelServiceFee", ch_fee_val, ch_fee_basis, ch_fee_verified),
+        "designFee": _entry("designFee", design_val, design_basis, design_verified),
+        "freeThreshold": _entry("freeThreshold", thresh_val, thresh_basis, thresh_verified),
+    }
+    unknown_fields = [k for k in FEE_EVIDENCE_KEYS if items[k]["status"] == UNKNOWN_STATUS]
+    return {
+        "items": items,
+        "unknownFields": unknown_fields,
+        "hasUnknownFees": len(unknown_fields) > 0,
+        "unknownLabel": UNKNOWN_LABEL,
+    }
+
+
+def evaluate_cooperation_feasibility(
+    spec: dict,
+    *,
+    bottom_up: dict | None,
+    volume_layers: dict,
+    our_summary: dict,
+    factory_summary: dict | None,
+    channel_summary: dict | None,
+    reverse_quote: dict | None,
+    fee_evidence: dict,
+) -> dict:
+    """规则 7 & 8：综合评估合作可行性四要素（支付意愿 / 资金压力 / 回收周期 / 实际可执行性），
+    不满足时直接输出 feasible=False / verdict='infeasible' 及具体失衡原因，严禁强凑三方盈利。
+    """
+    need(
+        not spec.get("forceThreePartyProfit") and not spec.get("inflateVolumeToFit"),
+        "严禁靠改大销量、压低成本或虚构利润强行凑出三方共赢模型",
+    )
+    fi = spec.get("feasibilityInputs") or {}
+    our_in = spec.get("ourSide") or {}
+    fac_in = spec.get("factorySide") or {}
+    ch_in = spec.get("channelSide") or {}
+
+    imbalance_reasons: list[str] = []
+
+    # 要素 1：支付意愿（willingnessToPay）
+    wtp_reasons: list[str] = []
+    wtp_in = fi.get("willingnessToPay") or {}
+    if wtp_in.get("passed") is False or fac_in.get("willingnessToPay") is False or ch_in.get("willingnessToPay") is False:
+        wtp_reasons.append(str(wtp_in.get("reason") or "合作方明确缺乏支付意愿"))
+    if reverse_quote is not None:
+        if reverse_quote.get("status") == "FACTORY_INFEASIBLE":
+            wtp_reasons.append("工厂扣费前真实利润不足以覆盖合理留存，无付费空间")
+        elif reverse_quote.get("status") == "NO_INTERSECTION":
+            wtp_reasons.append("我方最低可接受单价高于工厂可承受上限，收费区间不相交")
+        elif reverse_quote.get("status") == "NOT_TRIGGERED":
+            wtp_reasons.append("预计净销量未超过免收门槛，未触发按件收费")
+    if factory_summary is not None and factory_summary["totalPreFeeContribution"] <= D(0):
+        wtp_reasons.append(f"工厂扣费前真实利润为负或为零（{factory_summary['totalPreFeeContribution']}），无法承担额外收费")
+    if channel_summary is not None and channel_summary["projectContribution"] < D(0):
+        wtp_reasons.append(f"渠道项目贡献为负（{channel_summary['projectContribution']}），缺乏承接与支付意愿")
+    wtp_passed = len(wtp_reasons) == 0
+    if not wtp_passed:
+        imbalance_reasons.extend(wtp_reasons)
+
+    # 要素 2：资金压力/现金峰值（capitalPressure）
+    cap_reasons: list[str] = []
+    cap_in = fi.get("capitalPressure") or {}
+    if cap_in.get("passed") is False:
+        cap_reasons.append(str(cap_in.get("reason") or "合作方资金压力或现金峰值超出承受上限"))
+    if our_in.get("maxCashOutlayCap") is not None:
+        our_cap = number(our_in["maxCashOutlayCap"])
+        if -our_summary["minCumulativeNetCashflow"] > our_cap:
+            cap_reasons.append(f"我方峰值现金流出 {-our_summary['minCumulativeNetCashflow']} 超出上限 {our_cap}")
+    if factory_summary is not None and fac_in.get("maxCapitalCap") is not None:
+        fac_cap = number(fac_in["maxCapitalCap"])
+        if factory_summary["peakUpfrontCapital"] > fac_cap:
+            cap_reasons.append(f"工厂前期峰值占资 {factory_summary['peakUpfrontCapital']} 超出上限 {fac_cap}")
+    if channel_summary is not None and ch_in.get("maxCapitalCap") is not None:
+        ch_cap = number(ch_in["maxCapitalCap"])
+        if channel_summary["channelCapitalOutlay"] > ch_cap:
+            cap_reasons.append(f"渠道现金投入 {channel_summary['channelCapitalOutlay']} 超出上限 {ch_cap}")
+    cap_passed = len(cap_reasons) == 0
+    if not cap_passed:
+        imbalance_reasons.extend(cap_reasons)
+
+    # 要素 3：回收周期（paybackPeriod）
+    pb_reasons: list[str] = []
+    pb_in = fi.get("paybackPeriod") or {}
+    if pb_in.get("passed") is False:
+        pb_reasons.append(str(pb_in.get("reason") or "回收周期过长，超出可接受范围"))
+    be_base = our_summary["baselineWithoutChannelFee"]["breakEven"]
+    be_conf = our_summary["breakEvenWithConfirmedChannel"]
+    cons_vol = volume_layers.get("consumerRetailSales")
+    if not be_conf["reachable"] and our_summary["projectContribution"] < D(0):
+        pb_reasons.append(f"我方投入无法回收：{be_conf.get('reason') or '回本不可达'}")
+    elif be_conf["breakEvenUnits"] is not None and isinstance(cons_vol, int) and cons_vol < be_conf["breakEvenUnits"]:
+        if our_summary["projectContribution"] < D(0):
+            pb_reasons.append(f"真实可承接销量 {cons_vol} 件低于我方回本件数 {be_conf['breakEvenUnits']} 件")
+    if bottom_up is not None and bottom_up["consumerRetailSales"] <= 0:
+        pb_reasons.append("单店底向上推算实际可承接销量为 0，市场容量不成立")
+    if factory_summary is not None:
+        if factory_summary["moldAndSamplingCost"] > D(0) and factory_summary["paybackUnits"] is None:
+            pb_reasons.append("工厂打版开模投入无法通过单件贡献回收")
+        if fac_in.get("maxPaybackMonths") is not None and factory_summary["paybackMonths"] is not None:
+            max_m = positive(fac_in["maxPaybackMonths"])
+            if factory_summary["paybackMonths"] > max_m:
+                pb_reasons.append(f"工厂打版回收周期 {factory_summary['paybackMonths']} 月超出上限 {max_m} 月")
+    pb_passed = len(pb_reasons) == 0
+    if not pb_passed:
+        imbalance_reasons.extend(pb_reasons)
+
+    # 要素 4：实际可执行性（executability）
+    exec_reasons: list[str] = []
+    exec_in = fi.get("executability") or {}
+    if exec_in.get("passed") is False:
+        exec_reasons.append(str(exec_in.get("reason") or "合作条款或对账/履约条件不具备实际可执行性"))
+    if exec_in.get("reconciliationFeasible") is False:
+        exec_reasons.append("终端销售/退货对账口径无法落地，结算不可执行")
+    exec_passed = len(exec_reasons) == 0
+    if not exec_passed:
+        imbalance_reasons.extend(exec_reasons)
+
+    feasible = wtp_passed and cap_passed and pb_passed and exec_passed
+    verdict = "feasible" if feasible else "infeasible"
+    return {
+        "feasible": feasible,
+        "verdict": verdict,
+        "imbalanceReasons": imbalance_reasons,
+        "elements": {
+            "willingnessToPay": {"passed": wtp_passed, "reasons": wtp_reasons},
+            "capitalPressure": {"passed": cap_passed, "reasons": cap_reasons},
+            "paybackPeriod": {"passed": pb_passed, "reasons": pb_reasons},
+            "executability": {"passed": exec_passed, "reasons": exec_reasons},
+        },
+        "hasUnknownKeyFees": fee_evidence["hasUnknownFees"],
+        "unknownFeeFields": fee_evidence["unknownFields"],
+        "forbidsForcedThreePartyProfit": True,
+    }
 
 # 受众允许披露字段白名单（对外重组，而非就地脱敏）
 AUDIENCE_ALLOWLIST = {
@@ -474,9 +922,14 @@ def reverse_price_quote(spec: dict) -> dict:
     - 下限 > 上限 -> NO_INTERSECTION（不相交，给出调整方向并指明承担方）
     """
     need(
-        not spec.get("deriveFactoryProfitFromOurTarget") and not spec.get("fabricateFactoryProfit"),
-        "严禁根据我方预期收益倒推或虚构工厂利润，必须先按真实出厂口径计算工厂实际利润",
+        not spec.get("deriveFactoryProfitFromOurTarget")
+        and not spec.get("fabricateFactoryProfit")
+        and not spec.get("reverseFromTargetRevenue")
+        and not spec.get("presetVolumeForTargetProfit")
+        and not spec.get("forceThreePartyProfit"),
+        "严禁预设销量/目标收益倒推或虚构工厂利润，必须先算真实市场容量与各方利润，再制定收费方式",
     )
+    param_adjustments = validate_parameter_adjustments(spec)
     expected_net_units = count(spec.get("expectedNetUnits", 0), 0)
     free_units, start_from = _resolve_free_units(spec)
     billable = max(0, expected_net_units - free_units)
@@ -487,8 +940,11 @@ def reverse_price_quote(spec: dict) -> dict:
     if billable == 0:
         return {
             "status": "NOT_TRIGGERED",
+            "verdict": "infeasible",
             "message": "预计净销量未超过免收门槛，未触发按件收费",
-            "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
+            "imbalanceReasons": ["预计净销量未超过免收门槛，未触发按件收费"],
+            "calculationOrder": list(CALCULATION_ORDER_V4),
+            "parameterAdjustments": param_adjustments,
             "expectedNetUnits": expected_net_units,
             "freeUnits": free_units,
             "startFromUnit": start_from,
@@ -510,11 +966,17 @@ def reverse_price_quote(spec: dict) -> dict:
     min_fee = max(D(0), our_total_cost + target_contrib - confirmed_other_rev) / D(billable)
     factory_distributable = factory_pre_fee_contrib - factory_min_retained
     if factory_distributable <= D(0):
+        msg = (
+            f"工厂扣费前真实利润 {_q2(factory_pre_fee_contrib)} 未高于合理留存 {_q2(factory_min_retained)}，"
+            "工厂无承受空间（不可行，严禁虚构工厂利润）"
+        )
         return {
             "status": "FACTORY_INFEASIBLE",
+            "verdict": "infeasible",
             "feasible": False,
             "factoryHasRoom": False,
-            "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
+            "calculationOrder": list(CALCULATION_ORDER_V4),
+            "parameterAdjustments": param_adjustments,
             "expectedNetUnits": expected_net_units,
             "freeUnits": free_units,
             "startFromUnit": start_from,
@@ -527,10 +989,8 @@ def reverse_price_quote(spec: dict) -> dict:
             "allowableFeeRange": None,
             "quoteStatus": quote_status,
             "verificationLabel": ver_label,
-            "message": (
-                f"工厂扣费前真实利润 {_q2(factory_pre_fee_contrib)} 未高于合理留存 {_q2(factory_min_retained)}，"
-                "工厂无承受空间（不可行，严禁虚构工厂利润）"
-            ),
+            "message": msg,
+            "imbalanceReasons": [msg],
             "adjustments": [
                 {"lever": "reduce_factory_cost_or_mold", "description": "优化工艺损耗、降低单件生产成本或压缩打版开模投入", "bearingParty": "factory"},
                 {"lever": "adjust_ex_factory_quote", "description": "与渠道重谈合理出厂工费或供货结算价", "bearingParty": "factory_and_channel"},
@@ -545,9 +1005,11 @@ def reverse_price_quote(spec: dict) -> dict:
         suggested = _q2((min_fee + max_fee) / D(2))
         return {
             "status": "FEASIBLE",
+            "verdict": "feasible",
             "feasible": True,
             "factoryHasRoom": True,
-            "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
+            "calculationOrder": list(CALCULATION_ORDER_V4),
+            "parameterAdjustments": param_adjustments,
             "expectedNetUnits": expected_net_units,
             "freeUnits": free_units,
             "startFromUnit": start_from,
@@ -561,15 +1023,19 @@ def reverse_price_quote(spec: dict) -> dict:
             "allowableFeeRange": {"min": _q2(min_fee), "max": _q2(max_fee), "suggested": suggested},
             "quoteStatus": quote_status,
             "verificationLabel": ver_label,
+            "imbalanceReasons": [],
             "adjustments": [],
         }
 
     gap_per_unit = _q2(min_fee - max_fee)
+    gap_msg = f"双方单价区间不相交（我方下限 {_q2(min_fee)} > 工厂上限 {_q2(max_fee)}，单件缺口 {gap_per_unit}）"
     return {
         "status": "NO_INTERSECTION",
+        "verdict": "infeasible",
         "feasible": False,
         "factoryHasRoom": True,
-        "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
+        "calculationOrder": list(CALCULATION_ORDER_V4),
+        "parameterAdjustments": param_adjustments,
         "expectedNetUnits": expected_net_units,
         "freeUnits": free_units,
         "startFromUnit": start_from,
@@ -583,7 +1049,8 @@ def reverse_price_quote(spec: dict) -> dict:
         "gapPerUnit": gap_per_unit,
         "quoteStatus": quote_status,
         "verificationLabel": ver_label,
-        "message": f"双方单价区间不相交（我方下限 {_q2(min_fee)} > 工厂上限 {_q2(max_fee)}，单件缺口 {gap_per_unit}）",
+        "message": gap_msg,
+        "imbalanceReasons": [gap_msg],
         "adjustments": [
             {"lever": "lower_free_threshold", "description": "下调免收门槛 N 以扩大计费件数", "bearingParty": "factory"},
             {"lever": "trim_service_scope", "description": "精简我方前期交付范围以降低固定投入", "bearingParty": "our_side"},
@@ -594,17 +1061,52 @@ def reverse_price_quote(spec: dict) -> dict:
 
 def compute_three_party_economics(spec: dict) -> dict:
     """三方投入回收、现金流最低点与回本件数统一测算（单一真源）。
-    严禁将工厂垫付金料/生产费或终端货值计为我方收入或占款。
+    强约束顺序：1) 单店底向上推算真实容量 -> 2) 四层数量口径分离 -> 3) 核算三方真实成本与利润 -> 4) 制定收费方式与四要素可行性判定。
+    严禁预设销量和目标收益倒推虚假模型，严禁强凑三方盈利，严禁将工厂垫付金料/生产费或终端货值计为我方收入或占款。
     """
+    need(
+        not spec.get("reverseFromTargetRevenue")
+        and not spec.get("presetVolumeForTargetProfit")
+        and not spec.get("topDownPresetVolume")
+        and not spec.get("forceThreePartyProfit")
+        and not spec.get("inflateVolumeToFit"),
+        "严禁自上而下拍脑袋预设总销量、由目标收益倒推虚假模型或强凑三方盈利",
+    )
+    param_adjustments = validate_parameter_adjustments(spec)
+
+    # 步骤 1：基于单店经营能力底向上推算真实市场容量
+    bottom_up = None
+    if isinstance(spec.get("storeCapacity"), dict):
+        from .channel import derive_bottom_up_sales
+        bottom_up = derive_bottom_up_sales(spec["storeCapacity"])
+
     settlement = compute_piece_settlement(spec["settlement"]) if "settlement" in spec else None
     terms = (spec.get("settlement") or {}).get("terms") or spec.get("terms") or {}
     free_units, start_from = _resolve_free_units(terms)
 
-    # 1. 我方（规划设计服务方）
+    # 步骤 2：四层数量口径严格分离（工厂出货 / 渠道采购 / 门店铺货 / 消费者实际购买）
+    fac_in = spec.get("factorySide") or {}
     our_in = spec.get("ourSide") or {}
-    our_fixed = number(our_in.get("fixedCost", 0))
+    cum_net_units = (
+        settlement["cumulativeNetUnits"]
+        if settlement
+        else (
+            count(our_in["netUnits"], 0)
+            if our_in.get("netUnits") is not None
+            else (bottom_up["consumerRetailSales"] if bottom_up is not None else 0)
+        )
+    )
+    volume_layers = separate_volume_layers(
+        spec,
+        bottom_up=bottom_up,
+        factory_shipped=fac_in.get("shippedUnits"),
+        settlement_net_units=settlement["cumulativeNetUnits"] if settlement else None,
+    )
+
+    # 步骤 3A：我方研发投入（按实际人员工时与外部支出核算，缺依据标「未知」）
+    rd_cost_breakdown = evaluate_our_rd_cost(our_in)
+    our_fixed = rd_cost_breakdown["knownTotalFixedCost"]
     our_var_per_unit = number(our_in.get("variableCostPerUnit", 0))
-    cum_net_units = settlement["cumulativeNetUnits"] if settlement else count(our_in.get("netUnits", 0), 0)
     our_var_total = our_var_per_unit * D(cum_net_units)
     our_total_cost = our_fixed + our_var_total
 
@@ -715,12 +1217,14 @@ def compute_three_party_economics(spec: dict) -> dict:
         "breakEvenWithConfirmedChannel": be_with_confirmed_channel,
         "minCumulativeNetCashflow": _q2(min_cash),
         "cashflowTimeline": cashflow_points,
+        "rdCostBreakdown": rd_cost_breakdown,
+        "hasUnknownCostItems": rd_cost_breakdown["hasUnknownItems"],
         "excludesFactoryGoldAndRetailGmv": True,
     }
 
-    # 2. 工厂（打版生产方）——强约束：必须先按真实出厂口径算工厂实际利润与打版回收，再反推我方收费
-    fac_in = spec.get("factorySide") or {}
+    # 步骤 3B：工厂（打版生产方）——先按真实出厂口径算工厂实际利润与打版回收，再反推我方收费
     factory_summary = None
+    labor_eval = None
     quote_status = QUOTE_STATUS_VERIFIED
     pending_verification = False
     if fac_in:
@@ -728,7 +1232,6 @@ def compute_three_party_economics(spec: dict) -> dict:
             not fac_in.get("deriveFactoryProfitFromOurTarget") and not fac_in.get("fabricateFactoryProfit"),
             "严禁根据我方预期收益倒推或虚构工厂利润",
         )
-        labor_eval = None
         if isinstance(fac_in.get("laborSpec"), dict):
             w_g = number(fac_in.get("weightG", 0))
             labor_eval = evaluate_labor_structure(fac_in["laborSpec"], w_g)
@@ -785,6 +1288,8 @@ def compute_three_party_economics(spec: dict) -> dict:
                 fac_payback = free_units + int((rem / post_unit_contrib).to_integral_value(rounding=ROUND_CEILING))
 
         monthly_units_raw = fac_in.get("monthlySalesUnits") or fac_in.get("expectedMonthlyUnits")
+        if monthly_units_raw is None and bottom_up is not None and bottom_up["totalMonthlyConsumerUnits"] > D(0):
+            monthly_units_raw = bottom_up["totalMonthlyConsumerUnits"]
         payback_months = None
         payback_days = None
         if monthly_units_raw is not None and fac_payback is not None:
@@ -843,18 +1348,20 @@ def compute_three_party_economics(spec: dict) -> dict:
             "factoryConsignmentCapital": _q2(inv_capital if bearing == "consignment" else D(0)),
         }
 
-    # 4. 反推我方合理收费区间与上限（严格在步骤 2 算完工厂真实利润与打版回收后执行）
+    # 步骤 4：反推我方合理收费区间、逐项核查关键费用依据，并综合评估合作可行性四要素
     quote = None
     if "reverseQuote" in spec:
         rq_in = dict(spec["reverseQuote"])
         if factory_summary is not None and "factoryPreFeeContribution" not in rq_in:
             rq_in["factoryPreFeeContribution"] = factory_summary["totalPreFeeContribution"]
+        if "expectedNetUnits" not in rq_in and bottom_up is not None:
+            rq_in["expectedNetUnits"] = bottom_up["consumerRetailSales"]
         if "quoteStatus" not in rq_in:
             rq_in["quoteStatus"] = quote_status
         quote = reverse_price_quote(rq_in)
     elif factory_summary is not None and fac_in.get("minRetainedContribution") is not None:
         rq_auto = {
-            "expectedNetUnits": factory_summary["shippedUnits"],
+            "expectedNetUnits": bottom_up["consumerRetailSales"] if bottom_up is not None else factory_summary["shippedUnits"],
             "freeUnits": free_units,
             "ourTotalCost": our_summary["totalCost"],
             "targetContribution": our_in.get("targetContribution", 0),
@@ -865,8 +1372,28 @@ def compute_three_party_economics(spec: dict) -> dict:
         }
         quote = reverse_price_quote(rq_auto)
 
+    fee_evidence = evaluate_fee_evidence(spec, labor_eval=labor_eval, terms=terms)
+    feasibility = evaluate_cooperation_feasibility(
+        spec,
+        bottom_up=bottom_up,
+        volume_layers=volume_layers,
+        our_summary=our_summary,
+        factory_summary=factory_summary,
+        channel_summary=channel_summary,
+        reverse_quote=quote,
+        fee_evidence=fee_evidence,
+    )
+
     return {
-        "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
+        "calculationOrder": list(CALCULATION_ORDER_V4),
+        "parameterAdjustments": param_adjustments,
+        "bottomUpSales": bottom_up,
+        "volumeLayers": volume_layers,
+        "feeEvidence": fee_evidence,
+        "feasible": feasibility["feasible"],
+        "verdict": feasibility["verdict"],
+        "imbalanceReasons": feasibility["imbalanceReasons"],
+        "feasibilityAssessment": feasibility,
         "quoteStatus": quote_status,
         "pendingVerification": pending_verification,
         "verificationLabel": PENDING_VERIFICATION_LABEL if pending_verification else "已核实工厂报价",

@@ -14,6 +14,18 @@ CLASSES=("PUB","OBS","HYP","INT")
 
 
 def finance(x):
+    from .cooperation import CALCULATION_ORDER_V4, evaluate_our_rd_cost, validate_parameter_adjustments
+    need(
+        not x.get("topDownPresetVolume")
+        and not x.get("reverseFromTargetRevenue")
+        and not x.get("forceThreePartyProfit"),
+        "严禁拍脑袋预设总销量、由目标收益倒推模型或强凑三方盈利",
+    )
+    param_adjustments = validate_parameter_adjustments(x)
+    bottom_up = None
+    if isinstance(x.get("storeCapacity"), dict):
+        from .channel import derive_bottom_up_sales
+        bottom_up = derive_bottom_up_sales(x["storeCapacity"])
     need(x["pricing"] in ("piece","gram") and x.get("supplierRef") and x.get("settlementRef")
          and x.get("costBasis")=="supplier","STR-13 结算及供方成本")
     gross=positive(x["price"]) if x["pricing"]=="piece" else positive(x["billGrams"])*positive(x["retailGram"])+number(x["retailFee"])
@@ -25,8 +37,10 @@ def finance(x):
     exposed=positive(x["settlementGrams"])-locked
     rates=list(map(positive,x["rates"]))
     need(exposed>=0 and rates[0]<rates[1]<rates[2] and (not locked or x.get("contract") and stamp(x["validTo"])>now()),"STR-14 锁量或三档")
-    qty=count(x["quantity"],1)
+    qty=count(x["quantity"],1) if x.get("quantity") is not None else count(bottom_up["consumerRetailSales"],1)
     moq=count(x["moq"],1)
+    rd_cost=evaluate_our_rd_cost(x["ourSide"]) if isinstance(x.get("ourSide"),dict) else None
+    fixed_val=rd_cost["knownTotalFixedCost"] if rd_cost is not None else number(x["fixed"])
     labor_eval=None
     quote_status="verified_factory_quote"
     ver_label="已核实工厂报价"
@@ -43,19 +57,36 @@ def finance(x):
     fee=labor_fee+sum(number(x[k]) for k in ("pack","stones","loss","other"))
     returns=number(x["returnRate"])
     rows=[]
+    imbalance_reasons=[]
     for rate in rates:
         cost=exposed*rate+locked*number(x["lockedRate"])+fee
         keep=revenue*(1-number(x["commission"]))-cost
         back=number(x["reverse"])+number(x["refurbish"])+number(x["unrecoverable"])
         net=keep*(1-returns)-back*returns-number(x["shipping"])-number(x["acquisition"])
-        fixed=number(x["fixed"])
+        fixed=fixed_val
         breakeven=int((fixed/net).to_integral_value(rounding=ROUND_CEILING)) if net>0 else None
         cash=cost*qty+fixed
+        eligible=(net>=number(x["floor"]) and net>0 and qty>=moq and breakeven is not None and qty>=breakeven and cash<=number(x["cash"]))
+        if not eligible:
+            if net<=0 or net<number(x["floor"]):
+                imbalance_reasons.append(f"金价 {rate} 档单件贡献 {net} 低于底线 {x['floor']}")
+            if breakeven is None or qty<breakeven:
+                imbalance_reasons.append(f"金价 {rate} 档销量 {qty} 低于保本量 {breakeven}")
+            if cash>number(x["cash"]):
+                imbalance_reasons.append(f"金价 {rate} 档资金占用 {cash} 超出上限 {x['cash']}")
+            if qty<moq:
+                imbalance_reasons.append(f"金价 {rate} 档销量 {qty} 低于 MOQ {moq}")
         rows.append(dict(rate=rate,cost=cost,gross=(revenue-cost)/revenue,contribution=net,breakEven=breakeven,
-                         cash=cash,profit=net*qty-fixed,eligible=net>=number(x["floor"]) and net>0 and
-                         qty>=moq and qty>=breakeven and cash<=number(x["cash"])))
+                         cash=cash,profit=net*qty-fixed,eligible=eligible))
+    orderable=all(s["eligible"] for s in rows)
     out=dict(revenue=revenue,unlocked=exposed,scenarios=rows,worst=min(rows,key=lambda r:r["contribution"]),
-             orderable=all(s["eligible"] for s in rows),quoteStatus=quote_status,verificationLabel=ver_label)
+             orderable=orderable,feasible=orderable,verdict="feasible" if orderable else "infeasible",
+             imbalanceReasons=imbalance_reasons,calculationOrder=list(CALCULATION_ORDER_V4),
+             parameterAdjustments=param_adjustments,quoteStatus=quote_status,verificationLabel=ver_label)
+    if bottom_up is not None:
+        out["bottomUpSales"]=bottom_up
+    if rd_cost is not None:
+        out["rdCostBreakdown"]=rd_cost
     if labor_eval is not None:
         out["laborBreakdown"]=labor_eval
     return out

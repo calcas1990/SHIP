@@ -22,9 +22,9 @@ from .common import (
 WORKBOOK_SPECS = {
     "brief": ("01", "产品研发任务书.xlsx"),
     "competitors": ("02", "竞品分析表.xlsx"),
-    "planning": ("04", "产品规划总表.xlsx"),
-    "cooperation": ("04", "三方合作与经营测算表.xlsx"),
-    "prototyping": ("05", "产品打样清单.xlsx"),
+    "prototyping": ("04", "产品打样清单.xlsx"),
+    "planning": ("05", "产品规划总表.xlsx"),
+    "cooperation": ("05", "三方合作与经营测算表.xlsx"),
     "packaging": ("06", "包装物料及成本清单.xlsx"),
 }
 
@@ -206,7 +206,7 @@ def init_v3_layout(
             continue
         for phase in V3_PHASE_SUBDIRS:
             _mk(top / phase)
-        if code == "05" and skus:
+        if code == "04" and skus:
             final_dir = top / "最终结果"
             _mk(final_dir / "00-系列整体")
             seen = set()
@@ -293,14 +293,14 @@ def _build_planning_sheets(root: Path, data: dict) -> list[tuple[str, list[str],
     planning_json = _load_existing_json(
         root,
         (
-            f"{V3_STAGE_DIRS['04']}/过程/planning-data.json",
-            f"{V3_STAGE_DIRS['04']}/过程/channel-allocation.json",
+            f"{V3_STAGE_DIRS['05']}/过程/planning-data.json",
+            f"{V3_STAGE_DIRS['05']}/过程/channel-allocation.json",
         ),
     )
     bom_json = _load_existing_json(
         root,
         (
-            f"{V3_STAGE_DIRS['04']}/过程/bom-budget.json",
+            f"{V3_STAGE_DIRS['05']}/过程/bom-budget.json",
             "02-product-planning/bom-budget.json",
         ),
     )
@@ -371,12 +371,15 @@ def _build_planning_sheets(root: Path, data: dict) -> list[tuple[str, list[str],
         ]
         for c in cost_src
     ]
-    # 6. 销售预测
+    # 6. 销售预测（显式分列四层数量口径，严禁混用或等同）
     forecast_rows = [
         [
             f.get("wave", ""),
             f.get("tier", ""),
-            f.get("forecastUnits", ""),
+            f.get("factoryShipments", "未知"),
+            f.get("channelPurchases", "未知"),
+            f.get("storeAllocation", "未知"),
+            f.get("consumerRetailSales", f.get("forecastUnits", "未知")),
             f.get("forecastRevenueCny", ""),
             f.get("bepUnits", ""),
         ]
@@ -412,7 +415,7 @@ def _build_planning_sheets(root: Path, data: dict) -> list[tuple[str, list[str],
         (V3_PLANNING_SHEETS[2], ["渠道层级", "款号", "配货模式", "首铺门店数", "单店配货", "独立备货", "首批净生产数"], alloc_rows),
         (V3_PLANNING_SHEETS[3], ["款号", "品名", "价格档位", "定价模式", "建议零售价(元)"], price_rows),
         (V3_PLANNING_SHEETS[4], ["款号", "品名", "单件BOM成本(元)", "建议零售价(元)", "基准毛利率(%)", "金价+15%毛利(%)", "金价-15%毛利(%)"], cost_rows),
-        (V3_PLANNING_SHEETS[5], ["波次", "渠道层级", "预计销量(件)", "预计销售额(元)", "盈亏平衡点(件)"], forecast_rows),
+        (V3_PLANNING_SHEETS[5], ["波次", "渠道层级", "工厂出货量(件)", "渠道采购量(件)", "门店铺货量(件)", "消费者实际购买量(件)", "预计销售额(元)", "盈亏平衡点(件)"], forecast_rows),
         (V3_PLANNING_SHEETS[6], ["波次", "入选款号", "上市日期", "首批生产量", "包材周期(天)"], launch_rows),
         (V3_PLANNING_SHEETS[7], ["款号", "品名", "克重上限(g)", "成本上限(元)", "交付节点", "负责人"], rd_rows),
     ]
@@ -483,25 +486,38 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
     rq_in = coop_in.get("reverseQuote") or {}
 
     quote_label = econ.get("verificationLabel") or (unit_res.get("portfolio") or {}).get("verificationLabel") or "待核实"
+    vol_layers = econ.get("volumeLayers") or {}
+    fee_ev = (econ.get("feeEvidence") or {}).get("items") or {}
+    rd_bd = our.get("rdCostBreakdown") or {}
     expected_net_units = rq.get("expectedNetUnits") or fac.get("shippedUnits") or settlement.get("cumulativeNetUnits") or 0
-    monthly_units = fac_in.get("monthlySalesUnits") or fac_in.get("expectedMonthlyUnits") or 0
+    monthly_units = fac_in.get("monthlySalesUnits") or fac_in.get("expectedMonthlyUnits") or (econ.get("bottomUpSales") or {}).get("totalMonthlyConsumerUnits") or 0
     fac_min_retained = rq_in.get("factoryMinRetainedContribution", fac_in.get("minRetainedContribution", 0))
     our_target_contrib = rq_in.get("targetContribution", our_in.get("targetContribution", 0))
 
-    # 1. 参数表（纯输入单元格，供后续所有活公式引用）
+    def _ev_label(k: str) -> str:
+        item = fee_ev.get(k) or {}
+        return item.get("label") or "未知"
+
+    # 1. 参数表（纯输入单元格 + 依据状态与四层数量口径，缺依据显式标「未知」）
     param_rows = [
-        ["免收门槛(N)", settlement.get("freeUnits", terms.get("freeUnits", 0)), "件", "输入"],
-        ["起收单价", settlement.get("unitRate", terms.get("unitRate", 0)) or 0, "元/件", "输入"],
-        ["我方固定投入", our.get("fixedCost", 0), "元", "输入"],
-        ["已确认渠道服务费", our.get("confirmedChannelFee", 0), "元", "输入"],
-        ["工厂单件出厂结算收入", fac.get("supplyNetPrice", 0), "元/件", "输入"],
-        ["工厂单件生产成本", fac.get("unitProductionTotalCost", 0), "元/件", "输入"],
-        ["工厂打版开模投入", fac.get("moldAndSamplingCost", 0), "元", "输入"],
-        ["预计月销量", monthly_units, "件/月", "输入"],
+        ["免收门槛(N)", settlement.get("freeUnits", terms.get("freeUnits", 0)), "件", f"依据：{_ev_label('freeThreshold')}"],
+        ["起收单价(设计费)", settlement.get("unitRate", terms.get("unitRate", 0)) or 0, "元/件", f"依据：{_ev_label('designFee')}"],
+        ["我方研发固定投入(人员工时+外部支出)", our.get("fixedCost", 0), "元", rd_bd.get("costLabel") or "未知"],
+        ["已确认渠道服务费", our.get("confirmedChannelFee", 0), "元", f"依据：{_ev_label('channelServiceFee')}"],
+        ["工厂单件出厂结算收入", fac.get("supplyNetPrice", 0), "元/件", f"工费依据：{_ev_label('laborFee')}"],
+        ["工厂单件生产成本", fac.get("unitProductionTotalCost", 0), "元/件", f"工费依据：{_ev_label('laborFee')}"],
+        ["工厂打版开模投入", fac.get("moldAndSamplingCost", 0), "元", f"依据：{_ev_label('moldFee')}"],
+        ["预计月销量(底向上)", monthly_units, "件/月", "单店底向上推算" if econ.get("bottomUpSales") else "输入"],
         ["工厂最低合理留存", fac_min_retained, "元", "输入"],
         ["我方目标贡献", our_target_contrib, "元", "输入"],
         ["预计累计净销量", expected_net_units, "件", "输入"],
         ["报价核实状态", quote_label, "标记", "系统判定"],
+        ["四层口径-工厂出货量", vol_layers.get("factoryShipments", "未知"), "件", "严禁与零售销量混用"],
+        ["四层口径-渠道采购量", vol_layers.get("channelPurchases", "未知"), "件", "严禁与零售销量混用"],
+        ["四层口径-门店铺货量", vol_layers.get("storeAllocation", "未知"), "件", "严禁与零售销量混用"],
+        ["四层口径-消费者实际购买量", vol_layers.get("consumerRetailSales", "未知"), "件", "底向上/实销口径"],
+        ["我方人员工时成本小计", rd_bd.get("knownStaffTotal", "未知"), "元", rd_bd.get("costLabel") or "未知"],
+        ["我方外部支出小计", rd_bd.get("knownExternalTotal", "未知"), "元", rd_bd.get("costLabel") or "未知"],
     ]
 
     # 2. 工费三层口径表（按克/按件/特艺附加费 + 生产成本/出厂工费/零售工费严格分离 + 活公式）

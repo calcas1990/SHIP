@@ -83,6 +83,55 @@ def _validate_cli_finite(value: float | None, flag: str, *, allow_zero: bool = F
         raise ValueError(f"{flag} 必须大于 0：{value}")
 
 
+def _eval_bom_fee_evidence(bom: dict, labor_eval: dict | None, violations: list[str]) -> dict:
+    """规则 6：记录工费、模具费、渠道服务费、设计费及免收门槛的依据状态；缺依据显式标为 unknown（未知），严禁猜数伪装实盘。"""
+    if bom.get("allowGuessedFees"):
+        violations.append("[FEE_GUESSED_BLOCKED] 严禁靠猜填数伪装实盘，缺依据的关键费用与门槛必须显式标为「未知」(unknown)")
+    raw_basis = bom.get("feeBasis") if isinstance(bom.get("feeBasis"), dict) else {}
+
+    def _is_unk(v) -> bool:
+        if v is None:
+            return True
+        return isinstance(v, str) and v.strip().lower() in ("", "unknown", "未知", "tbd", "n/a")
+
+    def _resolve(key: str, default_val, default_basis: str | None = None, verified: bool = False) -> dict:
+        item = raw_basis.get(key)
+        if isinstance(item, dict):
+            val = item.get("value", default_val)
+            basis = str(item.get("basis") or item.get("source") or "").strip()
+            st = str(item.get("status") or "").strip().lower()
+            if _is_unk(val) or st in ("unknown", "未知") or (not basis and st not in ("verified", "confirmed")):
+                return {"value": "unknown" if _is_unk(val) else val, "status": "unknown", "label": "未知", "basis": basis or "未知"}
+            return {"value": val, "status": st or "verified", "label": "已核实" if st in ("", "verified", "confirmed") else "待核实", "basis": basis}
+        if isinstance(item, str) and item.strip():
+            if _is_unk(item):
+                return {"value": "unknown" if _is_unk(default_val) else default_val, "status": "unknown", "label": "未知", "basis": "未知"}
+            return {"value": default_val, "status": "verified", "label": "已核实", "basis": item.strip()}
+        if verified and not _is_unk(default_val):
+            return {"value": default_val, "status": "verified", "label": "已核实", "basis": default_basis or "已核实工厂报价"}
+        if default_basis and not _is_unk(default_basis) and not _is_unk(default_val):
+            return {"value": default_val, "status": "estimated_with_basis", "label": "待核实", "basis": default_basis}
+        return {"value": "unknown" if _is_unk(default_val) else default_val, "status": "unknown", "label": "未知", "basis": "未知"}
+
+    labor_val = labor_eval["bomCraftMid"] if labor_eval else bom.get("craftCost")
+    labor_basis = (labor_eval.get("marketResearch") or {}).get("source") if labor_eval else bom.get("laborFeeBasis")
+    labor_verified = bool(labor_eval and labor_eval.get("isFirmQuote"))
+    items = {
+        "laborFee": _resolve("laborFee", labor_val, labor_basis, labor_verified),
+        "moldFee": _resolve("moldFee", bom.get("moldFee"), bom.get("moldFeeBasis"), bool(bom.get("moldFeeBasis"))),
+        "channelServiceFee": _resolve("channelServiceFee", bom.get("channelServiceFee"), bom.get("channelServiceFeeBasis"), bool(bom.get("channelServiceFeeBasis"))),
+        "designFee": _resolve("designFee", bom.get("designFee"), bom.get("designFeeBasis"), bool(bom.get("designFeeBasis"))),
+        "freeThreshold": _resolve("freeThreshold", bom.get("freeThreshold"), bom.get("freeThresholdBasis"), bool(bom.get("freeThresholdBasis"))),
+    }
+    unknown_fields = [k for k, v in items.items() if v["status"] == "unknown"]
+    return {
+        "items": items,
+        "unknownFields": unknown_fields,
+        "hasUnknownFees": len(unknown_fields) > 0,
+        "unknownLabel": "未知",
+    }
+
+
 def _eval_bom_labor_spec(labor_spec: dict, net_weight_g: float, violations: list[str]) -> dict | None:
     """复用 v2.cooperation.evaluate_labor_structure 解析三层工费（生产成本/出厂工费/零售工费）与按克/按件/特艺附加费。"""
     if not isinstance(labor_spec, dict):
@@ -333,6 +382,7 @@ def evaluate_weight_and_bom(
                     "markupRatio": round(markup_ratio, 2),
                     "packagingCostRatio": round(pkg_ratio, 4),
                     "maxPackagingCostRatio": round(max_pkg_ratio, 4),
+                    "feeEvidence": _eval_bom_fee_evidence(bom, labor_eval, violations),
                 }
                 if labor_eval is not None:
                     bom_low = bom_total - craft_cost + labor_eval["bomCraftLow"]
@@ -507,6 +557,7 @@ def evaluate_weight_and_bom(
                     "markupRatio": round(markup_ratio, 2),
                     "packagingCostRatio": round(pkg_ratio, 4),
                     "maxPackagingCostRatio": round(max_pkg_ratio, 4),
+                    "feeEvidence": _eval_bom_fee_evidence(bom, labor_eval_gbg, violations),
                 }
                 if labor_eval_gbg is not None:
                     bom_summary["laborBreakdown"] = labor_eval_gbg

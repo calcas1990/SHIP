@@ -33,5 +33,5 @@ description: "SHIP jewelry-rd 阶段 3：珠宝系列视觉哲学、母形 DNA �
 
 ## 验证与交接
 - 运行：`python3 -B scripts/jewelry_gate_check.py --brief COLLECTION_BRIEF.md --stage 03 [--tech-pack FACTORY_TECH_PACK.json]`（起版单须填结构化 `productCategory`/`wearClass`/`settingMethod`/`settingStageCode`/`filletRadiusMm` 与爪径）；若改稿致预估克重或配石颗数偏离阶段 2 基线，立即运行 `python3 -B scripts/jewelry_weight_bom.py --delta-check ...` 复核（变动超 `±10%` 须重算毛利与建议零售价并重签）。
-- 方向探索与母形规则落盘 `03-研发方向/{过程,最终结果}/`，逐款定稿设计图与打样清单落盘 `05-产品设计/最终结果/<序号-款号-产品名称>/01-设计图/` 与 `产品打样清单.xlsx`（见 [project-layout.md](../../references/project-layout.md)；旧 2.x 项目只读兼容）。
-- 交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），写明冻结尺寸、配石口径与工艺禁区；完整系列结论汇入 `08-整体提案` 单份七章提案，仅在明确委托单独阶段方案时用 `--scope stage --stages 03` 或 `05` 独立出片。
+- 方向探索与母形规则落盘 `03-研发方向/{过程,最终结果}/`，逐款定稿设计图与打样清单落盘 `04-产品设计/最终结果/<序号-款号-产品名称>/01-设计图/` 与 `产品打样清单.xlsx`（先于 `05-产品规划` 完成，见 [project-layout.md](../../references/project-layout.md)；旧 2.x 项目只读兼容）。
+- 交摘要由总控刷新 [HANDOFF.md](../../templates/HANDOFF.md)（`<= 40 行`），写明冻结尺寸、配石口径与工艺禁区；完整系列结论汇入 `08-整体提案` 单份七章提案，仅在明确委托单独阶段方案时用 `--scope stage --stages 03` 或 `04` 独立出片。

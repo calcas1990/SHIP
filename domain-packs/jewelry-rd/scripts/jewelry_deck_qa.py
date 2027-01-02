@@ -286,11 +286,11 @@ def qa_v3_proposal_chapters(
     ed = plan.get("edition")
     if isinstance(ed, str) and ed in ("short", "full") or (isinstance(ed, dict) and ed.get("edition") in ("short", "full")):
         errors.append("[V3_QA_LONG_SHORT_FORBIDDEN] 完整系列仅输出单份 PPTX 与同源 PDF，禁止拆分为长版/短版")
-    ch5 = next((c for c in chapters if str(c.get("code")) == "05"), {})
+    ch_design = next((c for c in chapters if str(c.get("code")) == "04"), {})
     expected_set = set(expected_skus)
     missing_folder_skus: list[str] = []
     if project_root is not None:
-        dirs_map = ch5.get("engineeringDrawingDirs") or {}
+        dirs_map = ch_design.get("engineeringDrawingDirs") or {}
         for sku in sorted(expected_set):
             rel = dirs_map.get(sku)
             dpath = (Path(project_root) / rel) if rel else None
@@ -298,22 +298,24 @@ def qa_v3_proposal_chapters(
                 missing_folder_skus.append(sku)
     elif folder_drawing_skus is not None:
         missing_folder_skus = sorted(expected_set - set(folder_drawing_skus))
-    elif isinstance(ch5.get("engineeringDrawingDirs"), dict):
-        missing_folder_skus = sorted(expected_set - set(ch5["engineeringDrawingDirs"].keys()))
+    elif isinstance(ch_design.get("engineeringDrawingDirs"), dict):
+        missing_folder_skus = sorted(expected_set - set(ch_design["engineeringDrawingDirs"].keys()))
     if missing_folder_skus:
         errors.append(f"[V3_QA_FOLDER_DRAWING_MISSING] 每款业务目录 03-工程结构图/ 须有独立三维结构平面图，缺失：{', '.join(missing_folder_skus)}")
     rep_skus = list(
-        ch5.get("representativeDrawingSkus")
-        or ch5.get("engineeringDrawingSkus")
+        ch_design.get("representativeDrawingSkus")
+        or ch_design.get("engineeringDrawingSkus")
+        or plan.get("chapter04RepresentativeDrawingSkus")
+        or plan.get("chapter04DrawingSkus")
         or plan.get("chapter05RepresentativeDrawingSkus")
         or plan.get("chapter05DrawingSkus")
         or []
     )
     if not rep_skus:
-        errors.append("[V3_QA_CH5_REPRESENTATIVE_DRAWING_MISSING] PPT 第五章须至少展示 1 款代表性三维结构平面图")
+        errors.append("[V3_QA_CH4_REPRESENTATIVE_DRAWING_MISSING] PPT 第四章（产品设计与三维建模）须至少展示 1 款代表性三维结构平面图")
     unknown_rep = sorted(set(rep_skus) - expected_set)
     if unknown_rep:
-        errors.append(f"[V3_QA_CH5_UNKNOWN_SKU] PPT 第五章代表性结构图含未知款号：{', '.join(unknown_rep)}")
+        errors.append(f"[V3_QA_CH4_UNKNOWN_SKU] PPT 第四章代表性结构图含未知款号：{', '.join(unknown_rep)}")
     if not str(plan.get("proposalPptx") or "").endswith(".pptx") or not str(plan.get("proposalPdf") or "").endswith(".pdf"):
         errors.append("[V3_QA_SAME_SOURCE_MISSING] 整体研发提案须同时输出同源 .pptx 与 .pdf")
     slide_cnt = plan.get("slideCount") if plan.get("slideCount") is not None else (len(plan["slides"]) if isinstance(plan.get("slides"), list) else None)
