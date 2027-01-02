@@ -124,24 +124,241 @@ def build_v3_proposal_plan(
     representative_skus: list[str] | None = None,
     scope: str = "full",
     stages: list[str] | None = None,
+    audience: str = "internal",
+    cooperation: dict | None = None,
+    separate_stage_decks: bool = False,
+    slides_override: list[dict] | None = None,
+    bilateral_disclosure: dict | None = None,
 ) -> dict:
-    """生成新规范（3.0）PPT 规划：
+    """生成新规范（3.0）黑白极简 PPT 规划（统一受众过滤、单源合作/渠道复算与 7 类母版）：
     - scope='full'（默认）：完整项目输出 1 份七章精简领导提案（8–12 页）及同源 PDF；
-      每款独立三维结构平面图落盘业务目录 03-工程结构图/；PPT 第五章展示系列全貌、主推款、设计亮点与代表性结构图；
-      禁止额外生成长版、短版、阶段册及重复报告。
-    - scope='stage'：明确委托单独阶段方案（如 stages=['02','04'] 市场调研+产品规划）时，
-      仅输出指定阶段 PPTX，不强制七章、不强制生成 PDF、不反向触发其他阶段。
+    - scope='stage'：仅输出指定阶段独立 PPTX（支持 separate_stage_decks=True 各出独立册），不强制七章、不反向触发其他阶段；
+    - scope='cooperation'：仅输出合作报价/洽谈页（按 audience=internal/factory/channel/executor 重组字段）。
     """
-    from v2.common import LAYOUT_V3, V3_PROPOSAL_CHAPTERS, V3_STAGE_DIRS, build_v3_delivery_plan
-    from v2.editorial import palette, tokens
+    from v2.common import LAYOUT_V3, V3_PROPOSAL_CHAPTERS, build_v3_delivery_plan
+    from v2.cooperation import (
+        compute_three_party_economics,
+        filter_disclosure,
+        normalize_audience,
+    )
+    from v2.editorial import bw_minimal_theme, resolve_bw_overflow, select_bw_master
 
-    skin_name = tokens()["colors"]["defaultSkin"]
+    eff_audience = normalize_audience(audience)
+    theme = bw_minimal_theme()
     style_obj = {
-        "routingLevel": "V3_LEADERSHIP_SWISS",
-        "pptSkin": skin_name,
-        "palette": palette(skin_name),
-        "layoutStyle": {"presentation": "swiss", "imageBorderOnLight": False},
+        "routingLevel": "V3_BW_MINIMAL",
+        "pptSkin": theme["skin"],
+        "palette": theme["palette"],
+        "fonts": theme["fonts"],
+        "fontSizesPt": theme["fontSizesPt"],
+        "grid": theme["grid"],
+        "layoutStyle": {"presentation": "swiss", "bwMinimal": True, "imageBorderOnLight": False},
     }
+
+    # 单一真源复算合作数据（若传入原始 settlement/ourSide/factorySide/channelSide）
+    coop_calc = None
+    if isinstance(cooperation, dict) and cooperation:
+        if any(k in cooperation for k in ("settlement", "ourSide", "factorySide", "channelSide", "reverseQuote")):
+            coop_calc = compute_three_party_economics(cooperation)
+        else:
+            coop_calc = dict(cooperation)
+    from decimal import Decimal as _D
+
+    def _jsonable(obj):
+        if isinstance(obj, _D):
+            return format(obj, "f")
+        if isinstance(obj, dict):
+            return {k: _jsonable(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [_jsonable(v) for v in obj]
+        return obj
+
+    coop_disclosed = (
+        _jsonable(
+            filter_disclosure(
+                {
+                    "seriesName": series_name,
+                    "scope": scope,
+                    "audience": eff_audience,
+                    "pieceSettlement": (coop_calc or {}).get("settlement"),
+                    "factoryEconomics": (coop_calc or {}).get("factorySide"),
+                    "channelEconomics": (coop_calc or {}).get("channelSide"),
+                    "ourSide": (coop_calc or {}).get("ourSide"),
+                    "reverseQuote": (coop_calc or {}).get("reverseQuote"),
+                    "settlementTerms": (cooperation or {}).get("settlementTerms"),
+                    "servicePackage": (cooperation or {}).get("servicePackage"),
+                    "pendingTerms": (cooperation or {}).get("pendingTerms"),
+                },
+                eff_audience,
+                bilateral_disclosure=bilateral_disclosure or (cooperation or {}).get("bilateralDisclosure"),
+            )
+        )
+        if coop_calc
+        else None
+    )
+
+    def _finalize_slides(raw_slides: list[dict]) -> list[dict]:
+        finalized = []
+        for idx, raw_sl in enumerate(raw_slides, 1):
+            sl = dict(raw_sl)
+            sl["slideNo"] = idx
+            sl["audience"] = eff_audience
+            sl["disclosureScope"] = eff_audience
+            sl["bwMaster"] = select_bw_master(sl)
+            sl["layoutType"] = sl["bwMaster"]
+            sl, overflow_actions = resolve_bw_overflow(sl)
+            if overflow_actions:
+                sl["overflowActions"] = overflow_actions
+            sl.setdefault("footer", f"{series_name} · {idx:02d}")
+            finalized.append(sl)
+        return finalized
+
+    def _build_cooperation_slide(slide_no: int, chapter_code: str = "07") -> dict:
+        st = (coop_disclosed or {}).get("pieceSettlement") or {}
+        our = (coop_disclosed or {}).get("ourSide") or {}
+        fac = (coop_disclosed or {}).get("factoryEconomics") or {}
+        ch = (coop_disclosed or {}).get("channelEconomics") or {}
+        bilateral = (coop_disclosed or {}).get("bilateralDisclosure") or {}
+
+        if eff_audience == "factory":
+            free_n = st.get("freeUnits", "待议")
+            start_k = st.get("startFromUnit", "待议")
+            rate = st.get("unitRate")
+            rate_txt = f"{rate} 元/件" if rate is not None else "待议"
+            bullets = [
+                f"分工：我方负责系列策划、设计与上市素材；贵方承担打版、试制与生产",
+                f"计费：前 {free_n} 件免收设计服务费，第 {start_k} 件起 {rate_txt}，按期扣退货对账",
+            ]
+            if bilateral.get("disclosed"):
+                bullets.append(f"双向服务说明：{bilateral.get('statement')}")
+            rows = []
+            for p in (st.get("periods") or [])[:4]:
+                rows.append([
+                    str(p.get("period", "")),
+                    str(p.get("soldUnits", 0)),
+                    str(p.get("validReturnedUnits", 0)),
+                    str(p.get("cumulativeBillableUnits", 0)),
+                    f"{p.get('periodFeeDelta', 0)} 元",
+                ])
+            tbl = {"headers": ["周期", "售出", "退货", "累计计费件", "本期变动"], "rows": rows} if rows else None
+            return {
+                "slideNo": slide_no,
+                "chapterCode": chapter_code,
+                "bwMaster": "cooperation_proposal",
+                "title": "三方合作与工厂结算建议",
+                "bullets": bullets,
+                **({"table": tbl} if tbl else {}),
+                "notesSummary": "对厂洽谈版：仅含工厂端分工、起收门槛与结算测算，不含内部底价与我方利润。",
+            }
+
+        if eff_audience == "channel":
+            pkg = (coop_disclosed or {}).get("servicePackage") or {}
+            bullets = [
+                f"采购与资金模式：{ch.get('procurementMode', '待约定')}（库存资金承担方：{ch.get('inventoryCapitalBearer', '待约定')}）",
+                f"独立服务包：{pkg.get('deliverables', '选品组合、柜台摆位与上市推广素材')}，费用 {pkg.get('fee', '待议')}",
+            ]
+            if bilateral.get("disclosed"):
+                bullets.append(f"双向服务说明：{bilateral.get('statement')}")
+            rows = []
+            if ch:
+                rows.append(["预计净成交额", f"{ch.get('netGmv', 0)} 元"])
+                rows.append(["渠道毛利", f"{ch.get('grossProfit', 0)} 元"])
+                rows.append(["渠道项目贡献", f"{ch.get('projectContribution', 0)} 元"])
+                rows.append(["渠道资金占用", f"{ch.get('channelCapitalOutlay', 0)} 元"])
+            tbl = {"headers": ["渠道经营指标", "测算值"], "rows": rows} if rows else None
+            return {
+                "slideNo": slide_no,
+                "chapterCode": chapter_code,
+                "bwMaster": "cooperation_proposal",
+                "title": "渠道选品支持与合作方案",
+                "bullets": bullets,
+                **({"table": tbl} if tbl else {}),
+                "notesSummary": "对渠道洽谈版：仅含选品、上柜支持与渠道端测算，不含工厂底价与我方利润。",
+            }
+
+        # internal / executor
+        base = our.get("baselineWithoutChannelFee") or {}
+        be_units = (base.get("breakEven") or {}).get("breakEvenUnits")
+        bullets = [
+            f"起收规则：前 {st.get('freeUnits', '待议')} 件免收，第 {st.get('startFromUnit', '待议')} 件起 {st.get('unitRate', '待议')} 元/件（累计应计 {st.get('cumulativeAccruedFee', 0)} 元）",
+            f"含已确认渠道费累计收入 {our.get('totalAccruedRevenue', 0)} 元，扣投入 {our.get('totalCost', 0)} 元后项目贡献 {our.get('projectContribution', 0)} 元",
+            f"不利情景（无渠道费）：累计应计 {base.get('accruedRevenue', 0)} 元，距回本差 {base.get('remainingToBreakEven', 0)} 元（回本件数 {be_units if be_units is not None else '不可达'} 件）",
+        ]
+        rows = [
+            ["工厂累计应计费", f"{our.get('factoryAccruedFee', 0)} 元"],
+            ["已确认渠道服务费", f"{our.get('confirmedChannelFee', 0)} 元"],
+            ["我方总投入", f"{our.get('totalCost', 0)} 元"],
+            ["项目贡献（含渠道）", f"{our.get('projectContribution', 0)} 元"],
+            ["无渠道费回本件数", f"{be_units if be_units is not None else '不可达'} 件"],
+        ]
+        return {
+            "slideNo": slide_no,
+            "chapterCode": chapter_code,
+            "bwMaster": "cooperation_proposal",
+            "title": "合作模式、回收门槛与保守情景",
+            "bullets": bullets,
+            "table": {"headers": ["内部经营指标", "测算结果"], "rows": rows},
+            "notesSummary": "内部决策版：含三方投入回收、回本件数与不含渠道费保守情景。",
+        }
+
+    # 自定义短样（如 4 页实测或专项定制）
+    if isinstance(slides_override, list) and slides_override:
+        final_slides = _finalize_slides(slides_override)
+        return {
+            "docType": "jewelry-v3-proposal-plan",
+            "layoutVersion": LAYOUT_V3,
+            "scope": scope,
+            "stages": [str(s).strip().zfill(2) for s in (stages or []) if str(s).strip()],
+            "audience": eff_audience,
+            "requireSameSourcePdf": scope == "full",
+            "fullProposalTriggered": scope == "full",
+            "modelingTriggered": False,
+            "videoTriggered": False,
+            "forbidExtraEditions": True,
+            "seriesName": series_name,
+            "proposalPptx": f"08-整体提案/最终结果/{series_name}-{eff_audience}.pptx",
+            "proposalPdf": f"08-整体提案/最终结果/{series_name}-{eff_audience}.pdf" if scope == "full" else None,
+            "chapters": [],
+            "cooperationSummary": coop_disclosed,
+            "slideCount": len(final_slides),
+            "slides": final_slides,
+            "style": style_obj,
+        }
+
+    if scope == "cooperation":
+        slides = [
+            {
+                "slideNo": 1,
+                "chapterCode": "00",
+                "bwMaster": "text_cover",
+                "title": f"{series_name} · 合作方案",
+                "subtitle": f"受众：{'内部领导' if eff_audience == 'internal' else '工厂洽谈' if eff_audience == 'factory' else '品牌与渠道' if eff_audience == 'channel' else '项目执行'}",
+                "bullets": [],
+            },
+            _build_cooperation_slide(2, "04"),
+        ]
+        final_slides = _finalize_slides(slides)
+        return {
+            "docType": "jewelry-v3-proposal-plan",
+            "layoutVersion": LAYOUT_V3,
+            "scope": "cooperation",
+            "stages": [],
+            "audience": eff_audience,
+            "requireSameSourcePdf": False,
+            "fullProposalTriggered": False,
+            "modelingTriggered": False,
+            "videoTriggered": False,
+            "forbidExtraEditions": True,
+            "seriesName": series_name,
+            "proposalPptx": f"04-产品规划/最终结果/{series_name}-合作方案-{eff_audience}.pptx",
+            "proposalPdf": None,
+            "chapters": [],
+            "cooperationSummary": coop_disclosed,
+            "slideCount": len(final_slides),
+            "slides": final_slides,
+            "style": style_obj,
+        }
+
     if scope == "stage":
         req_stages = [str(s).strip().zfill(2) for s in (stages or []) if str(s).strip()]
         chapter_map = {c: (t, d) for c, t, d in V3_PROPOSAL_CHAPTERS}
@@ -150,6 +367,39 @@ def build_v3_proposal_plan(
         unknown = [c for c in req_stages if c not in chapter_map]
         if unknown:
             raise ValueError(f"未知阶段编号：{unknown}（可选：{sorted(chapter_map)}）")
+
+        if separate_stage_decks and len(req_stages) > 1:
+            sub_decks = [
+                build_v3_proposal_plan(
+                    series_name,
+                    skus,
+                    channel_plan=channel_plan,
+                    representative_skus=representative_skus,
+                    scope="stage",
+                    stages=[st_code],
+                    audience=eff_audience,
+                    cooperation=cooperation if st_code == "04" else None,
+                    separate_stage_decks=False,
+                    bilateral_disclosure=bilateral_disclosure,
+                )
+                for st_code in req_stages
+            ]
+            return {
+                "docType": "jewelry-v3-stage-deck-bundle",
+                "layoutVersion": LAYOUT_V3,
+                "scope": "stage",
+                "separateStageDecks": True,
+                "stages": req_stages,
+                "audience": eff_audience,
+                "requireSameSourcePdf": False,
+                "fullProposalTriggered": False,
+                "modelingTriggered": "05" in req_stages,
+                "videoTriggered": False,
+                "seriesName": series_name,
+                "decks": sub_decks,
+                "style": style_obj,
+            }
+
         chapters = [{"code": c, "title": chapter_map[c][0], "stageDir": chapter_map[c][1]} for c in req_stages]
         label = "与".join(chapter_map[c][0] for c in req_stages)
         stage_dir = chapter_map[req_stages[-1]][1]
@@ -158,25 +408,37 @@ def build_v3_proposal_plan(
             {
                 "slideNo": 1,
                 "chapterCode": "00",
-                "layoutType": "cover",
+                "bwMaster": "text_cover",
                 "title": f"{series_name} · {label}方案",
-                "bullets": [f"委托阶段：{', '.join(req_stages)}", "专项阶段交付，不触发未委托阶段"],
+                "subtitle": f"专项阶段交付（{', '.join(req_stages)}）",
+                "bullets": [],
             }
         ]
-        for idx, ch in enumerate(chapters, 2):
-            slides.append({
-                "slideNo": idx,
+        for ch in chapters:
+            ch_sl = {
                 "chapterCode": ch["code"],
-                "layoutType": "chapter_summary",
                 "title": f"{ch['code']} {ch['title']}",
                 "bullets": [f"核心结论与业务明细见 {ch['stageDir']}/最终结果/"],
-            })
+            }
+            if ch["code"] == "04" and channel_plan and isinstance(channel_plan.get("tiers"), dict):
+                ch_sl["bwMaster"] = "channel_economics"
+                ch_sl["table"] = {
+                    "headers": ["渠道层级", "入选款数", "首批件数", "净生产需求"],
+                    "rows": [
+                        [t, str(len(info.get("skus") or [])), str(info.get("initialLaunchUnits", 0)), str(info.get("netProductionUnits", 0))]
+                        for t, info in channel_plan["tiers"].items()
+                    ],
+                }
+            slides.append(ch_sl)
+        if coop_disclosed and "04" in req_stages:
+            slides.append(_build_cooperation_slide(len(slides) + 1, "04"))
+        final_slides = _finalize_slides(slides)
         return {
             "docType": "jewelry-v3-proposal-plan",
             "layoutVersion": LAYOUT_V3,
             "scope": "stage",
             "stages": req_stages,
-            "audience": "leadership",
+            "audience": eff_audience,
             "requireSameSourcePdf": False,
             "fullProposalTriggered": False,
             "modelingTriggered": "05" in req_stages,
@@ -186,8 +448,9 @@ def build_v3_proposal_plan(
             "proposalPptx": stage_pptx,
             "proposalPdf": None,
             "chapters": chapters,
-            "slideCount": len(slides),
-            "slides": slides,
+            "cooperationSummary": coop_disclosed,
+            "slideCount": len(final_slides),
+            "slides": final_slides,
             "style": style_obj,
         }
 
@@ -207,18 +470,30 @@ def build_v3_proposal_plan(
         {
             "slideNo": 1,
             "chapterCode": "00",
-            "layoutType": "cover",
+            "bwMaster": "text_cover",
             "title": f"{series_name}整体研发提案",
-            "bullets": [f"唯一款数：{len(sku_codes)} 款", "面向领导汇报 · 七章单册"],
+            "subtitle": f"唯一款数 {len(sku_codes)} 款 · 七章单册",
+            "bullets": [],
         }
     ]
     for ch in delivery["chapters"]:
         item = dict(ch)
         bullets = [f"明细留存：{ch['stageDir']}/最终结果/"]
+        tbl = None
+        master_hint = None
         if ch["code"] == "04" and channel_plan:
             item["seriesUniqueSkuCount"] = channel_plan.get("seriesUniqueSkuCount", len(sku_codes))
             item["channelSkuSum"] = channel_plan.get("channelSkuSum", len(sku_codes))
             bullets.append(f"唯一款数 {item['seriesUniqueSkuCount']} / 渠道款数合计 {item['channelSkuSum']}")
+            if isinstance(channel_plan.get("tiers"), dict) and channel_plan["tiers"]:
+                master_hint = "channel_economics"
+                tbl = {
+                    "headers": ["渠道层级", "入选款数", "首批件数", "净生产需求"],
+                    "rows": [
+                        [t, str(len(info.get("skus") or [])), str(info.get("initialLaunchUnits", 0)), str(info.get("netProductionUnits", 0))]
+                        for t, info in channel_plan["tiers"].items()
+                    ],
+                }
         if ch["code"] == "05":
             item["focus"] = ["系列全貌", "主推款", "设计亮点", "代表性结构图"]
             item["representativeDrawingSkus"] = rep_skus
@@ -229,24 +504,28 @@ def build_v3_proposal_plan(
         if ch["code"] == "07":
             item["marketingOutputs"] = delivery["marketingOutputs"]
         chapters.append(item)
-        slides.append({
-            "slideNo": len(slides) + 1,
+        sl_obj = {
             "chapterCode": ch["code"],
-            "layoutType": "chapter_summary",
             "title": f"{ch['code']} {ch['title']}",
             "bullets": bullets,
-        })
+            **({"bwMaster": master_hint} if master_hint else {}),
+            **({"table": tbl} if tbl else {}),
+        }
+        slides.append(sl_obj)
+    if coop_disclosed:
+        slides.append(_build_cooperation_slide(len(slides) + 1, "07"))
+    final_slides = _finalize_slides(slides)
     return {
         "docType": "jewelry-v3-proposal-plan",
         "layoutVersion": delivery["layoutVersion"],
         "scope": "full",
         "stages": [c["code"] for c in chapters],
-        "audience": "leadership",
+        "audience": eff_audience,
         "requireSameSourcePdf": True,
         "fullProposalTriggered": True,
         "suggestedSlideRange": [8, 12],
         "flexiblePagination": True,
-        "presentationStyle": "结论优先、大图为主、文字精简，避免大量数据和冗长分析",
+        "presentationStyle": "结论优先、大图为主、文字精简，黑白极简画册排版",
         "detailedDataLocation": "详细成本、商品规划、工程参数、市场调研、营销执行明细保留在对应业务文件夹",
         "forbidExtraEditions": True,
         "seriesName": series_name,
@@ -256,9 +535,10 @@ def build_v3_proposal_plan(
         "chapter05RepresentativeDrawingSkus": rep_skus,
         "chapter05DrawingSkus": rep_skus,
         "requiredFolderDrawingSkus": sku_codes,
+        "cooperationSummary": coop_disclosed,
         "counts": delivery["counts"],
-        "slideCount": len(slides),
-        "slides": slides,
+        "slideCount": len(final_slides),
+        "slides": final_slides,
         "style": style_obj,
     }
 

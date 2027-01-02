@@ -23,6 +23,7 @@ WORKBOOK_SPECS = {
     "brief": ("01", "产品研发任务书.xlsx"),
     "competitors": ("02", "竞品分析表.xlsx"),
     "planning": ("04", "产品规划总表.xlsx"),
+    "cooperation": ("04", "三方合作与经营测算表.xlsx"),
     "prototyping": ("05", "产品打样清单.xlsx"),
     "packaging": ("06", "包装物料及成本清单.xlsx"),
 }
@@ -55,7 +56,14 @@ def _sheet_xml(headers: list[str], rows: list[list]) -> bytes:
             ref = f"{_col_letter(c_idx)}{r_idx}"
             if val is None or val == "":
                 continue
-            if _is_numeric(val):
+            if isinstance(val, dict) and "formula" in val:
+                f_str = escape(str(val["formula"]).lstrip("="))
+                cached = val.get("value")
+                v_tag = f"<v>{escape(format(cached, 'f') if isinstance(cached, Decimal) else str(cached))}</v>" if cached is not None else ""
+                lines.append(f'<c r="{ref}"><f>{f_str}</f>{v_tag}</c>')
+            elif isinstance(val, str) and val.startswith("=") and len(val) > 1:
+                lines.append(f'<c r="{ref}"><f>{escape(val[1:])}</f></c>')
+            elif _is_numeric(val):
                 s_val = format(val, "f") if isinstance(val, Decimal) else str(val)
                 lines.append(f'<c r="{ref}" t="n"><v>{escape(s_val)}</v></c>')
             else:
@@ -456,6 +464,91 @@ def _build_packaging_sheets(root: Path, data: dict) -> list[tuple[str, list[str]
     return [("包装物料及成本清单", headers, rows)]
 
 
+def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[list]]]:
+    """构建输入与公式分离的可编辑三方合作工作簿（参数 / 产品成本 / 渠道批次 / 合作结算 / 投入回收）。"""
+    from .cooperation import compute_three_party_economics, evaluate_sku_unit_economics
+
+    coop_in = data.get("cooperation") or data
+    econ = compute_three_party_economics(coop_in) if ("settlement" in coop_in or "ourSide" in coop_in) else {}
+    unit_res = evaluate_sku_unit_economics(coop_in["unitEconomics"]) if "unitEconomics" in coop_in else {}
+    settlement = econ.get("settlement") or {}
+    our = econ.get("ourSide") or {}
+    terms = (coop_in.get("settlement") or {}).get("terms") or coop_in.get("terms") or {}
+
+    # 1. 参数表（纯输入单元格，供后续公式引用）
+    param_rows = [
+        ["免收门槛(N)", settlement.get("freeUnits", terms.get("freeUnits", 0)), "件", "输入"],
+        ["起收单价", settlement.get("unitRate", terms.get("unitRate", 0)) or 0, "元/件", "输入"],
+        ["我方固定投入", our.get("fixedCost", 0), "元", "输入"],
+        ["已确认渠道服务费", our.get("confirmedChannelFee", 0), "元", "输入"],
+    ]
+
+    # 2. 产品成本表（输入 + 可编辑公式）
+    cost_rows = []
+    for idx, s in enumerate(unit_res.get("skus") or [], 2):
+        cost_rows.append([
+            s["sku"],
+            s["qty"],
+            s["netRetailPrice"],
+            s["unitCostBase"],
+            {"formula": f"(C{idx}-D{idx})/C{idx}", "value": s["grossMarginBasePct"]},
+            s["allowableGoldWeightG"],
+            s["actualWeightG"],
+            {"formula": f"F{idx}-G{idx}", "value": s["weightHeadroomG"]},
+        ])
+
+    # 3. 渠道批次表
+    batch_rows = []
+    for st in ((data.get("channelPlan") or {}).get("scopes") or {}).get("firstBatch", {}).get("stores") or []:
+        batch_rows.append([
+            st.get("storeId", ""),
+            st.get("channelTier", ""),
+            st.get("procurementMode", ""),
+            st.get("capitalBearer", ""),
+            st.get("firstBatchUnits", 0),
+            st.get("firstBatchCapital", 0),
+        ])
+
+    # 4. 合作结算表（公式联动参数!B2/B3）
+    settle_rows = []
+    for idx, p in enumerate(settlement.get("periods") or [], 2):
+        cum_formula = f"B{idx}-C{idx}" if idx == 2 else f"D{idx-1}+B{idx}-C{idx}"
+        bill_formula = f"MAX(0,D{idx}-参数!$B$2)"
+        acc_formula = f"E{idx}*参数!$B$3"
+        delta_formula = f"F{idx}" if idx == 2 else f"F{idx}-F{idx-1}"
+        settle_rows.append([
+            p["period"],
+            p["soldUnits"],
+            p["validReturnedUnits"],
+            {"formula": cum_formula, "value": p["cumulativeNetUnits"]},
+            {"formula": bill_formula, "value": p["cumulativeBillableUnits"]},
+            {"formula": acc_formula, "value": p["cumulativeAccruedFee"]},
+            {"formula": delta_formula, "value": p["periodFeeDelta"]},
+            p["periodCashReceived"],
+            p["endingReceivableBalance"],
+        ])
+
+    # 5. 投入回收表（公式引用结算末行与参数）
+    last_r = max(2, len(settle_rows) + 1)
+    roi_rows = [
+        ["工厂累计应计费", {"formula": f"合作结算!F{last_r}" if settle_rows else "0", "value": our.get("factoryAccruedFee", 0)}, "元"],
+        ["已确认渠道服务费", {"formula": "参数!B5", "value": our.get("confirmedChannelFee", 0)}, "元"],
+        ["项目累计应计收入", {"formula": "B2+B3", "value": our.get("totalAccruedRevenue", 0)}, "元"],
+        ["我方固定投入", {"formula": "参数!B4", "value": our.get("fixedCost", 0)}, "元"],
+        ["项目贡献", {"formula": "B4-B5", "value": our.get("projectContribution", 0)}, "元"],
+        ["无渠道费基准贡献", {"formula": "B2-B5", "value": (our.get("baselineWithoutChannelFee") or {}).get("projectContribution", 0)}, "元"],
+        ["最低累计净现金流", our.get("minCumulativeNetCashflow", 0), "元"],
+    ]
+
+    return [
+        ("参数", ["参数项", "数值", "单位", "来源"], param_rows),
+        ("产品成本", ["款号", "数量", "净售价(元)", "基准成本(元)", "毛利率", "允许金重(g)", "实际金重(g)", "克重余量(g)"], cost_rows),
+        ("渠道批次", ["门店", "渠道层级", "采购模式", "资金承担方", "首批件数", "首批资金(元)"], batch_rows),
+        ("合作结算", ["周期", "当期售出", "有效退货", "累计净售", "累计计费件", "累计应计费(元)", "本期变动(元)", "本期到账(元)", "期末应收(元)"], settle_rows),
+        ("投入回收", ["指标", "金额", "单位"], roi_rows),
+    ]
+
+
 def export_standard_xlsx(project_root: Path, workbooks, data: dict | None = None) -> dict:
     """按实际委托按需导出标准业务 Excel（纯标准库生成，不默认全量生成，旧 2.x 项目只读拒绝写回）。"""
     root = Path(project_root).expanduser().resolve()
@@ -485,6 +578,8 @@ def export_standard_xlsx(project_root: Path, workbooks, data: dict | None = None
             sheets = _build_competitor_sheets(payload)
         elif key == "planning":
             sheets = _build_planning_sheets(root, payload)
+        elif key == "cooperation":
+            sheets = _build_cooperation_sheets(payload)
         elif key == "prototyping":
             sheets = _build_prototyping_sheets(payload)
         else:

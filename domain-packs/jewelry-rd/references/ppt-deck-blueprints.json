@@ -5,7 +5,29 @@
   "v3ProposalBlueprint": {
     "singleProposalDefault": true,
     "requireSameSourcePdf": true,
-    "audience": "leadership",
+    "audience": "internal",
+    "supportedAudiences": ["internal", "factory", "channel", "executor"],
+    "supportedScopes": ["full", "stage", "cooperation"],
+    "theme": {
+      "skin": "mono",
+      "bg": "#FFFFFF",
+      "title": "#101010",
+      "body": "#222222",
+      "secondary": "#666666",
+      "rule": "#D8D8D8",
+      "zhFonts": ["PingFang SC", "Source Han Sans SC"],
+      "enFonts": ["Helvetica Neue", "Arial"],
+      "fontSizesPt": {"cover": 54, "title": 30, "body": 17, "table": 14, "footer": 10.5},
+      "masters": [
+        "text_cover",
+        "single_hero",
+        "dual_compare",
+        "series_selection",
+        "channel_economics",
+        "cooperation_proposal",
+        "decision_page"
+      ]
+    },
     "suggestedSlideRange": [8, 12],
     "flexiblePagination": true,
     "presentationStyle": "结论优先、大图为主、文字精简，避免大量数据和冗长分析",

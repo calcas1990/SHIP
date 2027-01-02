@@ -85,25 +85,211 @@ def validate_v3_leadership_build_policy(plan: dict) -> list[str]:
     return errs
 
 
+def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None) -> dict:
+    """黑白极简画册统一版面计算器（16:9 13.333×7.5 in、12栏、6%左右留白、7%上下留白、7类母版自动选择）。"""
+    from v2.editorial import bw_minimal_theme, resolve_bw_overflow, select_bw_master
+
+    th = theme or bw_minimal_theme()
+    sl_clean, _ = resolve_bw_overflow(sl)
+    master = select_bw_master(sl_clean)
+
+    cw = float(th["canvasIn"]["width"])        # 13.3333
+    ch = float(th["canvasIn"]["height"])       # 7.5
+    ml = float(th["grid"]["marginLeftIn"])     # 0.8
+    mr = float(th["grid"]["marginRightIn"])    # 0.8
+    mt = float(th["grid"]["marginTopIn"])      # 0.525
+    mb = float(th["grid"]["marginBottomIn"])   # 0.525
+    usable_w = round(cw - ml - mr, 4)          # 11.7333
+    footer_y = round(ch - mb - 0.24, 4)        # 6.735
+    content_bottom = round(footer_y - 0.22, 4) # 6.515
+
+    fs = th["fontSizesPt"]
+    title_txt = str(sl_clean.get("title") or "").strip()
+    subtitle_txt = str(sl_clean.get("subtitle") or "").strip()
+    bullets = [str(b).strip() for b in (sl_clean.get("bullets") or []) if str(b).strip()]
+    imgs = [r for r in (sl_clean.get("imageRefs") or []) if isinstance(r, dict) and r.get("path")]
+    table_obj = sl_clean.get("table") if isinstance(sl_clean.get("table"), dict) else None
+    footer_txt = str(sl_clean.get("footer") or f"{sl_clean.get('slideNo', 1):02d}").strip()
+    kicker_txt = str(sl_clean.get("kicker") or "").strip()
+
+    prims: list[dict] = []
+
+    def _add_footer():
+        prims.append({
+            "kind": "rule",
+            "role": "footer_rule",
+            "left": ml,
+            "top": round(footer_y - 0.08, 4),
+            "width": usable_w,
+            "height": 0.01,
+            "colorKey": "hairline",
+            "linePt": 0.5,
+        })
+        prims.append(_textbox("page_num", ml, footer_y, usable_w, 0.24, footer_txt, float(fs["footer"]), "textSecondary", bold=False, align="left", line_spacing=1.15))
+
+    if master == "text_cover":
+        title_w = round(usable_w * 0.72, 4)
+        prims.append(_textbox("cover_title", ml, 2.05, title_w, 1.95, title_txt, float(fs["cover"]), "title", bold=True, align="left", is_title=True, line_spacing=1.12))
+        if subtitle_txt:
+            prims.append(_textbox("cover_subtitle", ml, 4.18, title_w, 0.65, subtitle_txt, float(fs["subtitle"]), "body", bold=False, align="left", line_spacing=1.35))
+        elif bullets:
+            prims.append(_textbox("cover_subtitle", ml, 4.18, title_w, 0.90, "\n".join(bullets[:2]), float(fs["subtitle"]), "body", bold=False, align="left", line_spacing=1.35))
+        _add_footer()
+
+    elif master == "single_hero" and imgs:
+        share = float(sl_clean.get("heroImageShare") or 0.58)
+        share = min(0.68, max(0.50, share))
+        img_side = str(sl_clean.get("imageSide") or "left")
+        img_w = round(cw * share, 4)
+        gap = 0.48
+        if img_side == "right":
+            txt_x = ml
+            txt_w = round(cw - img_w - ml - gap, 4)
+            img_x = round(cw - img_w, 4)
+        else:
+            img_x = 0.0
+            txt_x = round(img_w + gap, 4)
+            txt_w = round(cw - txt_x - mr, 4)
+        prims.append(_image_slot("hero_image", imgs[0], img_x, 0.0, img_w, ch, mode=str(imgs[0].get("mode") or "contain")))
+        y_cur = 1.15
+        if kicker_txt:
+            prims.append(_textbox("header_kicker", txt_x, y_cur, txt_w, 0.28, kicker_txt, float(fs["footer"]), "textSecondary", bold=False, align="left", line_spacing=1.15))
+            y_cur += 0.36
+        prims.append(_textbox("header_title", txt_x, y_cur, txt_w, 1.35, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.18))
+        y_cur += 1.50
+        prims.append({"kind": "rule", "role": "section_rule", "left": txt_x, "top": y_cur, "width": round(txt_w * 0.45, 4), "height": 0.01, "colorKey": "hairline", "linePt": 0.5})
+        y_cur += 0.24
+        if bullets:
+            prims.append(_bullets_box("hero_body", txt_x, y_cur, txt_w, round(content_bottom - y_cur, 4), bullets, size_pt=float(fs["body"]), color_key="body"))
+        elif subtitle_txt:
+            prims.append(_textbox("hero_body", txt_x, y_cur, txt_w, round(content_bottom - y_cur, 4), subtitle_txt, float(fs["body"]), "body", bold=False, align="left", line_spacing=1.42))
+        prims.append(_textbox("page_num", txt_x, footer_y, txt_w, 0.24, footer_txt, float(fs["footer"]), "textSecondary", bold=False, align="left", line_spacing=1.15))
+
+    elif master == "dual_compare" and len(imgs) >= 2:
+        prims.append(_textbox("header_title", ml, mt, usable_w, 0.72, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.15))
+        gap = 0.36
+        col_w = round((usable_w - gap) / 2.0, 4)
+        img_top = round(mt + 0.92, 4)
+        img_h = 4.10
+        for i in range(2):
+            cx = round(ml + i * (col_w + gap), 4)
+            prims.append(_image_slot(f"compare_img_{i+1}", imgs[i], cx, img_top, col_w, img_h, mode="contain"))
+            cap = str(imgs[i].get("caption") or (bullets[i] if i < len(bullets) else "")).strip()
+            if cap:
+                prims.append(_textbox(f"compare_cap_{i+1}", cx, round(img_top + img_h + 0.14, 4), col_w, 0.72, cap, float(fs["body"]), "body", bold=False, align="left", line_spacing=1.32))
+        _add_footer()
+
+    elif master == "series_selection" and imgs:
+        prims.append(_textbox("header_title", ml, mt, usable_w, 0.72, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.15))
+        shown = imgs[:4]
+        n = len(shown)
+        gap = 0.28
+        col_w = round((usable_w - gap * (n - 1)) / n, 4)
+        img_top = round(mt + 0.96, 4)
+        img_h = 3.95
+        for i, ref in enumerate(shown):
+            cx = round(ml + i * (col_w + gap), 4)
+            prims.append(_image_slot(f"series_img_{i+1}", ref, cx, img_top, col_w, img_h, mode="contain"))
+            cap = str(ref.get("caption") or (bullets[i] if i < len(bullets) else "")).strip()
+            if cap:
+                prims.append(_textbox(f"series_cap_{i+1}", cx, round(img_top + img_h + 0.14, 4), col_w, 0.80, cap, float(fs["table"]), "body", bold=False, align="left", line_spacing=1.28))
+        _add_footer()
+
+    elif master in ("channel_economics", "cooperation_proposal"):
+        prims.append(_textbox("header_title", ml, mt, usable_w, 0.76, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.15))
+        y_cur = round(mt + 0.92, 4)
+        prims.append({"kind": "rule", "role": "top_rule", "left": ml, "top": y_cur, "width": usable_w, "height": 0.01, "colorKey": "hairline", "linePt": 0.5})
+        y_cur += 0.22
+        if imgs and master == "cooperation_proposal":
+            img_w = round(usable_w * 0.44, 4)
+            gap = 0.40
+            right_x = round(ml + img_w + gap, 4)
+            right_w = round(usable_w - img_w - gap, 4)
+            prims.append(_image_slot("coop_image", imgs[0], ml, y_cur, img_w, round(content_bottom - y_cur, 4), mode="contain"))
+            ry = y_cur
+            if bullets:
+                bh = min(2.05, round(0.62 * len(bullets) + 0.15, 4))
+                prims.append(_bullets_box("coop_bullets", right_x, ry, right_w, bh, bullets, size_pt=float(fs["body"]), color_key="body"))
+                ry += bh + 0.20
+            if table_obj and (table_obj.get("headers") or table_obj.get("rows")):
+                prims.append({"kind": "table", "role": "data_table", "left": right_x, "top": ry, "width": right_w, "height": round(max(1.5, content_bottom - ry), 4), "table": table_obj, "fontSizePt": float(fs["table"])})
+        else:
+            if bullets:
+                bh = min(1.85, round(0.56 * len(bullets) + 0.12, 4))
+                prims.append(_bullets_box("summary_bullets", ml, y_cur, usable_w, bh, bullets, size_pt=float(fs["body"]), color_key="body"))
+                y_cur += bh + 0.22
+            if table_obj and (table_obj.get("headers") or table_obj.get("rows")):
+                prims.append({"kind": "table", "role": "data_table", "left": ml, "top": y_cur, "width": usable_w, "height": round(max(1.8, content_bottom - y_cur), 4), "table": table_obj, "fontSizePt": float(fs["table"])})
+        _add_footer()
+
+    else:  # decision_page
+        prims.append(_textbox("header_title", ml, 1.35, round(usable_w * 0.86, 4), 1.25, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.18))
+        prims.append({"kind": "rule", "role": "decision_rule", "left": ml, "top": 2.75, "width": round(usable_w * 0.30, 4), "height": 0.01, "colorKey": "hairline", "linePt": 0.5})
+        if bullets:
+            prims.append(_bullets_box("decision_conditions", ml, 3.05, round(usable_w * 0.82, 4), 3.10, bullets[:3], size_pt=float(fs["body"]), color_key="body"))
+        elif subtitle_txt:
+            prims.append(_textbox("decision_conditions", ml, 3.05, round(usable_w * 0.82, 4), 2.20, subtitle_txt, float(fs["body"]), "body", bold=False, align="left", line_spacing=1.45))
+        _add_footer()
+
+    fp = compute_pure_geometry_topology_hash(prims)
+    return {
+        "slideNo": sl_clean.get("slideNo", 1),
+        "layoutType": master,
+        "rendererBranch": f"bw_minimal_{master}",
+        "primitiveCount": len(prims),
+        "geometryTopologyHash": fp,
+        "layoutFingerprint": fp,
+        "primitives": prims,
+        "theme": th,
+    }
+
+
 def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
-    """纯标准库构建 3.0 可编辑 OOXML .pptx（不依赖外部 python-pptx），供 v3-proposal 规划一键出片。"""
+    """纯标准库构建 3.0 黑白极简可编辑 OOXML .pptx：
+    与 compute_slide_layout_spec 共用同一套版面计算与黑白主题，真实嵌入图片并写关系、绘制原生可编辑表格（金额数字右对齐、细灰横线、无彩色表头/斑马条）、写入中西双字体属性。
+    """
     import zipfile
     from xml.sax.saxutils import escape
+    from v2.editorial import bw_minimal_theme
 
     slides = plan.get("slides") or []
     if not slides:
         raise ValueError("3.0 提案规划缺少 slides 内容")
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    theme = bw_minimal_theme()
+    pal = dict(theme["palette"])
+    if isinstance((plan.get("style") or {}).get("palette"), dict):
+        pal.update(plan["style"]["palette"])
+    zh_font = str((theme["fonts"] or {}).get("zhPrimary") or "PingFang SC")
+    en_font = str((theme["fonts"] or {}).get("enPrimary") or "Helvetica Neue")
+
     p_ns = "http://schemas.openxmlformats.org/presentationml/2006/main"
     a_ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
     r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     pkg_rel = "http://schemas.openxmlformats.org/package/2006/relationships"
     ct_ns = "http://schemas.openxmlformats.org/package/2006/content-types"
+    EMU = 914400
 
-    def _rels(rows):
+    def _emu(val: float) -> int:
+        return int(round(float(val) * EMU))
+
+    def _hex(key: str, default: str = "222222") -> str:
+        raw = str(pal.get(key) or default).lstrip("#").upper()
+        return raw if len(raw) == 6 else default
+
+    def _rpr(sz_pt: float, color_hex: str, bold: bool = False) -> str:
+        b_attr = ' b="1"' if bold else ' b="0"'
         return (
-            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<a:rPr lang="zh-CN" sz="{int(round(sz_pt * 100))}"{b_attr}>'
+            f'<a:solidFill><a:srgbClr val="{color_hex}"/></a:solidFill>'
+            f'<a:latin typeface="{escape(en_font)}"/><a:ea typeface="{escape(zh_font)}"/>'
+            '</a:rPr>'
+        )
+
+    def _rels(rows: list[tuple[str, str]]) -> bytes:
+        return (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<Relationships xmlns="{pkg_rel}">'
             + "".join(f'<Relationship Id="rId{i}" Type="{r_ns}/{k}" Target="{t}"/>' for i, (k, t) in enumerate(rows, 1))
             + "</Relationships>"
@@ -115,9 +301,15 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
         '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>',
         '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>',
     ]
-    pres_rels = [("slideMaster", "slideMasters/slideMaster1.xml")]
-    sld_ids = []
+    pres_rels: list[tuple[str, str]] = [("slideMaster", "slideMasters/slideMaster1.xml")]
+    sld_ids: list[str] = []
     parts: dict[str, bytes] = {}
+    media_exts: set[str] = set()
+    media_counter = 0
+    embedded_images = 0
+    native_tables = 0
+    slide_masters_used: list[str] = []
+
     for idx, sl in enumerate(slides, 1):
         overrides.append(
             f'<Override PartName="/ppt/slides/slide{idx}.xml" '
@@ -125,53 +317,205 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
         )
         pres_rels.append(("slide", f"slides/slide{idx}.xml"))
         sld_ids.append(f'<p:sldId id="{255 + idx}" r:id="rId{idx + 1}"/>')
-        title = escape(str(sl.get("title") or f"Slide {idx}"))
-        bullets = [escape(str(b)) for b in (sl.get("bullets") or [])]
-        body_paras = "".join(
-            f'<a:p><a:r><a:rPr lang="zh-CN" sz="1800"/><a:t>{b}</a:t></a:r></a:p>' for b in bullets
-        ) or '<a:p><a:r><a:rPr lang="zh-CN" sz="1800"/><a:t> </a:t></a:r></a:p>'
+
+        spec = compute_bw_minimal_layout_spec(sl, theme)
+        slide_masters_used.append(spec["layoutType"])
+        s_rels: list[tuple[str, str]] = [("slideLayout", "../slideLayouts/slideLayout1.xml")]
+        shapes_xml: list[str] = []
+        shape_id = 2
+
+        for prim in spec["primitives"]:
+            kind = prim["kind"]
+            x, y, w, h = _emu(prim["left"]), _emu(prim["top"]), _emu(prim["width"]), _emu(prim["height"])
+
+            if kind == "rule":
+                c_hex = _hex(prim.get("colorKey", "hairline"), "D8D8D8")
+                shapes_xml.append(
+                    f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Rule_{shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+                    f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{max(6350, h)}"/></a:xfrm>'
+                    f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
+                    f'<a:solidFill><a:srgbClr val="{c_hex}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>'
+                )
+                shape_id += 1
+
+            elif kind == "textbox":
+                c_hex = _hex(prim.get("colorKey", "body"), "222222")
+                algn = {"left": "l", "center": "ctr", "right": "r"}.get(str(prim.get("align", "left")), "l")
+                sz_pt = float(prim.get("sizePt", 17))
+                bold = bool(prim.get("bold", False))
+                ls_pct = int(round(float(prim.get("lineSpacing", 1.32)) * 100000))
+                paras = []
+                for line in str(prim.get("text") or "").splitlines() or [" "]:
+                    paras.append(
+                        f'<a:p><a:pPr algn="{algn}"><a:lnSpc><a:spcPct val="{ls_pct}"/></a:lnSpc></a:pPr>'
+                        f'<a:r>{_rpr(sz_pt, c_hex, bold)}<a:t>{escape(line)}</a:t></a:r></a:p>'
+                    )
+                shapes_xml.append(
+                    f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="{escape(str(prim.get("role", "Text")))}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
+                    f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>'
+                    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>'
+                    f'<p:txBody><a:bodyPr wrap="square" lIns="0" rIns="0" tIns="0" bIns="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>{"".join(paras)}</p:txBody></p:sp>'
+                )
+                shape_id += 1
+
+            elif kind == "bullets":
+                c_hex = _hex(prim.get("colorKey", "body"), "222222")
+                sz_pt = float(prim.get("sizePt", 17))
+                paras = []
+                for b in prim.get("bullets") or []:
+                    paras.append(
+                        '<a:p><a:pPr algn="l"><a:lnSpc><a:spcPct val="138000"/></a:lnSpc><a:spcAft><a:spcPts val="800"/></a:spcAft></a:pPr>'
+                        f'<a:r>{_rpr(sz_pt, c_hex, False)}<a:t>{escape(str(b))}</a:t></a:r></a:p>'
+                    )
+                if not paras:
+                    paras.append(f'<a:p><a:r>{_rpr(sz_pt, c_hex, False)}<a:t> </a:t></a:r></a:p>')
+                shapes_xml.append(
+                    f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="{escape(str(prim.get("role", "Bullets")))}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
+                    f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>'
+                    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>'
+                    f'<p:txBody><a:bodyPr wrap="square" lIns="0" rIns="0" tIns="0" bIns="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>{"".join(paras)}</p:txBody></p:sp>'
+                )
+                shape_id += 1
+
+            elif kind == "image_slot":
+                pl = prim.get("placement") or {}
+                if pl.get("action") == "place_image" and pl.get("path") and Path(pl["path"]).is_file():
+                    img_p = Path(pl["path"])
+                    ext = img_p.suffix.lower().lstrip(".") or "png"
+                    if ext == "jpg":
+                        ext = "jpeg"
+                    media_exts.add(ext)
+                    media_counter += 1
+                    media_name = f"image{media_counter}.{ext}"
+                    parts[f"ppt/media/{media_name}"] = img_p.read_bytes()
+                    s_rels.append(("image", f"../media/{media_name}"))
+                    r_id = f"rId{len(s_rels)}"
+                    ix, iy, iw, ih = _emu(pl["left"]), _emu(pl["top"]), _emu(pl["width"]), _emu(pl["height"])
+                    crop = pl.get("crop") or {}
+                    src_attrs = ""
+                    if any(crop.values()):
+                        src_attrs = (
+                            f' l="{int(round(float(crop.get("left", 0)) * 100000))}"'
+                            f' t="{int(round(float(crop.get("top", 0)) * 100000))}"'
+                            f' r="{int(round(float(crop.get("right", 0)) * 100000))}"'
+                            f' b="{int(round(float(crop.get("bottom", 0)) * 100000))}"'
+                        )
+                    shapes_xml.append(
+                        f'<p:pic><p:nvPicPr><p:cNvPr id="{shape_id}" name="Image_{media_counter}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>'
+                        f'<p:blipFill><a:blip r:embed="{r_id}"/><a:srcRect{src_attrs}/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+                        f'<p:spPr><a:xfrm><a:off x="{ix}" y="{iy}"/><a:ext cx="{iw}" cy="{ih}"/></a:xfrm>'
+                        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>'
+                    )
+                    embedded_images += 1
+                    shape_id += 1
+                else:
+                    # 缺图时以克制细线留白框占位，注明待补，绝不静默丢弃
+                    lbl = escape(str(pl.get("label") or "待补实拍或设计图"))
+                    line_hex = _hex("hairline", "D8D8D8")
+                    sec_hex = _hex("textSecondary", "666666")
+                    shapes_xml.append(
+                        f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Placeholder_{shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+                        f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>'
+                        f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>'
+                        f'<a:ln w="6350"><a:solidFill><a:srgbClr val="{line_hex}"/></a:solidFill></a:ln></p:spPr>'
+                        f'<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/>'
+                        f'<a:r>{_rpr(12, sec_hex, False)}<a:t>{lbl}</a:t></a:r></a:p></p:txBody></p:sp>'
+                    )
+                    shape_id += 1
+
+            elif kind == "table":
+                tbl = prim.get("table") or {}
+                headers = list(tbl.get("headers") or [])
+                rows = list(tbl.get("rows") or [])
+                n_cols = max(1, len(headers) or (len(rows[0]) if rows else 1))
+                col_w = w // n_cols
+                all_rows = ([headers] if headers else []) + rows
+                row_h = max(360000, h // max(1, len(all_rows)))
+                line_hex = _hex("hairline", "D8D8D8")
+                hdr_hex = _hex("title", "101010")
+                cell_hex = _hex("body", "222222")
+                sz_pt = float(prim.get("fontSizePt", 14))
+                grid_xml = "".join(f'<a:gridCol w="{col_w}"/>' for _ in range(n_cols))
+                numeric_cols = set()
+                for c_idx in range(n_cols):
+                    col_vals = [str(r[c_idx]).strip() for r in rows if c_idx < len(r) and str(r[c_idx]).strip()]
+                    if col_vals and all(re.match(r"^[¥￥$+−-]*\d", v) for v in col_vals):
+                        numeric_cols.add(c_idx)
+                tr_xml_list = []
+                for r_idx, row_vals in enumerate(all_rows):
+                    is_hdr = bool(headers) and r_idx == 0
+                    tcs = []
+                    for c_idx in range(n_cols):
+                        val_s = str(row_vals[c_idx]) if c_idx < len(row_vals) else ""
+                        is_num = (c_idx in numeric_cols) or ((not is_hdr) and bool(re.match(r"^[¥￥$+−-]*\d", val_s.strip())))
+                        algn = "r" if is_num else "l"
+                        b_w = "12700" if is_hdr else "6350"
+                        tc_pr = (
+                            '<a:tcPr marL="72000" marR="72000" marT="48000" marB="48000" anchor="ctr">'
+                            '<a:lnL><a:noFill/></a:lnL><a:lnR><a:noFill/></a:lnR><a:lnT><a:noFill/></a:lnT>'
+                            f'<a:lnB w="{b_w}"><a:solidFill><a:srgbClr val="{line_hex}"/></a:solidFill></a:lnB>'
+                            '<a:noFill/></a:tcPr>'
+                        )
+                        tcs.append(
+                            f'<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="{algn}"/>'
+                            f'<a:r>{_rpr(sz_pt, hdr_hex if is_hdr else cell_hex, is_hdr)}<a:t>{escape(val_s)}</a:t></a:r>'
+                            f'</a:p></a:txBody>{tc_pr}</a:tc>'
+                        )
+                    tr_xml_list.append(f'<a:tr h="{row_h}">{"".join(tcs)}</a:tr>')
+                shapes_xml.append(
+                    f'<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table_{shape_id}"/>'
+                    '<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>'
+                    f'<p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{row_h * len(all_rows)}"/></p:xfrm>'
+                    '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">'
+                    f'<a:tbl><a:tblPr firstRow="0" bandRow="0" bandCol="0"/><a:tblGrid>{grid_xml}</a:tblGrid>{"".join(tr_xml_list)}</a:tbl>'
+                    '</a:graphicData></a:graphic></p:graphicFrame>'
+                )
+                native_tables += 1
+                shape_id += 1
+
+        bg_hex = _hex("bg", "FFFFFF")
         slide_xml = (
-            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            f'<p:sld {ns_attr}><p:cSld><p:spTree>'
-            '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
-            '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
-            '<p:spPr><a:xfrm><a:off x="685800" y="548640"/><a:ext cx="10820400" cy="914400"/></a:xfrm>'
-            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>'
-            f'<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="2800" b="1"/><a:t>{title}</a:t></a:r></a:p></p:txBody></p:sp>'
-            '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Body"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
-            '<p:spPr><a:xfrm><a:off x="685800" y="1645920"/><a:ext cx="10820400" cy="4572000"/></a:xfrm>'
-            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>'
-            f'<p:txBody><a:bodyPr/><a:lstStyle/>{body_paras}</p:txBody></p:sp>'
-            "</p:spTree></p:cSld></p:sld>"
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<p:sld {ns_attr}><p:cSld>'
+            f'<p:bg><p:bgPr><a:solidFill><a:srgbClr val="{bg_hex}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>'
+            '<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+            + "".join(shapes_xml)
+            + "</p:spTree></p:cSld></p:sld>"
         ).encode("utf-8")
         parts[f"ppt/slides/slide{idx}.xml"] = slide_xml
-        parts[f"ppt/slides/_rels/slide{idx}.xml.rels"] = _rels([("slideLayout", "../slideLayouts/slideLayout1.xml")])
+        parts[f"ppt/slides/_rels/slide{idx}.xml.rels"] = _rels(s_rels)
 
+    ext_defaults = [
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+        '<Default Extension="xml" ContentType="application/xml"/>',
+    ]
+    for ext in sorted(media_exts):
+        ct = "image/png" if ext == "png" else "image/jpeg" if ext in ("jpeg", "jpg") else f"image/{ext}"
+        ext_defaults.append(f'<Default Extension="{ext}" ContentType="{ct}"/>')
     parts["[Content_Types].xml"] = (
-        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<Types xmlns="{ct_ns}">'
-        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="xml" ContentType="application/xml"/>'
+        + "".join(ext_defaults)
         + "".join(overrides)
         + "</Types>"
     ).encode("utf-8")
     parts["_rels/.rels"] = _rels([("officeDocument", "ppt/presentation.xml")])
     parts["ppt/_rels/presentation.xml.rels"] = _rels(pres_rels)
     parts["ppt/presentation.xml"] = (
-        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<p:presentation {ns_attr}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>'
         f'<p:sldIdLst>{"".join(sld_ids)}</p:sldIdLst>'
         '<p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>'
     ).encode("utf-8")
     parts["ppt/slideLayouts/slideLayout1.xml"] = (
-        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<p:sldLayout {ns_attr}><p:cSld><p:spTree>'
         '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
         "</p:spTree></p:cSld></p:sldLayout>"
     ).encode("utf-8")
     parts["ppt/slideLayouts/_rels/slideLayout1.xml.rels"] = _rels([("slideMaster", "../slideMasters/slideMaster1.xml")])
     parts["ppt/slideMasters/slideMaster1.xml"] = (
-        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<p:sldMaster {ns_attr}><p:cSld><p:spTree>'
         '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
         '</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" '
@@ -187,9 +531,13 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
         "passed": True,
         "outputPath": str(out_path),
         "slideCount": len(slides),
+        "embeddedImages": embedded_images,
+        "nativeTables": native_tables,
+        "mastersUsed": slide_masters_used,
+        "theme": "bw-minimal-v3",
         "bytes": out_path.stat().st_size,
         "pptxSha256": sha256_file(out_path),
-        "engine": "stdlib-ooxml-v3",
+        "engine": "stdlib-ooxml-bw-minimal-v3",
     }
 
 
@@ -772,6 +1120,8 @@ def compute_slide_layout_spec(sl: dict, pal: dict, layout_style: dict, presets_c
     if "editorial" in sl:
         from v2.editorial import primitives
         return primitives(sl)
+    if sl.get("bwMaster") or (isinstance(layout_style, dict) and layout_style.get("bwMinimal")):
+        return compute_bw_minimal_layout_spec(sl)
     cfg = presets_cfg or load_presets()
     canvas = cfg["canvas"]
     margin = canvas["safeMarginIn"]
@@ -1518,6 +1868,8 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict, chart_plan=
                 xml,book=chart_parts(spec_data)
                 part.chart_workbook.update_from_xlsx_blob(book)
                 part._element=parse_xml(xml)
+            elif k == "rule":
+                render_rect(slide, {**p, "fillKey": p.get("colorKey", "hairline"), "lineKey": None})
             elif k == "table":
                 render_table(slide, p)
             else:

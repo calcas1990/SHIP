@@ -203,6 +203,97 @@ def plan_series_allocation(x):
 
     channel_sku_sum = sum(len(b["skus"]) for b in tier_rows.values())
     shared_skus = {sku: tiers for sku, tiers in shared_sku_tiers.items() if len(tiers) > 1}
+
+    # 三口径分离（全系铺满 / 首批试销 / 增补货）与逐店逐款交集首批投入（按承担方归集）
+    first_batch_skus = set(str(s).strip() for s in (x.get("firstBatchSkus") or []) if str(s).strip())
+    stores_spec = x.get("stores") or []
+    replenishment_spec = x.get("replenishment") or []
+    first_batch_units = 0
+    first_batch_by_bearer = {"channel": D(0), "factory": D(0)}
+    first_batch_store_rows = []
+    if stores_spec:
+        for st in stores_spec:
+            st_id = str(st.get("storeId") or st.get("id") or "STORE").strip()
+            tier = st.get("channelTier") or st.get("tier")
+            need(tier in TIERS, f"门店 {st_id} 渠道层级无效：{tier}")
+            bearer_mode = str(st.get("procurementMode") or x.get("procurementMode") or "buyout")
+            need(bearer_mode in ("buyout", "consignment"), f"门店 {st_id} 采购模式须为 buyout 或 consignment")
+            bearer = "channel" if bearer_mode == "buyout" else "factory"
+            eligible_skus = [str(s).strip() for s in (st.get("eligibleSkus") or []) if str(s).strip()]
+            qty_map = st.get("perSkuQty") or {}
+            selected = [s for s in eligible_skus if (not first_batch_skus or s in first_batch_skus)]
+            st_units = 0
+            st_cap = D(0)
+            for s in selected:
+                need(s in catalog, f"门店 {st_id} 引用未知款号：{s}")
+                excl = catalog[s].get("exclusiveTier")
+                if excl:
+                    need(excl == tier, f"CT-03 专供款 {s} 仅限 {excl}，禁止混铺至门店 {st_id}({tier})")
+                q = count(qty_map.get(s, st.get("defaultPerSkuQty", 1)), 0)
+                st_units += q
+                unit_cap = number(st.get("bearerUnitCost", {}).get(s, catalog[s]["unitCost"]))
+                st_cap += unit_cap * D(q)
+            first_batch_units += st_units
+            first_batch_by_bearer[bearer] += st_cap
+            first_batch_store_rows.append({
+                "storeId": st_id,
+                "channelTier": tier,
+                "procurementMode": bearer_mode,
+                "capitalBearer": bearer,
+                "matchedSkus": selected,
+                "firstBatchUnits": st_units,
+                "firstBatchCapital": st_cap,
+            })
+
+    one_time_outlay = {
+        "props": number((x.get("oneTimeOutlay") or {}).get("props", 0)),
+        "molds": number((x.get("oneTimeOutlay") or {}).get("molds", 0)),
+        "promotion": number((x.get("oneTimeOutlay") or {}).get("promotion", 0)),
+    }
+    replenishment_rows = []
+    replenishment_net_prod = 0
+    for rep in replenishment_spec:
+        sku = str(rep["sku"]).strip()
+        need(sku in catalog, f"补货引用未知款号：{sku}")
+        demand = count(rep.get("demandQty", 0), 0)
+        avail = count(rep.get("availableStock", 0), 0)
+        inbound = count(rep.get("validInbound", 0), 0)
+        safety = count(rep.get("safetyBuffer", 0), 0)
+        moq = count(rep.get("moq", 1), 1)
+        raw_net = max(0, demand + safety - avail - inbound)
+        net_prod = ((raw_net + moq - 1) // moq * moq) if raw_net > 0 else 0
+        replenishment_net_prod += net_prod
+        replenishment_rows.append({
+            "sku": sku,
+            "demandQty": demand,
+            "safetyBuffer": safety,
+            "availableStock": avail,
+            "validInbound": inbound,
+            "moq": moq,
+            "netProductionDemand": net_prod,
+        })
+
+    scopes_summary = {
+        "fullAssortment": {
+            "uniqueSkuCount": len(catalog),
+            "channelSkuSum": channel_sku_sum,
+            "totalInitialLaunchUnits": sum(b["initialLaunchUnits"] for b in tier_rows.values()),
+            "totalNetProductionUnits": sum(b["netProductionUnits"] for b in tier_rows.values()),
+            "totalInvestment": sum((b["investment"] for b in tier_rows.values()), D(0)),
+        },
+        "firstBatch": {
+            "skuCount": len(first_batch_skus) if first_batch_skus else len(catalog),
+            "firstBatchUnits": first_batch_units,
+            "capitalByBearer": first_batch_by_bearer,
+            "oneTimeOutlay": one_time_outlay,
+            "stores": first_batch_store_rows,
+        },
+        "replenishment": {
+            "totalNetProductionDemand": replenishment_net_prod,
+            "items": replenishment_rows,
+        },
+    }
+
     return {
         "workbook": "04-产品规划/最终结果/产品规划总表.xlsx",
         "sheets": list(V3_PLANNING_SHEETS),
@@ -211,9 +302,10 @@ def plan_series_allocation(x):
         "sharedSkus": shared_skus,
         "appointmentSkus": sorted(appointment_skus),
         "tiers": tier_rows,
+        "scopes": scopes_summary,
         "uncoveredTiers": [t for t in TIERS if t not in tier_rows],
         "referenceOnlyPricing": True,
-        "binding": digest({"products": catalog, "tiers": tier_rows}),
+        "binding": digest({"products": catalog, "tiers": tier_rows, "scopes": scopes_summary}),
     }
 
 

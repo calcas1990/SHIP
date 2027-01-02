@@ -489,6 +489,7 @@ scripts/v2/cad.py
 scripts/v2/editorial.py
 scripts/v2/__init__.py
 scripts/v2/common.py
+scripts/v2/cooperation.py
 scripts/v2/router.py
 scripts/v2/cards.py
 scripts/v2/truth.py

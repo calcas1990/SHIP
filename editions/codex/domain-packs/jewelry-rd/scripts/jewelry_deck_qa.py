@@ -53,15 +53,176 @@ CLAUSE_SPLIT_RE = re.compile(r"[，。；！？!?;\n]+")
 RESEARCH_SLIDE_HINT_RE = re.compile(r"(?:市场调研|市场分析|竞品拆解|社媒词频|痛点统计|客群画像|TAM|SAM|SOM)")
 
 
+def inspect_v3_pptx_file(
+    pptx_path: Path,
+    plan: dict | None = None,
+    *,
+    audience: str | None = None,
+    forbidden_values: list[str] | None = None,
+) -> dict:
+    """对真实生成的 3.0 黑白极简 PPTX 执行零外部依赖静态校验：
+    1) 图片真实嵌入（ppt/media + slide rels + <p:pic>）；
+    2) 文字与图框边界、无越界、无文本框重叠；
+    3) 原生对象可编辑性（<p:txBody> 与 <a:tbl>、数字右对齐、无彩色表头/斑马条/阴影渐变）；
+    4) 黑白主题色一致（#FFFFFF 背景）；
+    5) 对外受众（factory/channel）正文、表格、备注、隐藏页零泄露校验。
+    """
+    from v2.cooperation import audit_external_disclosure, normalize_audience
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    eff_aud = normalize_audience(audience or (plan or {}).get("audience"))
+    p = Path(pptx_path)
+    if not p.is_file():
+        return {"passed": False, "errors": [f"[V3_PPTX_MISSING] 未找到待检文件：{p}"], "warnings": []}
+
+    embedded_media_files: list[str] = []
+    pic_count = 0
+    table_count = 0
+    text_box_count = 0
+    all_texts: list[str] = []
+
+    with zipfile.ZipFile(p, "r") as zf:
+        names = set(zf.namelist())
+        if "ppt/presentation.xml" not in names:
+            return {"passed": False, "errors": ["[V3_PPTX_INVALID] 缺少 ppt/presentation.xml"], "warnings": []}
+        pres = ET.fromstring(zf.read("ppt/presentation.xml"))
+        sz = pres.find("p:sldSz", NS)
+        if sz is None or (sz.get("cx"), sz.get("cy")) != ("12192000", "6858000"):
+            errors.append("[V3_PPTX_CANVAS] 画布非标准 16:9 (12192000x6858000 EMU)")
+
+        embedded_media_files = sorted(n for n in names if n.startswith("ppt/media/"))
+        slide_files = sorted(
+            (n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+            key=lambda s: int(re.search(r"(\d+)", s).group(1)),
+        )
+        if not slide_files:
+            errors.append("[V3_PPTX_NO_SLIDES] PPTX 无任何幻灯片")
+
+        for s_idx, s_name in enumerate(slide_files, 1):
+            s_root = ET.fromstring(zf.read(s_name))
+            if s_root.get("show") in ("0", "false"):
+                errors.append(f"[V3_PPTX_HIDDEN_SLIDE] 第 {s_idx} 页为隐藏页，禁止外发隐藏页")
+            bg_clr = s_root.find(".//p:bg//a:srgbClr", NS)
+            if bg_clr is None or (bg_clr.get("val") or "").upper() not in ("FFFFFF", "101010"):
+                errors.append(f"[V3_PPTX_THEME_BG] 第 {s_idx} 页背景色非黑白极简主题（#FFFFFF/#101010）")
+
+            # 禁止阴影/渐变装饰
+            for forbid_tag in ("a:outerShdw", "a:gradFill", "a:glow", "a:bevelT"):
+                if s_root.find(f".//{forbid_tag}", NS) is not None:
+                    errors.append(f"[V3_PPTX_FORBIDDEN_EFFECT] 第 {s_idx} 页包含禁用装饰效果：{forbid_tag}")
+
+            # 校验图片关系真实存在
+            rel_name = f"ppt/slides/_rels/slide{s_idx}.xml.rels"
+            rel_targets: dict[str, str] = {}
+            if rel_name in names:
+                r_root = ET.fromstring(zf.read(rel_name))
+                for rel in r_root.findall("rel:Relationship", NS):
+                    rel_targets[rel.get("Id", "")] = rel.get("Target", "")
+
+            for pic in s_root.findall(".//p:pic", NS):
+                pic_count += 1
+                blip = pic.find(".//a:blip", NS)
+                rid = blip.get(f"{{{NS['r']}}}embed") if blip is not None else None
+                target = rel_targets.get(rid or "", "")
+                resolved = f"ppt/{target.lstrip('../')}" if target else ""
+                if not rid or resolved not in names:
+                    errors.append(f"[V3_PPTX_BROKEN_IMAGE] 第 {s_idx} 页图片引用断裂：{rid} -> {target}")
+
+            # 文本框边界与重叠检测
+            text_boxes: list[tuple[float, float, float, float]] = []
+            for sp in s_root.findall(".//p:sp", NS):
+                tx = sp.find("p:txBody", NS)
+                xf = sp.find("p:spPr/a:xfrm", NS)
+                if tx is None or xf is None:
+                    continue
+                txt = _extract_txbody_text(tx)
+                if not txt:
+                    continue
+                text_box_count += 1
+                all_texts.append(txt)
+                off = xf.find("a:off", NS)
+                ext = xf.find("a:ext", NS)
+                if off is not None and ext is not None:
+                    x1 = int(off.get("x", "0")) / EMU_PER_PT
+                    y1 = int(off.get("y", "0")) / EMU_PER_PT
+                    w_pt = int(ext.get("cx", "0")) / EMU_PER_PT
+                    h_pt = int(ext.get("cy", "0")) / EMU_PER_PT
+                    x2, y2 = x1 + w_pt, y1 + h_pt
+                    if x1 < -2 or y1 < -2 or x2 > 962 or y2 > 542:
+                        errors.append(f"[V3_PPTX_TEXT_OUT_OF_BOUNDS] 第 {s_idx} 页文本框超出画布边界")
+                    box = (x1, y1, x2, y2)
+                    for prev in text_boxes:
+                        if boxes_overlap_pt(box, prev, tol=6.0):
+                            errors.append(f"[V3_PPTX_TEXT_OVERLAP] 第 {s_idx} 页存在文本框重叠遮挡")
+                    text_boxes.append(box)
+
+            # 原生表格可编辑性、无彩色表头/斑马条与数字右对齐校验
+            for tbl in s_root.findall(".//a:tbl", NS):
+                table_count += 1
+                tbl_pr = tbl.find("a:tblPr", NS)
+                if tbl_pr is not None and (tbl_pr.get("bandRow") == "1" or tbl_pr.get("firstRow") == "1"):
+                    errors.append(f"[V3_PPTX_TABLE_STYLE] 第 {s_idx} 页表格启用了禁用的彩色表头或斑马条")
+                trs = tbl.findall("a:tr", NS)
+                for r_i, tr in enumerate(trs):
+                    for tc in tr.findall("a:tc", NS):
+                        c_txt = "".join(t.text or "" for t in tc.findall(".//a:t", NS)).strip()
+                        if c_txt:
+                            all_texts.append(c_txt)
+                        if r_i > 0 and re.match(r"^[¥￥$+−-]*\d", c_txt):
+                            ppr = tc.find(".//a:pPr", NS)
+                            if ppr is None or ppr.get("algn") != "r":
+                                errors.append(f"[V3_PPTX_TABLE_NUM_ALIGN] 第 {s_idx} 页表格数字未右对齐：{c_txt}")
+
+        # 扫描所有备注页（防泄露）
+        for n_name in sorted(n for n in names if n.startswith("ppt/notesSlides/notesSlide") and n.endswith(".xml")):
+            n_root = ET.fromstring(zf.read(n_name))
+            n_txt = "".join(t.text or "" for t in n_root.findall(".//a:t", NS)).strip()
+            if n_txt:
+                all_texts.append(n_txt)
+
+    # 核对规划要求的图片是否真实嵌入
+    if isinstance(plan, dict):
+        expected_imgs = sum(
+            1
+            for sl in (plan.get("slides") or [])
+            for ref in (sl.get("imageRefs") or [])
+            if isinstance(ref, dict) and ref.get("path") and Path(str(ref["path"])).is_file()
+        )
+        if expected_imgs > 0 and pic_count < expected_imgs:
+            errors.append(f"[V3_PPTX_IMAGE_NOT_EMBEDDED] 规划含 {expected_imgs} 张实图，但 PPTX 仅嵌入 {pic_count} 张")
+
+    # 对外受众零泄露检查
+    if eff_aud in ("factory", "channel"):
+        errors.extend(audit_external_disclosure(all_texts, eff_aud, forbidden_values=forbidden_values))
+
+    return {
+        "passed": len(errors) == 0,
+        "pptxPath": str(p),
+        "audience": eff_aud,
+        "slideCount": len(slide_files),
+        "embeddedMediaCount": len(embedded_media_files),
+        "embeddedPicCount": pic_count,
+        "nativeTableCount": table_count,
+        "nativeTextBoxCount": text_box_count,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
 def qa_v3_proposal_chapters(
     plan: dict,
     expected_skus: list[str],
     folder_drawing_skus: list[str] | set[str] | None = None,
     project_root: Path | None = None,
+    pptx_path: Path | None = None,
+    forbidden_values: list[str] | None = None,
 ) -> dict:
-    """校验新规范 3.0 PPT 规划：
+    """校验新规范 3.0 PPT 规划与实际生成文件：
     - scope='full'（默认）：固定七章顺序、同源 PPTX + PDF、禁长短版/阶段册/重复报告、每款业务目录有独立三维结构平面图、第五章展示代表性结构图、建议 8–12 页；
-    - scope='stage'：仅校验委托的指定阶段章节、不强制七章、不强制 PDF、不反向触发其他阶段。
+    - scope='stage'：仅校验委托的指定阶段章节、不强制七章、不强制 PDF、不反向触发其他阶段；
+    - scope='cooperation'：仅校验合作报价方案与对外零泄露；
+    - 传入 pptx_path 时，直接核验真实文件的图片嵌入、文字边界、可编辑性、黑白主题与对外字段零泄露。
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -70,11 +231,37 @@ def qa_v3_proposal_chapters(
     actual_codes = [str(c.get("code") or "") for c in chapters]
     if plan.get("extraEditions") or plan.get("duplicateReports"):
         errors.append("[V3_QA_EXTRA_EDITION_FORBIDDEN] 领导汇报禁止额外生成长版、短版及重复报告")
+
+    pptx_check = None
+    if pptx_path is not None:
+        pptx_check = inspect_v3_pptx_file(
+            pptx_path,
+            plan,
+            audience=plan.get("audience"),
+            forbidden_values=forbidden_values or plan.get("forbiddenValues"),
+        )
+        errors.extend(pptx_check.get("errors") or [])
+        warnings.extend(pptx_check.get("warnings") or [])
+
+    if scope == "cooperation":
+        if not str(plan.get("proposalPptx") or "").endswith(".pptx"):
+            errors.append("[V3_QA_COOP_PPTX_MISSING] 合作方案须输出有效 .pptx 路径")
+        return {
+            "passed": len(errors) == 0,
+            "scope": "cooperation",
+            "audience": plan.get("audience", "internal"),
+            "requireSameSourcePdf": False,
+            "fullProposalTriggered": False,
+            "errors": errors,
+            "warnings": warnings,
+            "pptxInspection": pptx_check,
+        }
+
     if scope == "stage":
         req_stages = [str(s).strip().zfill(2) for s in (plan.get("stages") or actual_codes) if str(s).strip()]
         if not req_stages:
             errors.append("[V3_QA_STAGE_EMPTY] 单独阶段方案须显式声明 stages")
-        elif actual_codes != req_stages:
+        elif actual_codes and actual_codes != req_stages:
             errors.append(f"[V3_QA_STAGES_MISMATCH] 单独阶段方案章节须匹配委托阶段 {req_stages}，当前：{actual_codes}")
         if not str(plan.get("proposalPptx") or "").endswith(".pptx"):
             errors.append("[V3_QA_STAGE_PPTX_MISSING] 单独阶段方案须输出有效 .pptx 路径")
@@ -82,11 +269,13 @@ def qa_v3_proposal_chapters(
             "passed": len(errors) == 0,
             "scope": "stage",
             "stages": req_stages,
+            "audience": plan.get("audience", "internal"),
             "requireSameSourcePdf": False,
             "fullProposalTriggered": False,
             "errors": errors,
             "warnings": warnings,
             "chapters": actual_codes,
+            "pptxInspection": pptx_check,
         }
 
     expected_codes = ["01", "02", "03", "04", "05", "06", "07"]
@@ -133,6 +322,7 @@ def qa_v3_proposal_chapters(
     return {
         "passed": len(errors) == 0,
         "scope": "full",
+        "audience": plan.get("audience", "internal"),
         "requireSameSourcePdf": True,
         "errors": errors,
         "warnings": warnings,
@@ -140,6 +330,7 @@ def qa_v3_proposal_chapters(
         "suggestedSlideRange": [8, 12],
         "representativeDrawingSkus": rep_skus,
         "missingFolderDrawingSkus": missing_folder_skus,
+        "pptxInspection": pptx_check,
     }
 
 

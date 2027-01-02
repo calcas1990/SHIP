@@ -545,7 +545,152 @@ def chart_map(root):
 
 def palette(name):
     c=tokens()["colors"]["skins"][name]
-    return dict(bg=c["base"],textPrimary=c["ink"],textSecondary=c["muted"],hairline=c["rule"],accent=c["accent"])
+    return dict(
+        bg=c["base"],
+        textPrimary=c["ink"],
+        textBody=c.get("body",c["ink"]),
+        textSecondary=c["muted"],
+        hairline=c["rule"],
+        accent=c["accent"],
+    )
+
+
+BW_MASTERS = (
+    "text_cover",
+    "single_hero",
+    "dual_compare",
+    "series_selection",
+    "channel_economics",
+    "cooperation_proposal",
+    "decision_page",
+)
+
+
+def bw_minimal_theme():
+    """黑白极简画册统一主题真源（16:9 13.333×7.5 in、12栏、白底黑字细灰线、无装饰噪音）。"""
+    pal = palette("mono")
+    return {
+        "skin": "mono",
+        "canvasIn": {"width": 13.3333, "height": 7.5},
+        "grid": {
+            "columns": 12,
+            "marginLeftIn": 0.8,
+            "marginRightIn": 0.8,
+            "marginTopIn": 0.525,
+            "marginBottomIn": 0.525,
+            "gutterIn": 0.16,
+        },
+        "palette": {
+            "bg": pal["bg"],               # #FFFFFF
+            "title": pal["textPrimary"],   # #101010
+            "textPrimary": pal["textPrimary"],
+            "body": pal["textBody"],       # #222222
+            "textSecondary": pal["textSecondary"],  # #666666
+            "hairline": pal["hairline"],   # #D8D8D8
+            "accent": pal["accent"],       # #222222
+        },
+        "fonts": {
+            "zh": ["PingFang SC", "Source Han Sans SC"],
+            "en": ["Helvetica Neue", "Arial"],
+            "zhPrimary": "PingFang SC",
+            "enPrimary": "Helvetica Neue",
+        },
+        "fontSizesPt": {
+            "cover": 54,      # 48–64 pt
+            "subtitle": 18,   # 16–20 pt
+            "title": 30,      # 28–36 pt
+            "body": 17,       # 16–20 pt
+            "table": 14,      # 14–16 pt
+            "footer": 10.5,   # 10–12 pt
+            "kpi": 42,
+        },
+        "imageHeroRatioRange": [0.50, 0.70],
+        "forbid": [
+            "colored_table_header",
+            "zebra_stripes",
+            "rounded_cards",
+            "cream_beige_default_bg",
+            "shadows",
+            "gradients",
+            "decorative_icons",
+            "huge_serial_numbers",
+            "repeated_header_logo",
+        ],
+    }
+
+
+def select_bw_master(slide: dict) -> str:
+    """按页面内容自动选择 7 类黑白极简母版之一。"""
+    lt = str(slide.get("bwMaster") or slide.get("layoutType") or "").strip()
+    if lt in BW_MASTERS:
+        return lt
+    if lt in ("cover", "text_cover", "title"):
+        return "text_cover"
+    if lt in ("decision", "decision_page", "closing"):
+        return "decision_page"
+    if lt in ("cooperation", "cooperation_proposal", "quote"):
+        return "cooperation_proposal"
+    imgs = [r for r in (slide.get("imageRefs") or []) if isinstance(r, dict) and r.get("path")]
+    has_table = bool(slide.get("table") and (slide["table"].get("headers") or slide["table"].get("rows")))
+    if slide.get("cooperationBlock") or "合作" in str(slide.get("title") or ""):
+        return "cooperation_proposal"
+    if has_table and not imgs:
+        return "channel_economics"
+    if len(imgs) == 1:
+        return "single_hero"
+    if len(imgs) == 2:
+        return "dual_compare"
+    if len(imgs) >= 3:
+        return "series_selection"
+    if has_table:
+        return "channel_economics"
+    return "decision_page"
+
+
+def resolve_bw_overflow(slide: dict) -> tuple[dict, list[str]]:
+    """溢出按序处理：1) 删冗余说明 -> 2) 减展示行列（保留底表引用） -> 3) 调图文比例 -> 4) 次要内容入底表 -> 5) 标明需拆页。
+    绝不切关键数字、不拉伸产品图、不把正文缩成脚注。
+    """
+    out = dict(slide)
+    actions: list[str] = []
+    # 1. 删冗余说明：正文最多 3 个重点，单条精简冗余前缀
+    bullets = [str(b).strip() for b in (out.get("bullets") or []) if str(b).strip()]
+    if len(bullets) > 3:
+        overflow_bullets = bullets[3:]
+        bullets = bullets[:3]
+        actions.append(f"trimmed_redundant_bullets:{len(overflow_bullets)}")
+        out["appendixOverflow"] = list(out.get("appendixOverflow") or []) + overflow_bullets
+    out["bullets"] = bullets
+
+    # 2. 减少展示行列：正文表格优先 <=6 行、<=5 列，超量提炼并标记入底表
+    tbl = out.get("table")
+    if isinstance(tbl, dict):
+        headers = list(tbl.get("headers") or [])
+        rows = [list(r) for r in (tbl.get("rows") or [])]
+        if len(headers) > 5:
+            headers = headers[:5]
+            rows = [r[:5] for r in rows]
+            actions.append("trimmed_table_cols_to_5_full_in_workbook")
+        if len(rows) > 6:
+            extra_n = len(rows) - 6
+            rows = rows[:6]
+            actions.append(f"trimmed_table_rows_to_6_extra_{extra_n}_in_workbook")
+            out["tableTruncatedNote"] = f"完整明细（另含 {extra_n} 行）见配套工作簿"
+        out["table"] = {"headers": headers, "rows": rows}
+
+    # 3. 调整图文比例（在 50%-70% 区间内）
+    total_chars = sum(len(b) for b in bullets) + len(str(out.get("title") or ""))
+    if total_chars > 95 and out.get("imageRefs"):
+        out["heroImageShare"] = 0.52
+        actions.append("adjusted_image_ratio_to_0.52")
+    elif out.get("imageRefs"):
+        out.setdefault("heroImageShare", 0.60)
+
+    # 4 & 5. 若仍超过 120 汉字，标记需入底表或拆页
+    if total_chars > 120:
+        out["overflowSplitAdvisory"] = True
+        actions.append("advised_move_to_appendix_or_split_slide")
+    return out, actions
 
 
 def primitives(sl):

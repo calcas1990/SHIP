@@ -61,6 +61,14 @@ def execute(job,root,vault=None,pin=None):
     elif task=="channel":
         from v2.channel import diagnose
         out=diagnose(payload)
+    elif task=="cooperation":
+        from v2.cooperation import compute_three_party_economics, evaluate_sku_unit_economics, filter_disclosure
+        out=compute_three_party_economics(payload)
+        if "unitEconomics" in payload:
+            out["unitEconomics"]=evaluate_sku_unit_economics(payload["unitEconomics"])
+        aud=job.get("audience") or payload.get("audience")
+        if aud:
+            out=filter_disclosure(out,aud,bilateral_disclosure=payload.get("bilateralDisclosure"))
     elif task in ("store","display"):
         from v2.store import plan as store, display
         out=(store if task=="store" else display)(payload)
@@ -96,15 +104,17 @@ def main():
         "command",
         choices=[
             "route","card","run","truth","recheck","bridge","migrate-roles","delivery-plan",
-            "init-project","init-layout","export-xlsx","v3-deck-plan","v3-deck-build","v3-deck-qa",
+            "init-project","init-layout","export-xlsx","v3-deck-plan","v3-deck-build","v3-deck-qa","cooperation",
         ],
     )
     parser.add_argument("input",nargs="?",default=None,help="工作单 JSON 或原脚本文件名")
-    parser.add_argument("--input",dest="input_opt",default=None,help="输入文件路径（可用于 migrate-roles / export-xlsx / v3-deck-*）")
+    parser.add_argument("--input",dest="input_opt",default=None,help="输入文件路径（可用于 migrate-roles / export-xlsx / v3-deck-* / cooperation）")
     parser.add_argument("--out",type=Path,default=None,help="输出文件路径（migrate-roles / v3-deck-build 可选）")
     parser.add_argument("--out-dir",type=Path,default=None,help="输出目录（v3-deck-plan 可选）")
     parser.add_argument("--stages",default=None,help="按需阶段编号，逗号分隔如 02,04 或 full")
-    parser.add_argument("--scope",choices=["full","stage"],default=None,help="3.0 提案范围：full（默认七章+同源PDF）或 stage（仅指定阶段）")
+    parser.add_argument("--scope",choices=["full","stage","cooperation"],default=None,help="3.0 提案范围：full（默认七章+同源PDF）、stage（仅指定阶段）或 cooperation（仅合作报价）")
+    parser.add_argument("--audience",default=None,help="目标受众：internal（内部领导）/ factory（工厂）/ channel（品牌或渠道）/ executor（项目执行人）")
+    parser.add_argument("--separate-stage-decks",action="store_true",help="指定多阶段（如 02,04）时各出独立 PPTX 规划")
     parser.add_argument("--workbooks",default=None,help="按需导出的标准 Excel 键，逗号分隔如 planning,competitors")
     parser.add_argument("--pptx",type=Path,default=None,help="待检 .pptx 路径（v3-deck-qa 可选）")
     parser.add_argument("--export-pdf",action="store_true",help="同源导出 PDF（v3-deck-build）")
@@ -136,12 +146,26 @@ def main():
         result=export_standard_xlsx(args.project,workbooks=wbs,data=job)
         print(canonical(result).decode())
         return 0 if result.get("passed") else 1
+    if args.command=="cooperation":
+        from v2.cooperation import compute_three_party_economics,evaluate_sku_unit_economics,filter_disclosure
+        need(in_arg,"cooperation 需要输入 JSON 规格文件")
+        job=json.loads(Path(in_arg).expanduser().resolve().read_text(encoding="utf-8"))
+        out=compute_three_party_economics(job)
+        if "unitEconomics" in job:
+            out["unitEconomics"]=evaluate_sku_unit_economics(job["unitEconomics"])
+        aud=args.audience or job.get("audience")
+        if aud:
+            out=filter_disclosure(out,aud,bilateral_disclosure=job.get("bilateralDisclosure"))
+        print(canonical(out).decode())
+        return 0
     if args.command=="v3-deck-plan":
         from jewelry_deck_plan import build_v3_proposal_plan
         need(in_arg,"v3-deck-plan 需要输入 JSON 规格文件")
         job=json.loads(Path(in_arg).expanduser().resolve().read_text(encoding="utf-8"))
         eff_scope=args.scope or str(job.get("scope") or "full")
         eff_stages=[s.strip() for s in args.stages.split(",") if s.strip()] if args.stages else job.get("stages")
+        eff_audience=args.audience or job.get("audience") or "internal"
+        eff_sep=bool(args.separate_stage_decks or job.get("separateStageDecks"))
         result=build_v3_proposal_plan(
             job["seriesName"],
             job.get("skus",[]),
@@ -149,6 +173,11 @@ def main():
             representative_skus=job.get("representativeSkus"),
             scope=eff_scope,
             stages=eff_stages,
+            audience=eff_audience,
+            cooperation=job.get("cooperation"),
+            separate_stage_decks=eff_sep,
+            slides_override=job.get("slides"),
+            bilateral_disclosure=job.get("bilateralDisclosure"),
         )
         if args.out_dir:
             od=args.out_dir.expanduser().resolve()
@@ -181,6 +210,7 @@ def main():
             plan,
             list(plan.get("requiredFolderDrawingSkus") or []),
             project_root=args.project.expanduser().resolve() if args.project else None,
+            pptx_path=args.pptx.expanduser().resolve() if args.pptx else None,
         )
         print(canonical(rep).decode())
         return 0 if rep.get("passed") else 1

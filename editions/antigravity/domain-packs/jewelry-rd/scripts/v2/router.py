@@ -19,13 +19,15 @@ from .common import (
 
 EXT = {"channel":["B01","B03","B05","B07"], "store":["B02","B03","E05","E06","E07","G05","B07"],
        "display":["E05","E06","E07"],"film":["F06"],"strategy":["A01","A02","A03","A04","A05","A06","B01","XDeck"],
-       "quadrant":["XDeck"],"deck":["XDeck"],"anchor":["C06"],"standards":["G07"]}
+       "quadrant":["XDeck"],"deck":["XDeck"],"anchor":["C06"],"standards":["G07"],
+       "cooperation":["B04","B05","B06","G09"]}
 TRIGGERS = {"channel":"渠道分级|渠道能级|柜位判级|渠道诊断|分档配货|CT-M[1-4]",
             "store":"整店|六本账|六区试排|三张地图|换款联动|跨柜",
             "display":"按货配托|道具选配|换季|五主题|陈列方案",
             "film":"九镜|商业片|广告片|30秒.*(?:横版|广告|视频)|F06进阶","strategy":"战略|品牌全景|三梯队|SWOT|BMC|商业模式画布|竞品矩阵|消费者旅程|品牌自诊",
             "quadrant":"四象限|定位图","deck":"XDeck|出册|汇报册|PPT|制稿|deck:0[1-6]",
-            "anchor":"审美锚|剪影盲测","standards":"国标|GB ?(?:28480|11887)"}
+            "anchor":"审美锚|剪影盲测","standards":"国标|GB ?(?:28480|11887)",
+            "cooperation":"三方合作|合作报价|按件计费|起收件|合作结算|投入回收|反推报价|工厂结算|渠道服务费"}
 PACKAGES = {"full":"全案|全流程","odm":"ODM|工厂提案","quick":"快反测款|电商测款","photo":"单品棚拍","prototype":"极速打样起版","pitch":"前期比稿提案","shoot":"已有方案出大片"}
 EXT.update(storeVI=["E01","E06","F05","XDeck"],studio=["F01","F02","F03","F04","F05"],
            swatch=["D08","D09"],craft03=["C02","D02","B04","F04"],backfill=["XDeck"])
@@ -181,7 +183,7 @@ def route(x):
         return route(dict(x,package="full"))
     if not selected:
         return dict(state="clarify",request=text,choices=["商品或工程","摆位或物料","影像或话术"],cards=[],extensions=[])
-    if not explicit and not opts and not re.search("珠宝|首饰|黄金|珠宝柜|门店VI|门店选铺型|首店|VI[-/]?SI|R(?:0[1-9]|1[0-8])-[ABC]|独立街铺|商场有界铺|开放中岛|耳饰|戒指|项链|吊坠|整店|配托|九镜|商业片|按货|柜位|审美锚|XDeck|定位图|制稿|渠道分级|国标|F06",text,re.I) and ext and not x.get("jewelry"):
+    if not explicit and not opts and not re.search("珠宝|首饰|黄金|珠宝柜|门店VI|门店选铺型|首店|VI[-/]?SI|R(?:0[1-9]|1[0-8])-[ABC]|独立街铺|商场有界铺|开放中岛|耳饰|戒指|项链|吊坠|整店|配托|九镜|商业片|按货|柜位|审美锚|XDeck|定位图|制稿|渠道分级|国标|F06|三方合作|合作报价|按件计费|起收件|合作结算|投入回收|反推报价|工厂结算|渠道服务费",text,re.I) and ext and not x.get("jewelry"):
         need(False,"非珠宝扩展请求")
     if not explicit and not opts and not ext and not re.search("珠宝|首饰|黄金|吊坠|项链|钻石|戒指|耳饰|配链|穿链|佩戴图|竞品|整店|柜位|审美锚|商业片|配托|婚嫁旅程|自戴旅程|[A-G]\\d\\d|XDeck",text,re.I) and not x.get("jewelry"):
         need(False,"请限定珠宝对象")
@@ -214,11 +216,16 @@ def route(x):
     stage_map={k:card_to_v3_stage(k) for k in order}
     chapter_map={k:card_to_v3_chapter(k) for k in order}
     editions=["short","full"] if (layout_version==LAYOUT_LEGACY and "06" in books) or "layout07" in ext else []
+    from .cooperation import normalize_audience
+    audience=normalize_audience(x.get("audience"))
+    req_scope=str(x.get("scope") or ("cooperation" if ext==["cooperation"] else "full" if opts=="full" else "stage"))
+    separate_stage_decks=bool(x.get("separateStageDecks")) or bool(re.search("分别出|各出独立|单独出两份",text))
     return dict(production=production,state="rescope" if removed and (opts or explicit or ext) else "plan",cards=order,
                 layoutVersion=layout_version,planningBeforeDesign=layout_version==LAYOUT_V3,
+                audience=audience,scope=req_scope,separateStageDecks=separate_stage_decks,
                 stageMap=stage_map,chapterMap=chapter_map,
                 proposalChapters=[{"code":c,"title":t,"stageDir":d} for c,t,d in V3_PROPOSAL_CHAPTERS] if layout_version==LAYOUT_V3 and "XDeck" in order else [],
-                scenario="首店VI-SI" if "storeVI" in ext else "整店货盘与陈列" if "store" in ext else "单系列新品研发",
+                scenario="三方合作报价与结算" if ext==["cooperation"] else "首店VI-SI" if "storeVI" in ext else "整店货盘与陈列" if "store" in ext else "单系列新品研发",
                 editions=editions,legacyMapping=mapping,
                 excluded=sorted(set(excluded)),removed=removed,extensions=ext,books=sorted(set(books)),
                 requires=edges,needSignedInputs=missing,package=opts,mode=MODES[x["mode"]] if "mode" in x else None,modeNeeded="mode" not in x,

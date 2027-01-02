@@ -496,3 +496,14 @@ def commit(doc,project,vault,pin,delivery=False,compat_legacy_roles=False,profil
         return result
     finally:
         os.close(fd)
+
+
+def reconcile_cooperation_facts(cooperation_spec, audience="internal"):
+    """真源侧调用统一三方结算引擎复算并按受众过滤披露，禁止重复维护第二套计算公式。"""
+    from .cooperation import compute_three_party_economics, filter_disclosure
+    calc = compute_three_party_economics(cooperation_spec)
+    return filter_disclosure(
+        calc,
+        audience,
+        bilateral_disclosure=cooperation_spec.get("bilateralDisclosure"),
+    )

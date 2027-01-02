@@ -192,7 +192,25 @@ def self_metrics(values):
                 firstPass=rate(supply),demonstrated=rate(demos),demoErrors=count(demos["total"])-count(demos["positive"]))
 
 
+def cooperation_summary(spec):
+    """委托统一结算与三方投入回收引擎（单源复算，不另写第二套公式）。"""
+    from .cooperation import (
+        compute_three_party_economics,
+        evaluate_sku_unit_economics,
+        filter_disclosure,
+    )
+    out = compute_three_party_economics(spec)
+    if "unitEconomics" in spec:
+        out["unitEconomics"] = evaluate_sku_unit_economics(spec["unitEconomics"])
+    audience = spec.get("audience")
+    if audience:
+        out = filter_disclosure(out, audience, bilateral_disclosure=spec.get("bilateralDisclosure"))
+    return out
+
+
 def analyze(x):
+    if x.get("purpose") == "cooperation":
+        return cooperation_summary(x)
     axis(x)
     base=pool(x)
     if x.get("purpose")=="pool":

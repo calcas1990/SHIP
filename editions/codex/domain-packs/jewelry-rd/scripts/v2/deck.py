@@ -227,12 +227,43 @@ LEADERSHIP_DECK_RULES = {
 
 
 def check_v3_leadership_deck(spec):
-    """核验 3.0 领导汇报单份七章提案规则（scope='full'）或单独委托阶段方案（scope='stage'）：
-    完整项目输出单份七章可编辑 PPTX 与同源 PDF；单独委托阶段仅输出指定阶段 PPTX，不强制七章、不强制 PDF、不反向触发其他阶段。"""
+    """核验 3.0 领导汇报单份七章提案规则（scope='full'）、单独委托阶段方案（scope='stage'）或合作报价方案（scope='cooperation'），
+    并在受众为 factory / channel 时同步执行对外披露零泄露校验。"""
+    from .cooperation import audit_external_disclosure, normalize_audience
+
     scope = str(spec.get("scope") or "full")
     stages = spec.get("stages")
+    audience = normalize_audience(spec.get("audience"))
     need(not spec.get("extraEditions") and not spec.get("duplicateReports"),
          "领导汇报禁止额外生成长版、短版及重复报告")
+
+    # 对外披露零泄露检查（合并入现有校验，不另建审批）
+    if audience in ("factory", "channel"):
+        texts = []
+        for sl in spec.get("slides") or []:
+            texts.append(str(sl.get("title") or ""))
+            texts.append(str(sl.get("subtitle") or ""))
+            texts.extend(str(b) for b in (sl.get("bullets") or []))
+            texts.append(str(sl.get("notesSummary") or ""))
+            tbl = sl.get("table") or {}
+            texts.extend(str(h) for h in (tbl.get("headers") or []))
+            for r in (tbl.get("rows") or []):
+                texts.extend(str(v) for v in r)
+        leak_errs = audit_external_disclosure(texts, audience, forbidden_values=spec.get("forbiddenValues"))
+        need(not leak_errs, "; ".join(leak_errs))
+
+    if scope == "cooperation":
+        target_pptx = spec.get("proposalPptx") or spec.get("stagePptx") or ""
+        need(str(target_pptx).endswith(".pptx"), "合作方案须输出有效 .pptx 路径")
+        return dict(
+            passed=True,
+            scope="cooperation",
+            audience=audience,
+            requireSameSourcePdf=False,
+            fullProposalTriggered=False,
+            forbidExtraEditions=True,
+            rules=LEADERSHIP_DECK_RULES,
+        )
     if scope == "full":
         need(not spec.get("stageDecks"), "完整系列领导汇报禁止默认额外生成阶段册")
         need(spec.get("edition") not in ("short", "full"), "新项目禁止拆分为长版/短版，须输出单份可编辑 PPTX 与同源 PDF")
@@ -251,4 +282,4 @@ def check_v3_leadership_deck(spec):
         scope=scope,
         stages=stages,
     )
-    return dict(res, rules=LEADERSHIP_DECK_RULES)
+    return dict(res, audience=audience, rules=LEADERSHIP_DECK_RULES)

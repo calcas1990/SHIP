@@ -64,6 +64,7 @@
     "scripts/v2/cards.py",
     "scripts/v2/channel.py",
     "scripts/v2/common.py",
+    "scripts/v2/cooperation.py",
     "scripts/v2/deck.py",
     "scripts/v2/editorial.py",
     "scripts/v2/motion.py",
