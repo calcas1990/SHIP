@@ -99,8 +99,11 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
     sl_clean, _ = resolve_bw_overflow(sl, trim_table=False)
     master = select_bw_master(sl_clean)
 
-    # 全套纯白画布 #FFFFFF，零暗黑颗粒底、零卡片框、零背景色块
-    bg_hex = str(th["palette"]["bg"]).lstrip("#").upper()
+    # 除 section_divider（纯黑 #0A0A0A 章节过渡页）外，全套纯白画布 #FFFFFF，零卡片框、零背景色块
+    surface = "dark" if master == "section_divider" else "light"
+    bg_hex = str(
+        th["palette"].get("sectionDividerBg", "#0A0A0A") if master == "section_divider" else th["palette"]["bg"]
+    ).lstrip("#").upper()
 
     cw = float(th["canvasIn"]["width"])        # 13.3333
     ch = float(th["canvasIn"]["height"])       # 7.5
@@ -239,9 +242,40 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
             "tableLayout": t_layout,
         })
 
-    _add_running_header()
+    if master == "section_divider":
+        # 黑底白字纯标题章节过渡页：纯黑 #0A0A0A、90%+ 大留白、无顶栏眉标/无页脚/无正文/无表格
+        # 严格右半黄金位锚定（无论是否传入 brandLogoPath，都绝不居中）
+        sd_title_pt = float(fs.get("sectionDividerTitle", 27.0))
+        sd_sub_pt = float(fs.get("sectionDividerSub", 25.0))
+        sd_solo_pt = float(fs.get("sectionDividerSolo", 28.0))
+        sub_en = str(sl_clean.get("titleEn") or sl_clean.get("subtitleEn") or subtitle_txt).strip()
+        if has_logo:
+            # 样张左侧可选品牌微标槽位（未传入时不画任何占位框，左侧保持纯黑大留白）
+            prims.append(_image_slot(
+                "brand_logo", {"path": brand_logo_path, "mode": "contain"},
+                1.95, 3.20, 1.60, 1.10, mode="contain",
+            ))
+        tx, ty, tw, th_box, t_align = 7.25, 3.45, 4.25, 0.65, "left"
 
-    if master == "text_cover":
+        if sub_en:
+            runs = [
+                {"text": title_txt, "sizePt": sd_title_pt, "colorKey": "sectionDividerTitle", "bold": True, "trackingSpc": 10},
+                {"text": f" {sub_en}", "sizePt": sd_sub_pt, "colorKey": "sectionDividerSub", "bold": False, "trackingSpc": 0},
+            ]
+            tb = _textbox(
+                "section_divider_title", tx, ty, tw, th_box, f"{title_txt} {sub_en}",
+                sd_title_pt, "sectionDividerTitle", bold=True, align=t_align, is_title=True, line_spacing=1.15, tracking_spc=10,
+            )
+            tb["runs"] = runs
+            prims.append(tb)
+        else:
+            prims.append(_textbox(
+                "section_divider_title", tx, ty, tw, th_box, title_txt,
+                sd_solo_pt, "sectionDividerTitle", bold=True, align=t_align, is_title=True, line_spacing=1.15, tracking_spc=20,
+            ))
+
+    elif master == "text_cover":
+        _add_running_header()
         # 纯白极简高奢封面：纯白画布 + 顶部 4 点极细眉标 + 居中偏左 46pt 纯黑主标 + 极简副标 + 底部 3 栏微脚标
         title_w = 7.40
         top_y = 2.40
@@ -260,6 +294,7 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
         _add_footer()
 
     elif master == "kpi_metrics":
+        _add_running_header()
         # 1:1 复刻标准样张巨数三栏：统一顶底栏 + 上部左右分栏标题区 + 中部 3 列 68pt 巨数 + 11.5pt 加粗黑短标签 + 10pt 浅灰短解读
         hdr_bottom = _add_split_header(title_pt, lead_override=subtitle_txt or "\n".join(bullets[:2]) if not sl_clean.get("kpis") else subtitle_txt)
         kpis = list(sl_clean.get("kpis") or [])
@@ -298,6 +333,7 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
         _add_footer()
 
     elif master == "single_hero" and imgs:
+        _add_running_header()
         # 纯白大图图文页：统一顶底栏 + 左侧大主标与极简短要点 + 右侧大面积无框高质感产品图
         left_w = 5.15
         img_x = 6.50
@@ -328,6 +364,7 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
         _add_footer()
 
     elif master in ("dual_compare", "series_selection") and imgs:
+        _add_running_header()
         # 纯白多图画廊页：统一顶底栏 + 左大标右短句 + 中间 2–4 张无框大图水平陈列 + 图下极简两行微标
         hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt or (bullets[0] if len(bullets) == 1 else ""))
         shown = imgs[:2] if master == "dual_compare" else imgs[:4]
@@ -358,6 +395,7 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
         _add_footer()
 
     elif master == "toc":
+        _add_running_header()
         # 纯白目录页：统一顶底栏 + 左上大标 + 右侧细底线目录表
         hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt)
         toc_items = list(sl_clean.get("tocItems") or bullets)
@@ -394,6 +432,7 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
         _add_footer()
 
     elif master == "timeline":
+        _add_running_header()
         # 纯白水平时间轴页：统一顶底栏 + 左大标右短句 + 极细水平线与实心黑圆点阶段轴
         hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt)
         milestones = list(sl_clean.get("milestones") or bullets)[:5]
@@ -442,6 +481,7 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
         _add_footer()
 
     elif master in ("channel_economics", "cooperation_proposal"):
+        _add_running_header()
         # 纯白极简规格表页：统一顶底栏 + 左大标右 1–2 行短事实 + 0.42 in 紧凑成组留白 + 强层级瑞士规格表
         hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt or (bullets[0] if bullets else ""))
         y_cur = round(hdr_bottom + 0.42, 4)
@@ -460,6 +500,7 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
         _add_footer()
 
     else:  # decision_page / process（纯白决策/编号要点页：呼应巨数三栏气质的 48pt 纯黑大编号 01/02/03）
+        _add_running_header()
         hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt)
         items = bullets[:5]
         if items and not table_obj:
@@ -501,7 +542,7 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total
     return {
         "slideNo": sl_clean.get("slideNo", 1),
         "layoutType": master,
-        "surface": "light",
+        "surface": surface,
         "bgHex": bg_hex,
         "rendererBranch": f"bw_minimal_{master}",
         "primitiveCount": len(prims),
@@ -628,12 +669,28 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
                 bold = bool(prim.get("bold", False))
                 spc = int(prim.get("trackingSpc", 0) or 0)
                 ls_pct = int(round(float(prim.get("lineSpacing", 1.55)) * 100000))
-                paras = []
-                for line in str(prim.get("text") or "").splitlines() or [" "]:
-                    paras.append(
-                        f'<a:p><a:pPr algn="{algn}"><a:lnSpc><a:spcPct val="{ls_pct}"/></a:lnSpc></a:pPr>'
-                        f'<a:r>{_rpr(sz_pt, c_hex, bold, spc)}<a:t>{escape(line)}</a:t></a:r></a:p>'
-                    )
+                runs_spec = prim.get("runs")
+                if isinstance(runs_spec, list) and runs_spec:
+                    run_xml = []
+                    for r_item in runs_spec:
+                        r_txt = str(r_item.get("text") or "")
+                        if not r_txt:
+                            continue
+                        r_hex = _hex(str(r_item.get("colorKey") or prim.get("colorKey", "body")), c_hex)
+                        r_sz = float(r_item.get("sizePt", sz_pt))
+                        r_bold = bool(r_item.get("bold", bold))
+                        r_spc = int(r_item.get("trackingSpc", spc) or 0)
+                        run_xml.append(f'<a:r>{_rpr(r_sz, r_hex, r_bold, r_spc)}<a:t>{escape(r_txt)}</a:t></a:r>')
+                    paras = [
+                        f'<a:p><a:pPr algn="{algn}"><a:lnSpc><a:spcPct val="{ls_pct}"/></a:lnSpc></a:pPr>{"".join(run_xml)}</a:p>'
+                    ]
+                else:
+                    paras = []
+                    for line in str(prim.get("text") or "").splitlines() or [" "]:
+                        paras.append(
+                            f'<a:p><a:pPr algn="{algn}"><a:lnSpc><a:spcPct val="{ls_pct}"/></a:lnSpc></a:pPr>'
+                            f'<a:r>{_rpr(sz_pt, c_hex, bold, spc)}<a:t>{escape(line)}</a:t></a:r></a:p>'
+                        )
                 shapes_xml.append(
                     f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="{escape(str(prim.get("role", "Text")))}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
                     f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>'

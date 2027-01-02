@@ -560,11 +560,15 @@ def palette(name):
         headerRule=c.get("headerRule",c["rule"]),
         footerRule=c.get("footerRule","#BFBFBF"),
         accent=c["accent"],
+        sectionDividerBg=c.get("sectionDividerBg","#0A0A0A"),
+        sectionDividerTitle=c.get("sectionDividerTitle","#FFFFFF"),
+        sectionDividerSub=c.get("sectionDividerSub","#D0D0D0"),
     )
 
 
 BW_MASTERS = (
     "text_cover",
+    "section_divider",
     "kpi_metrics",
     "toc",
     "single_hero",
@@ -819,6 +823,9 @@ def bw_minimal_theme():
             "headerRule": pal["headerRule"],          # #111111 1.25pt 表头纯黑锚线
             "footerRule": pal["footerRule"],          # #BFBFBF 0.75pt 表底收口线
             "accent": pal["accent"],                  # #222222
+            "sectionDividerBg": pal["sectionDividerBg"],        # #0A0A0A 章节过渡纯黑底
+            "sectionDividerTitle": pal["sectionDividerTitle"],  # #FFFFFF 章节主标纯白
+            "sectionDividerSub": pal["sectionDividerSub"],      # #D0D0D0 章节英文副标浅灰白
         },
         "fonts": {
             "zh": ["PingFang SC", "Hiragino Sans GB", "STHeiti"],
@@ -841,6 +848,9 @@ def bw_minimal_theme():
             "tableHeader": 8.8,    # 8.5–9 pt 表头纯黑加粗
             "table": 9.0,          # 9.0 pt 表体（溢出阶梯降至 8.5 / 8.2 pt）
             "footer": 8.5,         # 8.5 pt 底部 3 栏微脚标
+            "sectionDividerTitle": 27.0,  # 26–28 pt 黑底纯白章节主标
+            "sectionDividerSub": 25.0,    # 24–26 pt 黑底浅灰白英文副标
+            "sectionDividerSolo": 28.0,   # 28 pt 纯中文单行极简大标题
         },
         "imageHeroRatioRange": [0.48, 0.56],
         "forbid": [
@@ -866,6 +876,8 @@ def select_bw_master(slide: dict) -> str:
         return lt
     if lt in ("cover", "text_cover", "title"):
         return "text_cover"
+    if lt in ("section", "divider", "section_divider", "chapter", "chapter_divider", "chapter_title", "transition"):
+        return "section_divider"
     if lt in ("kpi", "kpi_metrics", "metrics") or slide.get("kpis"):
         return "kpi_metrics"
     if lt in ("toc", "contents", "table_of_contents"):

@@ -74,6 +74,7 @@ def inspect_v3_pptx_file(
         estimate_textbox_height_in,
         estimate_wrapped_lines,
         is_pure_numeric_cell,
+        select_bw_master,
     )
 
     errors: list[str] = []
@@ -107,13 +108,30 @@ def inspect_v3_pptx_file(
         if not slide_files:
             errors.append("[V3_PPTX_NO_SLIDES] PPTX 无任何幻灯片")
 
+        plan_slides_list = list((plan or {}).get("slides") or [])
         for s_idx, s_name in enumerate(slide_files, 1):
             s_root = ET.fromstring(zf.read(s_name))
             if s_root.get("show") in ("0", "false"):
                 errors.append(f"[V3_PPTX_HIDDEN_SLIDE] 第 {s_idx} 页为隐藏页，禁止外发隐藏页")
+
+            # 判定是否为专门的 section_divider（黑底白字纯标题章节过渡页）
+            plan_sl = plan_slides_list[s_idx - 1] if s_idx - 1 < len(plan_slides_list) else None
+            is_section_divider = bool(
+                (isinstance(plan_sl, dict) and select_bw_master(plan_sl) == "section_divider")
+                or any(
+                    (nv.get("name", "") or "").strip() == "section_divider_title"
+                    for nv in s_root.findall(".//p:sp/p:nvSpPr/p:cNvPr", NS)
+                )
+            )
+
             bg_clr = s_root.find(".//p:bg//a:srgbClr", NS)
-            if bg_clr is None or (bg_clr.get("val") or "").upper() not in ("FFFFFF", "0A0A0A", "0B0B0B", "111111", "101010"):
-                errors.append(f"[V3_PPTX_THEME_BG] 第 {s_idx} 页背景色非黑白极简主题（#FFFFFF/#0A0A0A）")
+            bg_val = (bg_clr.get("val") or "").upper() if bg_clr is not None else ""
+            if is_section_divider:
+                if bg_val != "0A0A0A":
+                    errors.append(f"[V3_PPTX_SECTION_DIVIDER_BG] 第 {s_idx} 页 section_divider 须使用纯黑背景 #0A0A0A，当前：#{bg_val or 'NONE'}")
+            else:
+                if bg_val != "FFFFFF":
+                    errors.append(f"[V3_PPTX_THEME_BG] 第 {s_idx} 页内容页须保持纯白背景 #FFFFFF，当前：#{bg_val or 'NONE'}")
 
             # 禁止阴影/渐变装饰
             for forbid_tag in ("a:outerShdw", "a:gradFill", "a:glow", "a:bevelT"):
@@ -215,6 +233,23 @@ def inspect_v3_pptx_file(
                             "y2_est": est_y2_in,
                             "text": txt[:40],
                         })
+
+            if is_section_divider:
+                # 章节过渡页仅允许纯标题（禁止顶栏眉标、页脚、正文列表与表格），文字须为 #FFFFFF / #D0D0D0
+                if s_root.find(".//a:tbl", NS) is not None:
+                    errors.append(f"[V3_PPTX_SECTION_DIVIDER_EXTRA] 第 {s_idx} 页 section_divider 禁止包含表格")
+                if len(text_boxes) > 1:
+                    errors.append(f"[V3_PPTX_SECTION_DIVIDER_EXTRA] 第 {s_idx} 页 section_divider 仅允许标题（当前含 {len(text_boxes)} 个文本框）")
+                for sp in s_root.findall(".//p:sp", NS):
+                    nv = sp.find("p:nvSpPr/p:cNvPr", NS)
+                    sp_name = (nv.get("name", "") if nv is not None else "").strip()
+                    if sp_name.startswith("header_run_") or sp_name in ("page_num", "page_mid", "page_folio"):
+                        errors.append(f"[V3_PPTX_SECTION_DIVIDER_CHROME] 第 {s_idx} 页 section_divider 禁止渲染顶栏眉标或页脚：{sp_name}")
+                    for rpr_el in sp.findall(".//a:rPr", NS):
+                        clr_el = rpr_el.find("a:solidFill/a:srgbClr", NS)
+                        c_val = (clr_el.get("val") or "").upper() if clr_el is not None else ""
+                        if c_val not in ("FFFFFF", "D0D0D0"):
+                            errors.append(f"[V3_PPTX_SECTION_DIVIDER_FG] 第 {s_idx} 页 section_divider 文字颜色须为 #FFFFFF/#D0D0D0，当前：#{c_val or 'NONE'}")
 
             # 原生表格可编辑性、无彩色表头/斑马条、正文防压表头、表格防撞页脚/截底与整列纯数值对齐校验
             for gf in s_root.findall(".//p:graphicFrame", NS):
