@@ -23,6 +23,10 @@ AUDIENCE_ALIASES = {
 
 NON_SALE_EVENT_TYPES = frozenset({"sample", "gift", "cancelled", "repair", "exchange"})
 NON_RETAIL_MOVEMENT_TYPES = frozenset({"allocation", "transfer", "consignment_out", "stocking"})
+QUOTE_STATUS_VERIFIED = "verified_factory_quote"
+QUOTE_STATUS_ESTIMATED = "estimated_pending_verification"
+PENDING_VERIFICATION_LABEL = "待核实"
+LABOR_TIER_KEYS = ("productionCost", "exFactoryLabor", "retailLabor")
 
 # 受众允许披露字段白名单（对外重组，而非就地脱敏）
 AUDIENCE_ALLOWLIST = {
@@ -80,6 +84,117 @@ def normalize_audience(raw: str | None) -> str:
 
 def _q2(val: D) -> D:
     return val.quantize(D("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _extract_range(val, field_name: str) -> tuple[D, D, D, bool]:
+    """解析单值或 {low, mid, high} 区间估算，返回 (low, mid, high, is_range)。"""
+    if val is None:
+        return D(0), D(0), D(0), False
+    if isinstance(val, dict):
+        if any(k in val for k in ("low", "mid", "high")):
+            lo = number(val.get("low", val.get("mid", 0)))
+            hi = number(val.get("high", val.get("mid", lo)))
+            md = number(val["mid"]) if val.get("mid") is not None else (lo + hi) / D(2)
+            need(lo <= md <= hi, f"{field_name} 区间须满足 low <= mid <= high")
+            return lo, md, hi, True
+        # 支持特殊工艺附加费明细字典 {filigree: 30, enamel: 20}
+        tot_lo = tot_md = tot_hi = D(0)
+        is_rng = False
+        for k, sub in val.items():
+            slo, smd, shi, sr = _extract_range(sub, f"{field_name}.{k}")
+            tot_lo += slo
+            tot_md += smd
+            tot_hi += shi
+            is_rng = is_rng or sr
+        return tot_lo, tot_md, tot_hi, is_rng
+    if isinstance(val, list):
+        tot_lo = tot_md = tot_hi = D(0)
+        is_rng = False
+        for idx, item in enumerate(val):
+            raw_amt = item.get("amount", item.get("fee", 0)) if isinstance(item, dict) else item
+            slo, smd, shi, sr = _extract_range(raw_amt, f"{field_name}[{idx}]")
+            tot_lo += slo
+            tot_md += smd
+            tot_hi += shi
+            is_rng = is_rng or sr
+        return tot_lo, tot_md, tot_hi, is_rng
+    v = number(val)
+    return v, v, v, False
+
+
+def _calc_labor_tier(tier_spec: dict | None, weight_g: D, tier_name: str) -> dict:
+    """按公式联动计算单一层级的工费：按克(perGram)*克重 + 按件(perPiece) + 特殊工艺附加费(specialCraftSurcharge)。"""
+    spec = tier_spec or {}
+    need(isinstance(spec, dict), f"{tier_name} 必须为对象")
+    pg_lo, pg_md, pg_hi, pg_r = _extract_range(spec.get("perGram", 0), f"{tier_name}.perGram")
+    pp_lo, pp_md, pp_hi, pp_r = _extract_range(spec.get("perPiece", 0), f"{tier_name}.perPiece")
+    sc_lo, sc_md, sc_hi, sc_r = _extract_range(spec.get("specialCraftSurcharge", 0), f"{tier_name}.specialCraftSurcharge")
+    tot_lo = weight_g * pg_lo + pp_lo + sc_lo
+    tot_md = weight_g * pg_md + pp_md + sc_md
+    tot_hi = weight_g * pg_hi + pp_hi + sc_hi
+    return {
+        "perGram": {"low": _q2(pg_lo), "mid": _q2(pg_md), "high": _q2(pg_hi)},
+        "perPiece": {"low": _q2(pp_lo), "mid": _q2(pp_md), "high": _q2(pp_hi)},
+        "specialCraftSurcharge": {"low": _q2(sc_lo), "mid": _q2(sc_md), "high": _q2(sc_hi)},
+        "total": {"low": _q2(tot_lo), "mid": _q2(tot_md), "high": _q2(tot_hi)},
+        "midTotal": _q2(tot_md),
+        "isRangeEstimate": pg_r or pp_r or sc_r,
+    }
+
+
+def evaluate_labor_structure(labor_spec: dict, weight_g: D) -> dict:
+    """三层工费口径（生产成本 / 出厂工费 / 零售工费）与按克/按件/特艺附加费严格分离计算。
+    - 优先复用真实有效工厂报价；无真实报价时记录水贝等产业带调研依据，并强制标注「待核实」。
+    - 严禁将终端零售工费混入工厂生产成本或出厂工费。
+    """
+    need(isinstance(labor_spec, dict), "laborSpec 必须为对象")
+    need(not labor_spec.get("mixRetailIntoFactory"), "严禁将终端零售工费混入工厂生产成本或出厂工费")
+    basis = str(labor_spec.get("factoryCostBasis") or "production_cost").strip()
+    need(basis != "retail_labor", "严禁以终端零售工费冒充工厂生产成本或出厂工费")
+
+    prod = _calc_labor_tier(labor_spec.get("productionCost"), weight_g, "productionCost")
+    ex_fac = _calc_labor_tier(labor_spec.get("exFactoryLabor"), weight_g, "exFactoryLabor")
+    retail = _calc_labor_tier(labor_spec.get("retailLabor"), weight_g, "retailLabor")
+
+    any_range = prod["isRangeEstimate"] or ex_fac["isRangeEstimate"] or retail["isRangeEstimate"]
+    raw_status = str(labor_spec.get("quoteStatus") or "").strip()
+    has_real_quote = bool(labor_spec.get("factoryQuoteRef") or labor_spec.get("realFactoryQuote"))
+    if raw_status == QUOTE_STATUS_VERIFIED and has_real_quote and not any_range:
+        quote_status = QUOTE_STATUS_VERIFIED
+        pending = False
+        label = "已核实工厂报价"
+    else:
+        # 缺乏真实报价或使用区间估算时，强制标「待核实」，绝不冒充实盘报价
+        quote_status = QUOTE_STATUS_ESTIMATED
+        pending = True
+        label = PENDING_VERIFICATION_LABEL
+
+    research = labor_spec.get("marketResearch") or {}
+    research_record = {
+        "market": str(research.get("market") or ("深圳水贝等珠宝产业带（待调研补充）" if pending else "项目真实工厂报价")),
+        "craftCategory": str(research.get("craftCategory") or ""),
+        "source": str(research.get("source") or labor_spec.get("factoryQuoteRef") or ""),
+        "researchedAt": str(research.get("researchedAt") or research.get("date") or ""),
+    }
+
+    factory_processing_margin = _q2(ex_fac["midTotal"] - prod["midTotal"])
+    channel_labor_markup = _q2(retail["midTotal"] - ex_fac["midTotal"])
+    return {
+        "weightG": weight_g.quantize(D("0.001"), rounding=ROUND_HALF_UP),
+        "quoteStatus": quote_status,
+        "pendingVerification": pending,
+        "verificationLabel": label,
+        "isFirmQuote": not pending,
+        "marketResearch": research_record,
+        "tiers": {
+            "productionCost": prod,
+            "exFactoryLabor": ex_fac,
+            "retailLabor": retail,
+        },
+        "factoryProcessingMarginMid": factory_processing_margin,
+        "channelLaborMarkupMid": channel_labor_markup,
+        "tierSeparationEnforced": True,
+    }
 
 
 def _eval_marginal_tiers(billable_units: int, tiers: list[dict]) -> D:
@@ -350,26 +465,40 @@ def compute_piece_settlement(spec: dict) -> dict:
 
 
 def reverse_price_quote(spec: dict) -> dict:
-    """反推报价上下限：
+    """反推报价上下限（强顺序：先按真实出厂口径核定工厂扣费前真实利润与留存，再反推我方合理收费区间与上限）：
+    - 严禁根据我方预期收益倒推或虚构工厂利润；工厂无承受空间时直接标明不可行及调整建议。
     - 最低可接受单价 = max(0, 我方总投入 + 目标贡献 - 可确认的其他收入) / 预计计费件数
-    - 工厂可承受单价上限 = (厂方扣费前项目贡献 - 厂方要求保留的贡献) / 预计计费件数
+    - 工厂可承受单价上限 = (厂方扣费前真实项目贡献 - 厂方要求保留的贡献) / 预计计费件数
     - 计费件数为 0 -> NOT_TRIGGERED（未触发收费）
+    - 工厂扣费前真实利润 <= 工厂最低留存 -> FACTORY_INFEASIBLE（工厂无承受空间，绝不伪造利润）
     - 下限 > 上限 -> NO_INTERSECTION（不相交，给出调整方向并指明承担方）
     """
+    need(
+        not spec.get("deriveFactoryProfitFromOurTarget") and not spec.get("fabricateFactoryProfit"),
+        "严禁根据我方预期收益倒推或虚构工厂利润，必须先按真实出厂口径计算工厂实际利润",
+    )
     expected_net_units = count(spec.get("expectedNetUnits", 0), 0)
     free_units, start_from = _resolve_free_units(spec)
     billable = max(0, expected_net_units - free_units)
+    quote_status = str(spec.get("quoteStatus") or QUOTE_STATUS_VERIFIED)
+    pending_ver = quote_status != QUOTE_STATUS_VERIFIED
+    ver_label = PENDING_VERIFICATION_LABEL if pending_ver else "已核实工厂报价"
+
     if billable == 0:
         return {
             "status": "NOT_TRIGGERED",
             "message": "预计净销量未超过免收门槛，未触发按件收费",
+            "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
             "expectedNetUnits": expected_net_units,
             "freeUnits": free_units,
             "startFromUnit": start_from,
             "expectedBillableUnits": 0,
             "minAcceptableUnitFee": None,
             "factoryMaxUnitFee": None,
+            "allowableFeeRange": None,
             "feasible": False,
+            "quoteStatus": quote_status,
+            "verificationLabel": ver_label,
         }
 
     our_total_cost = number(spec.get("ourTotalCost", 0))
@@ -379,20 +508,59 @@ def reverse_price_quote(spec: dict) -> dict:
     factory_min_retained = number(spec.get("factoryMinRetainedContribution", 0))
 
     min_fee = max(D(0), our_total_cost + target_contrib - confirmed_other_rev) / D(billable)
-    max_fee = (factory_pre_fee_contrib - factory_min_retained) / D(billable)
+    factory_distributable = factory_pre_fee_contrib - factory_min_retained
+    if factory_distributable <= D(0):
+        return {
+            "status": "FACTORY_INFEASIBLE",
+            "feasible": False,
+            "factoryHasRoom": False,
+            "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
+            "expectedNetUnits": expected_net_units,
+            "freeUnits": free_units,
+            "startFromUnit": start_from,
+            "expectedBillableUnits": billable,
+            "factoryPreFeeContribution": _q2(factory_pre_fee_contrib),
+            "factoryMinRetainedContribution": _q2(factory_min_retained),
+            "factoryDistributableProfit": _q2(factory_distributable),
+            "minAcceptableUnitFee": _q2(min_fee),
+            "factoryMaxUnitFee": D("0.00"),
+            "allowableFeeRange": None,
+            "quoteStatus": quote_status,
+            "verificationLabel": ver_label,
+            "message": (
+                f"工厂扣费前真实利润 {_q2(factory_pre_fee_contrib)} 未高于合理留存 {_q2(factory_min_retained)}，"
+                "工厂无承受空间（不可行，严禁虚构工厂利润）"
+            ),
+            "adjustments": [
+                {"lever": "reduce_factory_cost_or_mold", "description": "优化工艺损耗、降低单件生产成本或压缩打版开模投入", "bearingParty": "factory"},
+                {"lever": "adjust_ex_factory_quote", "description": "与渠道重谈合理出厂工费或供货结算价", "bearingParty": "factory_and_channel"},
+                {"lever": "increase_order_volume", "description": "提升首批/累计有效销量以摊薄打版开模成本", "bearingParty": "channel"},
+                {"lever": "trim_our_scope", "description": "缩减我方前期投入或改为渠道独立采购服务包", "bearingParty": "our_side_or_channel"},
+            ],
+        }
+
+    max_fee = factory_distributable / D(billable)
 
     if min_fee <= max_fee:
         suggested = _q2((min_fee + max_fee) / D(2))
         return {
             "status": "FEASIBLE",
             "feasible": True,
+            "factoryHasRoom": True,
+            "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
             "expectedNetUnits": expected_net_units,
             "freeUnits": free_units,
             "startFromUnit": start_from,
             "expectedBillableUnits": billable,
+            "factoryPreFeeContribution": _q2(factory_pre_fee_contrib),
+            "factoryMinRetainedContribution": _q2(factory_min_retained),
+            "factoryDistributableProfit": _q2(factory_distributable),
             "minAcceptableUnitFee": _q2(min_fee),
             "factoryMaxUnitFee": _q2(max_fee),
             "suggestedUnitFee": suggested,
+            "allowableFeeRange": {"min": _q2(min_fee), "max": _q2(max_fee), "suggested": suggested},
+            "quoteStatus": quote_status,
+            "verificationLabel": ver_label,
             "adjustments": [],
         }
 
@@ -400,13 +568,21 @@ def reverse_price_quote(spec: dict) -> dict:
     return {
         "status": "NO_INTERSECTION",
         "feasible": False,
+        "factoryHasRoom": True,
+        "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
         "expectedNetUnits": expected_net_units,
         "freeUnits": free_units,
         "startFromUnit": start_from,
         "expectedBillableUnits": billable,
+        "factoryPreFeeContribution": _q2(factory_pre_fee_contrib),
+        "factoryMinRetainedContribution": _q2(factory_min_retained),
+        "factoryDistributableProfit": _q2(factory_distributable),
         "minAcceptableUnitFee": _q2(min_fee),
         "factoryMaxUnitFee": _q2(max_fee),
+        "allowableFeeRange": None,
         "gapPerUnit": gap_per_unit,
+        "quoteStatus": quote_status,
+        "verificationLabel": ver_label,
         "message": f"双方单价区间不相交（我方下限 {_q2(min_fee)} > 工厂上限 {_q2(max_fee)}，单件缺口 {gap_per_unit}）",
         "adjustments": [
             {"lever": "lower_free_threshold", "description": "下调免收门槛 N 以扩大计费件数", "bearingParty": "factory"},
@@ -542,14 +718,43 @@ def compute_three_party_economics(spec: dict) -> dict:
         "excludesFactoryGoldAndRetailGmv": True,
     }
 
-    # 2. 工厂（打版生产方）
+    # 2. 工厂（打版生产方）——强约束：必须先按真实出厂口径算工厂实际利润与打版回收，再反推我方收费
     fac_in = spec.get("factorySide") or {}
     factory_summary = None
+    quote_status = QUOTE_STATUS_VERIFIED
+    pending_verification = False
     if fac_in:
-        supply_price = number(fac_in.get("supplyNetPrice", 0))
+        need(
+            not fac_in.get("deriveFactoryProfitFromOurTarget") and not fac_in.get("fabricateFactoryProfit"),
+            "严禁根据我方预期收益倒推或虚构工厂利润",
+        )
+        labor_eval = None
+        if isinstance(fac_in.get("laborSpec"), dict):
+            w_g = number(fac_in.get("weightG", 0))
+            labor_eval = evaluate_labor_structure(fac_in["laborSpec"], w_g)
+            if labor_eval["pendingVerification"]:
+                quote_status = QUOTE_STATUS_ESTIMATED
+                pending_verification = True
+
         mat_cost = number(fac_in.get("materialCost", 0))
-        prod_cost = number(fac_in.get("productionCost", 0))
+        if fac_in.get("productionCost") is not None:
+            prod_cost = number(fac_in.get("productionCost", 0))
+        elif labor_eval is not None:
+            prod_cost = labor_eval["tiers"]["productionCost"]["midTotal"]
+        else:
+            prod_cost = D(0)
+        if fac_in.get("supplyNetPrice") is not None:
+            supply_price = number(fac_in.get("supplyNetPrice", 0))
+        elif labor_eval is not None:
+            # 出厂结算净价 = 原料结算 + 出厂工费（严禁混入终端零售工费）
+            mat_settle = number(fac_in.get("materialSettlement", mat_cost))
+            supply_price = mat_settle + labor_eval["tiers"]["exFactoryLabor"]["midTotal"]
+        else:
+            supply_price = D(0)
+
         loss_cost = number(fac_in.get("lossCost", 0))
+        inspection_cost = number(fac_in.get("inspectionCost", 0))
+        packaging_cost = number(fac_in.get("packagingCost", 0))
         aftersales_cost = number(fac_in.get("aftersalesCost", 0))
         other_unit_cost = number(fac_in.get("otherUnitCost", 0))
         mold_cost = number(fac_in.get("moldAndSamplingCost", 0))
@@ -557,12 +762,17 @@ def compute_three_party_economics(spec: dict) -> dict:
         need(mold_mode in ("one_time", "amortized"), "模具列支方式须为 one_time 或 amortized")
         shipped_qty = count(fac_in.get("shippedUnits", cum_net_units), 0)
         unit_fee = number(terms.get("unitRate", 0)) if terms.get("unitRate") is not None else D(0)
-        unit_cost_total = mat_cost + prod_cost + loss_cost + aftersales_cost + other_unit_cost
+        unit_cost_total = mat_cost + prod_cost + loss_cost + inspection_cost + packaging_cost + aftersales_cost + other_unit_cost
         free_unit_contrib = supply_price - unit_cost_total
         post_unit_contrib = free_unit_contrib - unit_fee
         upfront_batch_qty = count(fac_in.get("upfrontBatchUnits", shipped_qty), 0)
         peak_capital = mold_cost + unit_cost_total * D(upfront_batch_qty)
-        # 工厂回收件数（先吃免收期高单件贡献，不足再吃起收后单件贡献）
+        # 工厂打版/开模扣费前回收件数与扣费后回收件数
+        pre_fee_payback = None
+        if mold_cost <= 0:
+            pre_fee_payback = 0
+        elif free_unit_contrib > 0:
+            pre_fee_payback = int((mold_cost / free_unit_contrib).to_integral_value(rounding=ROUND_CEILING))
         fac_payback = None
         if mold_cost <= 0:
             fac_payback = 0
@@ -573,6 +783,16 @@ def compute_three_party_economics(spec: dict) -> dict:
             elif post_unit_contrib > 0:
                 rem = mold_cost - free_cap_contrib
                 fac_payback = free_units + int((rem / post_unit_contrib).to_integral_value(rounding=ROUND_CEILING))
+
+        monthly_units_raw = fac_in.get("monthlySalesUnits") or fac_in.get("expectedMonthlyUnits")
+        payback_months = None
+        payback_days = None
+        if monthly_units_raw is not None and fac_payback is not None:
+            m_units = positive(monthly_units_raw)
+            payback_months = _q2(D(fac_payback) / m_units)
+            payback_days = int((D(fac_payback) * D(30) / m_units).to_integral_value(rounding=ROUND_CEILING))
+
+        total_pre_fee_contrib = free_unit_contrib * D(shipped_qty) - mold_cost
         factory_summary = {
             "supplyNetPrice": _q2(supply_price),
             "unitProductionTotalCost": _q2(unit_cost_total),
@@ -583,9 +803,15 @@ def compute_three_party_economics(spec: dict) -> dict:
             "shippedUnits": shipped_qty,
             "retailSettledUnits": cum_net_units,
             "peakUpfrontCapital": _q2(peak_capital),
+            "preFeePaybackUnits": pre_fee_payback,
             "paybackUnits": fac_payback,
-            "totalPreFeeContribution": _q2(free_unit_contrib * D(shipped_qty) - mold_cost),
-            "totalNetContribution": _q2(free_unit_contrib * D(shipped_qty) - mold_cost - factory_accrued),
+            "paybackMonths": payback_months,
+            "paybackDays": payback_days,
+            "totalPreFeeContribution": _q2(total_pre_fee_contrib),
+            "totalNetContribution": _q2(total_pre_fee_contrib - factory_accrued),
+            "laborBreakdown": labor_eval,
+            "quoteStatus": quote_status,
+            "verificationLabel": PENDING_VERIFICATION_LABEL if pending_verification else "已核实工厂报价",
         }
 
     # 3. 品牌或渠道（销售方）
@@ -617,8 +843,33 @@ def compute_three_party_economics(spec: dict) -> dict:
             "factoryConsignmentCapital": _q2(inv_capital if bearing == "consignment" else D(0)),
         }
 
-    quote = reverse_price_quote(spec["reverseQuote"]) if "reverseQuote" in spec else None
+    # 4. 反推我方合理收费区间与上限（严格在步骤 2 算完工厂真实利润与打版回收后执行）
+    quote = None
+    if "reverseQuote" in spec:
+        rq_in = dict(spec["reverseQuote"])
+        if factory_summary is not None and "factoryPreFeeContribution" not in rq_in:
+            rq_in["factoryPreFeeContribution"] = factory_summary["totalPreFeeContribution"]
+        if "quoteStatus" not in rq_in:
+            rq_in["quoteStatus"] = quote_status
+        quote = reverse_price_quote(rq_in)
+    elif factory_summary is not None and fac_in.get("minRetainedContribution") is not None:
+        rq_auto = {
+            "expectedNetUnits": factory_summary["shippedUnits"],
+            "freeUnits": free_units,
+            "ourTotalCost": our_summary["totalCost"],
+            "targetContribution": our_in.get("targetContribution", 0),
+            "confirmedOtherRevenue": confirmed_channel_rev + other_confirmed_rev,
+            "factoryPreFeeContribution": factory_summary["totalPreFeeContribution"],
+            "factoryMinRetainedContribution": fac_in["minRetainedContribution"],
+            "quoteStatus": quote_status,
+        }
+        quote = reverse_price_quote(rq_auto)
+
     return {
+        "calculationOrder": ["factory_real_profit_and_payback", "our_fee_ceiling_and_range"],
+        "quoteStatus": quote_status,
+        "pendingVerification": pending_verification,
+        "verificationLabel": PENDING_VERIFICATION_LABEL if pending_verification else "已核实工厂报价",
         "settlement": settlement,
         "ourSide": our_summary,
         "factorySide": factory_summary,
@@ -669,11 +920,23 @@ def evaluate_sku_unit_economics(spec: dict) -> dict:
             loss_factor = D(1) + loss_rate
             loss_rule = "lossAddonRate"
 
-        labor_per_g = number(s.get("laborFeePerG", 0))
+        labor_eval = None
+        if isinstance(s.get("laborSpec"), dict):
+            # 按三层口径严格分离：BOM 仅取生产成本或出厂工费，严禁混入终端零售工费
+            basis_key = str(s["laborSpec"].get("bomLaborTier") or "exFactoryLabor")
+            need(basis_key in ("productionCost", "exFactoryLabor"), "BOM 工费仅允许取 productionCost 或 exFactoryLabor，严禁混入 retailLabor")
+            tier_in = (s["laborSpec"].get(basis_key) or {})
+            _, labor_per_g, _, _ = _extract_range(tier_in.get("perGram", 0), f"{sku_code}.{basis_key}.perGram")
+            _, pp_mid, _, _ = _extract_range(tier_in.get("perPiece", 0), f"{sku_code}.{basis_key}.perPiece")
+            _, sc_mid, _, _ = _extract_range(tier_in.get("specialCraftSurcharge", 0), f"{sku_code}.{basis_key}.specialCraftSurcharge")
+            fixed_labor_from_spec = pp_mid + sc_mid
+        else:
+            labor_per_g = number(s.get("laborFeePerG", 0))
+            fixed_labor_from_spec = number(s.get("fixedLaborCost", 0))
         effective_per_g = mat_price * loss_factor + labor_per_g
-        other_cost = sum(
+        other_cost = fixed_labor_from_spec + sum(
             number(s.get(k, 0))
-            for k in ("stoneOrEnamelCost", "fixedLaborCost", "assemblyCost", "inspectionCost", "packagingCost", "freightCost", "aftersalesCost")
+            for k in ("stoneOrEnamelCost", "assemblyCost", "inspectionCost", "packagingCost", "freightCost", "aftersalesCost")
         )
         allowable_cost = net_price * (D(1) - target_gm)
         allowable_gold_g = (allowable_cost - other_cost) / effective_per_g if effective_per_g > 0 else D(0)
@@ -699,6 +962,11 @@ def evaluate_sku_unit_economics(spec: dict) -> dict:
             eng_weight_g = w_sum
 
         actual_weight_g = number(s["weightG"]) if s.get("weightG") is not None else (eng_weight_g if eng_weight_g is not None else D(0))
+        if isinstance(s.get("laborSpec"), dict):
+            labor_eval = evaluate_labor_structure(s["laborSpec"], actual_weight_g)
+        sku_quote_status = labor_eval["quoteStatus"] if labor_eval else str(s.get("quoteStatus") or QUOTE_STATUS_VERIFIED)
+        sku_pending_ver = sku_quote_status != QUOTE_STATUS_VERIFIED
+        sku_ver_label = PENDING_VERIFICATION_LABEL if sku_pending_ver else "已核实工厂报价"
         unit_cost_base = actual_weight_g * effective_per_g + other_cost
         unit_cost_up = actual_weight_g * (mat_price * (D(1) + stress_pct) * loss_factor + labor_per_g) + other_cost
         unit_cost_dn = actual_weight_g * (mat_price * (D(1) - stress_pct) * loss_factor + labor_per_g) + other_cost
@@ -751,6 +1019,10 @@ def evaluate_sku_unit_economics(spec: dict) -> dict:
                 "up": {"unitCost": _q2(unit_cost_up), "grossMarginPct": _q2(gm_up * D(100))},
             },
             "purchaseBudget": purchase_budget,
+            "laborBreakdown": labor_eval,
+            "quoteStatus": sku_quote_status,
+            "pendingVerification": sku_pending_ver,
+            "verificationLabel": sku_ver_label,
             # 保留多来源证据层互不覆盖
             "evidenceLayers": s.get("evidenceLayers") or {},
         })
@@ -759,6 +1031,7 @@ def evaluate_sku_unit_economics(spec: dict) -> dict:
     w_gm_base = ((tot_rev - tot_cost) / tot_rev * D(100)) if tot_rev > 0 else None
     w_gm_up = ((tot_rev_up - tot_cost_up) / tot_rev_up * D(100)) if tot_rev_up > 0 else None
     w_gm_dn = ((tot_rev_dn - tot_cost_dn) / tot_rev_dn * D(100)) if tot_rev_dn > 0 else None
+    any_pending = any(r["pendingVerification"] for r in rows)
     return {
         "skus": rows,
         "portfolio": {
@@ -769,6 +1042,9 @@ def evaluate_sku_unit_economics(spec: dict) -> dict:
             "weightedGrossMarginDownPct": _q2(w_gm_dn) if w_gm_dn is not None else None,
             "weightedGrossMarginUpPct": _q2(w_gm_up) if w_gm_up is not None else None,
             "aggregationMethod": "weighted_total_profit_over_total_net_revenue",
+            "hasPendingVerificationQuotes": any_pending,
+            "quoteStatus": QUOTE_STATUS_ESTIMATED if any_pending else QUOTE_STATUS_VERIFIED,
+            "verificationLabel": PENDING_VERIFICATION_LABEL if any_pending else "已核实工厂报价",
         },
         "sourceHash": digest(spec),
     }

@@ -27,7 +27,20 @@ def finance(x):
     need(exposed>=0 and rates[0]<rates[1]<rates[2] and (not locked or x.get("contract") and stamp(x["validTo"])>now()),"STR-14 锁量或三档")
     qty=count(x["quantity"],1)
     moq=count(x["moq"],1)
-    fee=sum(number(x[k]) for k in ("labor","pack","stones","loss","other"))
+    labor_eval=None
+    quote_status="verified_factory_quote"
+    ver_label="已核实工厂报价"
+    if isinstance(x.get("laborSpec"),dict):
+        from .cooperation import evaluate_labor_structure
+        labor_eval=evaluate_labor_structure(x["laborSpec"],positive(x["settlementGrams"]))
+        tier_key=str(x["laborSpec"].get("bomLaborTier") or "exFactoryLabor")
+        need(tier_key in ("productionCost","exFactoryLabor"),"STR-13 严禁将终端零售工费混入供方成本")
+        labor_fee=labor_eval["tiers"][tier_key]["midTotal"]
+        quote_status=labor_eval["quoteStatus"]
+        ver_label=labor_eval["verificationLabel"]
+    else:
+        labor_fee=number(x["labor"])
+    fee=labor_fee+sum(number(x[k]) for k in ("pack","stones","loss","other"))
     returns=number(x["returnRate"])
     rows=[]
     for rate in rates:
@@ -41,8 +54,11 @@ def finance(x):
         rows.append(dict(rate=rate,cost=cost,gross=(revenue-cost)/revenue,contribution=net,breakEven=breakeven,
                          cash=cash,profit=net*qty-fixed,eligible=net>=number(x["floor"]) and net>0 and
                          qty>=moq and qty>=breakeven and cash<=number(x["cash"])))
-    return dict(revenue=revenue,unlocked=exposed,scenarios=rows,worst=min(rows,key=lambda r:r["contribution"]),
-                orderable=all(s["eligible"] for s in rows))
+    out=dict(revenue=revenue,unlocked=exposed,scenarios=rows,worst=min(rows,key=lambda r:r["contribution"]),
+             orderable=all(s["eligible"] for s in rows),quoteStatus=quote_status,verificationLabel=ver_label)
+    if labor_eval is not None:
+        out["laborBreakdown"]=labor_eval
+    return out
 
 
 def normalize(s):

@@ -465,25 +465,82 @@ def _build_packaging_sheets(root: Path, data: dict) -> list[tuple[str, list[str]
 
 
 def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[list]]]:
-    """构建输入与公式分离的可编辑三方合作工作簿（参数 / 产品成本 / 渠道批次 / 合作结算 / 投入回收）。"""
+    """构建输入与公式严格分离的可编辑三方合作工作簿（参数 / 工费三层口径 / 产品成本 / 渠道批次 / 合作结算 / 投入回收）。
+    全链 100% 活公式联动（禁止静态写死），先算工厂实际利润与打版回收周期，再反推我方合理收费上限，并显式标注「待核实」。
+    """
     from .cooperation import compute_three_party_economics, evaluate_sku_unit_economics
 
     coop_in = data.get("cooperation") or data
-    econ = compute_three_party_economics(coop_in) if ("settlement" in coop_in or "ourSide" in coop_in) else {}
+    econ = compute_three_party_economics(coop_in) if ("settlement" in coop_in or "ourSide" in coop_in or "factorySide" in coop_in) else {}
     unit_res = evaluate_sku_unit_economics(coop_in["unitEconomics"]) if "unitEconomics" in coop_in else {}
     settlement = econ.get("settlement") or {}
     our = econ.get("ourSide") or {}
+    fac = econ.get("factorySide") or {}
+    rq = econ.get("reverseQuote") or {}
     terms = (coop_in.get("settlement") or {}).get("terms") or coop_in.get("terms") or {}
+    fac_in = coop_in.get("factorySide") or {}
+    our_in = coop_in.get("ourSide") or {}
+    rq_in = coop_in.get("reverseQuote") or {}
 
-    # 1. 参数表（纯输入单元格，供后续公式引用）
+    quote_label = econ.get("verificationLabel") or (unit_res.get("portfolio") or {}).get("verificationLabel") or "待核实"
+    expected_net_units = rq.get("expectedNetUnits") or fac.get("shippedUnits") or settlement.get("cumulativeNetUnits") or 0
+    monthly_units = fac_in.get("monthlySalesUnits") or fac_in.get("expectedMonthlyUnits") or 0
+    fac_min_retained = rq_in.get("factoryMinRetainedContribution", fac_in.get("minRetainedContribution", 0))
+    our_target_contrib = rq_in.get("targetContribution", our_in.get("targetContribution", 0))
+
+    # 1. 参数表（纯输入单元格，供后续所有活公式引用）
     param_rows = [
         ["免收门槛(N)", settlement.get("freeUnits", terms.get("freeUnits", 0)), "件", "输入"],
         ["起收单价", settlement.get("unitRate", terms.get("unitRate", 0)) or 0, "元/件", "输入"],
         ["我方固定投入", our.get("fixedCost", 0), "元", "输入"],
         ["已确认渠道服务费", our.get("confirmedChannelFee", 0), "元", "输入"],
+        ["工厂单件出厂结算收入", fac.get("supplyNetPrice", 0), "元/件", "输入"],
+        ["工厂单件生产成本", fac.get("unitProductionTotalCost", 0), "元/件", "输入"],
+        ["工厂打版开模投入", fac.get("moldAndSamplingCost", 0), "元", "输入"],
+        ["预计月销量", monthly_units, "件/月", "输入"],
+        ["工厂最低合理留存", fac_min_retained, "元", "输入"],
+        ["我方目标贡献", our_target_contrib, "元", "输入"],
+        ["预计累计净销量", expected_net_units, "件", "输入"],
+        ["报价核实状态", quote_label, "标记", "系统判定"],
     ]
 
-    # 2. 产品成本表（输入 + 可编辑公式）
+    # 2. 工费三层口径表（按克/按件/特艺附加费 + 生产成本/出厂工费/零售工费严格分离 + 活公式）
+    labor_rows = []
+    labor_items = list(coop_in.get("laborItems") or [])
+    if not labor_items and fac.get("laborBreakdown"):
+        labor_items.append({"sku": fac_in.get("sku") or "SERIES-MAIN", "laborBreakdown": fac["laborBreakdown"]})
+    if not labor_items:
+        for s in unit_res.get("skus") or []:
+            if s.get("laborBreakdown"):
+                labor_items.append({"sku": s["sku"], "laborBreakdown": s["laborBreakdown"]})
+    for idx, item in enumerate(labor_items, 2):
+        lb = item["laborBreakdown"]
+        tp = lb["tiers"]["productionCost"]
+        te = lb["tiers"]["exFactoryLabor"]
+        tr = lb["tiers"]["retailLabor"]
+        mr = lb.get("marketResearch") or {}
+        labor_rows.append([
+            item.get("sku", f"SKU-{idx-1}"),
+            lb["weightG"],
+            tp["perGram"]["mid"],
+            tp["perPiece"]["mid"],
+            tp["specialCraftSurcharge"]["mid"],
+            {"formula": f"B{idx}*C{idx}+D{idx}+E{idx}", "value": tp["midTotal"]},
+            te["perGram"]["mid"],
+            te["perPiece"]["mid"],
+            te["specialCraftSurcharge"]["mid"],
+            {"formula": f"B{idx}*G{idx}+H{idx}+I{idx}", "value": te["midTotal"]},
+            {"formula": f"J{idx}-F{idx}", "value": lb["factoryProcessingMarginMid"]},
+            tr["perGram"]["mid"],
+            tr["perPiece"]["mid"],
+            tr["specialCraftSurcharge"]["mid"],
+            {"formula": f"B{idx}*L{idx}+M{idx}+N{idx}", "value": tr["midTotal"]},
+            {"formula": f"O{idx}-J{idx}", "value": lb["channelLaborMarkupMid"]},
+            lb["verificationLabel"],
+            f"{mr.get('market', '')} {mr.get('craftCategory', '')} {mr.get('source', '')} {mr.get('researchedAt', '')}".strip(),
+        ])
+
+    # 3. 产品成本表（输入 + 活公式 + 报价状态）
     cost_rows = []
     for idx, s in enumerate(unit_res.get("skus") or [], 2):
         cost_rows.append([
@@ -495,9 +552,10 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
             s["allowableGoldWeightG"],
             s["actualWeightG"],
             {"formula": f"F{idx}-G{idx}", "value": s["weightHeadroomG"]},
+            s.get("verificationLabel", quote_label),
         ])
 
-    # 3. 渠道批次表
+    # 4. 渠道批次表
     batch_rows = []
     for st in ((data.get("channelPlan") or {}).get("scopes") or {}).get("firstBatch", {}).get("stores") or []:
         batch_rows.append([
@@ -509,7 +567,7 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
             st.get("firstBatchCapital", 0),
         ])
 
-    # 4. 合作结算表（公式联动参数!B2/B3）
+    # 5. 合作结算表（活公式联动参数!$B$2/$B$3）
     settle_rows = []
     for idx, p in enumerate(settlement.get("periods") or [], 2):
         cum_formula = f"B{idx}-C{idx}" if idx == 2 else f"D{idx-1}+B{idx}-C{idx}"
@@ -528,24 +586,43 @@ def _build_cooperation_sheets(data: dict) -> list[tuple[str, list[str], list[lis
             p["endingReceivableBalance"],
         ])
 
-    # 5. 投入回收表（公式引用结算末行与参数）
+    # 6. 投入回收表（强顺序活公式：B2-B5 先算工厂真实利润与打版回收周期，B6-B9 再反推我方合理收费上限与可行性，B10-B15 联动合作结算与我方贡献）
     last_r = max(2, len(settle_rows) + 1)
     roi_rows = [
+        ["工厂扣费前单件贡献", {"formula": "参数!B6-参数!B7", "value": fac.get("freePeriodUnitContribution", 0)}, "元/件"],
+        ["工厂打版回收件数(扣费前)", {"formula": "IF(B2>0,ROUNDUP(参数!B8/B2,0),0)", "value": fac.get("preFeePaybackUnits", 0) or 0}, "件"],
+        ["工厂预计打版回收周期", {"formula": "IF(AND(B3>0,参数!B9>0),B3/参数!B9,0)", "value": fac.get("paybackMonths", 0) or 0}, "月"],
+        ["工厂扣费前总利润", {"formula": "B2*参数!B12-参数!B8", "value": fac.get("totalPreFeeContribution", 0)}, "元"],
+        ["预计计费件数", {"formula": "MAX(0,参数!B12-参数!B2)", "value": rq.get("expectedBillableUnits", 0)}, "件"],
+        ["我方合理收费上限(基于工厂真实利润)", {"formula": "IF(AND(B6>0,B5>参数!B10),(B5-参数!B10)/B6,0)", "value": rq.get("factoryMaxUnitFee", 0) or 0}, "元/件"],
+        ["我方最低可接受单价", {"formula": "IF(B6>0,MAX(0,参数!B4+参数!B11-参数!B5)/B6,0)", "value": rq.get("minAcceptableUnitFee", 0) or 0}, "元/件"],
+        ["工厂承受空间与可行性判定", {"formula": 'IF(B5<=参数!B10,"不可行-工厂无承受空间",IF(B8<=B7,"可行","不可行-区间不相交"))', "value": rq.get("status", "")}, "判定"],
         ["工厂累计应计费", {"formula": f"合作结算!F{last_r}" if settle_rows else "0", "value": our.get("factoryAccruedFee", 0)}, "元"],
         ["已确认渠道服务费", {"formula": "参数!B5", "value": our.get("confirmedChannelFee", 0)}, "元"],
-        ["项目累计应计收入", {"formula": "B2+B3", "value": our.get("totalAccruedRevenue", 0)}, "元"],
+        ["项目累计应计收入", {"formula": "B10+B11", "value": our.get("totalAccruedRevenue", 0)}, "元"],
         ["我方固定投入", {"formula": "参数!B4", "value": our.get("fixedCost", 0)}, "元"],
-        ["项目贡献", {"formula": "B4-B5", "value": our.get("projectContribution", 0)}, "元"],
-        ["无渠道费基准贡献", {"formula": "B2-B5", "value": (our.get("baselineWithoutChannelFee") or {}).get("projectContribution", 0)}, "元"],
-        ["最低累计净现金流", our.get("minCumulativeNetCashflow", 0), "元"],
+        ["项目贡献", {"formula": "B12-B13", "value": our.get("projectContribution", 0)}, "元"],
+        ["无渠道费基准贡献", {"formula": "B10-B13", "value": (our.get("baselineWithoutChannelFee") or {}).get("projectContribution", 0)}, "元"],
+        ["报价核实状态", {"formula": "参数!B13", "value": quote_label}, "标记"],
     ]
 
     return [
         ("参数", ["参数项", "数值", "单位", "来源"], param_rows),
-        ("产品成本", ["款号", "数量", "净售价(元)", "基准成本(元)", "毛利率", "允许金重(g)", "实际金重(g)", "克重余量(g)"], cost_rows),
+        (
+            "工费三层口径",
+            [
+                "款号", "净重(g)",
+                "生产按克(元/g)", "生产按件(元)", "生产特艺附加(元)", "生产工费合计(元)",
+                "出厂按克(元/g)", "出厂按件(元)", "出厂特艺附加(元)", "出厂工费合计(元)", "工厂加工毛差(元)",
+                "零售按克(元/g)", "零售按件(元)", "零售特艺附加(元)", "零售工费合计(元)", "渠道工费加价(元)",
+                "报价状态", "调研来源与日期",
+            ],
+            labor_rows,
+        ),
+        ("产品成本", ["款号", "数量", "净售价(元)", "基准成本(元)", "毛利率", "允许金重(g)", "实际金重(g)", "克重余量(g)", "报价状态"], cost_rows),
         ("渠道批次", ["门店", "渠道层级", "采购模式", "资金承担方", "首批件数", "首批资金(元)"], batch_rows),
         ("合作结算", ["周期", "当期售出", "有效退货", "累计净售", "累计计费件", "累计应计费(元)", "本期变动(元)", "本期到账(元)", "期末应收(元)"], settle_rows),
-        ("投入回收", ["指标", "金额", "单位"], roi_rows),
+        ("投入回收", ["指标", "数值", "单位"], roi_rows),
     ]
 
 

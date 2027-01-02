@@ -83,6 +83,49 @@ def _validate_cli_finite(value: float | None, flag: str, *, allow_zero: bool = F
         raise ValueError(f"{flag} 必须大于 0：{value}")
 
 
+def _eval_bom_labor_spec(labor_spec: dict, net_weight_g: float, violations: list[str]) -> dict | None:
+    """复用 v2.cooperation.evaluate_labor_structure 解析三层工费（生产成本/出厂工费/零售工费）与按克/按件/特艺附加费。"""
+    if not isinstance(labor_spec, dict):
+        violations.append("[LABOR_SPEC_INVALID] bomEconomics.laborSpec 必须为对象")
+        return None
+    scripts_dir = str(PACK_DIR / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from decimal import Decimal
+    from v2.cooperation import evaluate_labor_structure
+    try:
+        res = evaluate_labor_structure(labor_spec, Decimal(str(round(net_weight_g, 6))))
+    except Exception as exc:
+        violations.append(f"[LABOR_TIER_MIX_BLOCKED] {exc}")
+        return None
+    basis_key = str(labor_spec.get("bomLaborTier") or "exFactoryLabor")
+    if basis_key not in ("productionCost", "exFactoryLabor"):
+        violations.append("[LABOR_TIER_MIX_BLOCKED] BOM 成本仅允许采用 productionCost 或 exFactoryLabor，严禁混入 retailLabor")
+        return None
+    tier = res["tiers"][basis_key]
+    return {
+        "bomLaborTier": basis_key,
+        "quoteStatus": res["quoteStatus"],
+        "pendingVerification": res["pendingVerification"],
+        "verificationLabel": res["verificationLabel"],
+        "isFirmQuote": res["isFirmQuote"],
+        "marketResearch": res["marketResearch"],
+        "bomCraftLow": float(tier["total"]["low"]),
+        "bomCraftMid": float(tier["total"]["mid"]),
+        "bomCraftHigh": float(tier["total"]["high"]),
+        "tiers": {
+            k: {
+                "totalLow": float(v["total"]["low"]),
+                "totalMid": float(v["total"]["mid"]),
+                "totalHigh": float(v["total"]["high"]),
+            }
+            for k, v in res["tiers"].items()
+        },
+        "factoryProcessingMarginMid": float(res["factoryProcessingMarginMid"]),
+        "channelLaborMarkupMid": float(res["channelLaborMarkupMid"]),
+    }
+
+
 def evaluate_weight_and_bom(
     alloy: str,
     volume_mm3: float | None = None,
@@ -207,7 +250,15 @@ def evaluate_weight_and_bom(
                 f"[BOM_PRICING_MODE_INVALID] 不支持的 pricingMode：{pricing_mode}（仅支持 fixed_price | gold_by_gram）"
             )
         elif pricing_mode == "fixed_price":
-            missing_keys = [k for k in FIXED_PRICE_REQUIRED_KEYS if k not in bom or bom.get(k) is None]
+            labor_eval = (
+                _eval_bom_labor_spec(bom["laborSpec"], net_weight_g, violations)
+                if (weight_valid and "laborSpec" in bom and bom.get("laborSpec") is not None)
+                else None
+            )
+            missing_keys = [
+                k for k in FIXED_PRICE_REQUIRED_KEYS
+                if (k not in bom or bom.get(k) is None) and not (k == "craftCost" and labor_eval is not None)
+            ]
             if missing_keys:
                 violations.append(
                     f"[BOM_REQUIRED_FIELD_MISSING] fixed_price 模式缺少必填财务字段：{', '.join(missing_keys)}"
@@ -215,7 +266,9 @@ def evaluate_weight_and_bom(
                 )
             parsed: dict[str, float] = {}
             for k in FIXED_PRICE_REQUIRED_KEYS:
-                if k in bom and bom.get(k) is not None:
+                if k == "craftCost" and (k not in bom or bom.get(k) is None) and labor_eval is not None:
+                    parsed[k] = labor_eval["bomCraftMid"]
+                elif k in bom and bom.get(k) is not None:
                     v = _parse_finite_float(bom.get(k), f"bomEconomics.{k}", violations)
                     if v is not None:
                         parsed[k] = v
@@ -281,8 +334,24 @@ def evaluate_weight_and_bom(
                     "packagingCostRatio": round(pkg_ratio, 4),
                     "maxPackagingCostRatio": round(max_pkg_ratio, 4),
                 }
+                if labor_eval is not None:
+                    bom_low = bom_total - craft_cost + labor_eval["bomCraftLow"]
+                    bom_high = bom_total - craft_cost + labor_eval["bomCraftHigh"]
+                    bom_summary["laborBreakdown"] = labor_eval
+                    bom_summary["quoteStatus"] = labor_eval["quoteStatus"]
+                    bom_summary["verificationLabel"] = labor_eval["verificationLabel"]
+                    bom_summary["bomTotalRange"] = {
+                        "low": round(bom_low, 2),
+                        "mid": round(bom_total, 2),
+                        "high": round(bom_high, 2),
+                    }
         else:
             # pricingMode == "gold_by_gram" (Decision 2A: explicit channelCommissionRate required; consume goldByGramMinNetProfit)
+            labor_eval_gbg = (
+                _eval_bom_labor_spec(bom["laborSpec"], net_weight_g, violations)
+                if (weight_valid and "laborSpec" in bom and bom.get("laborSpec") is not None)
+                else None
+            )
             missing_gbg: list[str] = []
             has_settle = (
                 ("settlementMetalPricePerG" in bom and bom.get("settlementMetalPricePerG") is not None)
@@ -295,13 +364,14 @@ def evaluate_weight_and_bom(
             has_retail_craft = (
                 ("retailCraftFee" in bom and bom.get("retailCraftFee") is not None)
                 or ("retailCraftFeePerG" in bom and bom.get("retailCraftFeePerG") is not None)
+                or (labor_eval_gbg is not None)
             )
             if not has_retail_craft:
                 missing_gbg.append("retailCraftFee/retailCraftFeePerG")
             if "channelCommissionRate" not in bom or bom.get("channelCommissionRate") is None:
                 missing_gbg.append("channelCommissionRate")
             for k in GOLD_BY_GRAM_COST_KEYS:
-                if k not in bom or bom.get(k) is None:
+                if (k not in bom or bom.get(k) is None) and not (k == "craftCost" and labor_eval_gbg is not None):
                     missing_gbg.append(k)
             if missing_gbg:
                 violations.append(
@@ -351,7 +421,9 @@ def evaluate_weight_and_bom(
 
             parsed_costs: dict[str, float] = {}
             for k in GOLD_BY_GRAM_COST_KEYS:
-                if k in bom and bom.get(k) is not None:
+                if k == "craftCost" and (k not in bom or bom.get(k) is None) and labor_eval_gbg is not None:
+                    parsed_costs[k] = labor_eval_gbg["bomCraftMid"]
+                elif k in bom and bom.get(k) is not None:
                     v = _parse_finite_float(bom.get(k), f"bomEconomics.{k}", violations)
                     if v is not None:
                         parsed_costs[k] = v
@@ -384,7 +456,11 @@ def evaluate_weight_and_bom(
                 metal_cost = cast_input_weight_g * settle_price
                 non_metal_cost = sum(parsed_costs.values())
                 factory_bom_total = metal_cost + non_metal_cost
-                craft_fee_revenue = retail_craft_flat + net_weight_g * retail_craft_per_g
+                craft_fee_revenue = (
+                    (retail_craft_flat + net_weight_g * retail_craft_per_g)
+                    if (retail_craft_flat > 0.0 or retail_craft_per_g > 0.0 or labor_eval_gbg is None)
+                    else labor_eval_gbg["tiers"]["retailLabor"]["totalMid"]
+                )
                 retail_revenue = net_weight_g * retail_gold_price + craft_fee_revenue
                 channel_commission = retail_revenue * comm_rate
                 unit_net_profit = retail_revenue - channel_commission - factory_bom_total
@@ -432,6 +508,10 @@ def evaluate_weight_and_bom(
                     "packagingCostRatio": round(pkg_ratio, 4),
                     "maxPackagingCostRatio": round(max_pkg_ratio, 4),
                 }
+                if labor_eval_gbg is not None:
+                    bom_summary["laborBreakdown"] = labor_eval_gbg
+                    bom_summary["quoteStatus"] = labor_eval_gbg["quoteStatus"]
+                    bom_summary["verificationLabel"] = labor_eval_gbg["verificationLabel"]
 
     return {
         "passed": len(violations) == 0,
