@@ -68,6 +68,13 @@ def inspect_v3_pptx_file(
     5) 对外受众（factory/channel）正文、表格、备注、隐藏页零泄露校验。
     """
     from v2.cooperation import audit_external_disclosure, normalize_audience
+    from v2.editorial import (
+        CJK_CHAR_RE,
+        detect_numeric_table_columns,
+        estimate_textbox_height_in,
+        estimate_wrapped_lines,
+        is_pure_numeric_cell,
+    )
 
     errors: list[str] = []
     warnings: list[str] = []
@@ -81,6 +88,7 @@ def inspect_v3_pptx_file(
     table_count = 0
     text_box_count = 0
     all_texts: list[str] = []
+    EMU_PER_IN = 914400.0
 
     with zipfile.ZipFile(p, "r") as zf:
         names = set(zf.namelist())
@@ -104,8 +112,8 @@ def inspect_v3_pptx_file(
             if s_root.get("show") in ("0", "false"):
                 errors.append(f"[V3_PPTX_HIDDEN_SLIDE] 第 {s_idx} 页为隐藏页，禁止外发隐藏页")
             bg_clr = s_root.find(".//p:bg//a:srgbClr", NS)
-            if bg_clr is None or (bg_clr.get("val") or "").upper() not in ("FFFFFF", "101010"):
-                errors.append(f"[V3_PPTX_THEME_BG] 第 {s_idx} 页背景色非黑白极简主题（#FFFFFF/#101010）")
+            if bg_clr is None or (bg_clr.get("val") or "").upper() not in ("FFFFFF", "0A0A0A", "0B0B0B", "111111", "101010"):
+                errors.append(f"[V3_PPTX_THEME_BG] 第 {s_idx} 页背景色非黑白极简主题（#FFFFFF/#0A0A0A）")
 
             # 禁止阴影/渐变装饰
             for forbid_tag in ("a:outerShdw", "a:gradFill", "a:glow", "a:bevelT"):
@@ -129,8 +137,10 @@ def inspect_v3_pptx_file(
                 if not rid or resolved not in names:
                     errors.append(f"[V3_PPTX_BROKEN_IMAGE] 第 {s_idx} 页图片引用断裂：{rid} -> {target}")
 
-            # 文本框边界与重叠检测
+            # 文本框边界、实算折行底边与重叠检测
             text_boxes: list[tuple[float, float, float, float]] = []
+            text_records_in: list[dict] = []
+            footer_top_in: float | None = None
             for sp in s_root.findall(".//p:sp", NS):
                 tx = sp.find("p:txBody", NS)
                 xf = sp.find("p:spPr/a:xfrm", NS)
@@ -141,13 +151,19 @@ def inspect_v3_pptx_file(
                     continue
                 text_box_count += 1
                 all_texts.append(txt)
+                nv = sp.find("p:nvSpPr/p:cNvPr", NS)
+                sp_name = (nv.get("name", "") if nv is not None else "").strip()
                 off = xf.find("a:off", NS)
                 ext = xf.find("a:ext", NS)
                 if off is not None and ext is not None:
-                    x1 = int(off.get("x", "0")) / EMU_PER_PT
-                    y1 = int(off.get("y", "0")) / EMU_PER_PT
-                    w_pt = int(ext.get("cx", "0")) / EMU_PER_PT
-                    h_pt = int(ext.get("cy", "0")) / EMU_PER_PT
+                    x1_emu = int(off.get("x", "0"))
+                    y1_emu = int(off.get("y", "0"))
+                    w_emu = int(ext.get("cx", "0"))
+                    h_emu = int(ext.get("cy", "0"))
+                    x1 = x1_emu / EMU_PER_PT
+                    y1 = y1_emu / EMU_PER_PT
+                    w_pt = w_emu / EMU_PER_PT
+                    h_pt = h_emu / EMU_PER_PT
                     x2, y2 = x1 + w_pt, y1 + h_pt
                     if x1 < -2 or y1 < -2 or x2 > 962 or y2 > 542:
                         errors.append(f"[V3_PPTX_TEXT_OUT_OF_BOUNDS] 第 {s_idx} 页文本框超出画布边界")
@@ -157,22 +173,136 @@ def inspect_v3_pptx_file(
                             errors.append(f"[V3_PPTX_TEXT_OVERLAP] 第 {s_idx} 页存在文本框重叠遮挡")
                     text_boxes.append(box)
 
-            # 原生表格可编辑性、无彩色表头/斑马条与数字右对齐校验
-            for tbl in s_root.findall(".//a:tbl", NS):
+                    # 实算该文本框真实折行底边（英寸）
+                    paras_txt: list[str] = []
+                    max_sz_pt = 11.5
+                    line_spc = 1.50
+                    spc_aft_pt = 0.0
+                    for p_el in tx.findall("a:p", NS):
+                        p_str = "".join(t.text or "" for t in p_el.findall(".//a:t", NS)).strip()
+                        if p_str:
+                            paras_txt.append(p_str)
+                        for rpr_el in p_el.findall(".//a:rPr", NS):
+                            if rpr_el.get("sz"):
+                                max_sz_pt = max(max_sz_pt, int(rpr_el.get("sz")) / 100.0)
+                        ls_el = p_el.find("a:pPr/a:lnSpc/a:spcPct", NS)
+                        if ls_el is not None and ls_el.get("val"):
+                            line_spc = int(ls_el.get("val")) / 100000.0
+                        aft_el = p_el.find("a:pPr/a:spcAft/a:spcPts", NS)
+                        if aft_el is not None and aft_el.get("val"):
+                            spc_aft_pt = max(spc_aft_pt, int(aft_el.get("val")) / 100.0)
+                    # 取真实首字号（避免默认 11.5 高估 8.5pt 页脚）
+                    first_rpr = tx.find(".//a:rPr", NS)
+                    eff_sz_pt = (int(first_rpr.get("sz")) / 100.0) if (first_rpr is not None and first_rpr.get("sz")) else max_sz_pt
+                    x1_in = x1_emu / EMU_PER_IN
+                    y1_in = y1_emu / EMU_PER_IN
+                    w_in = w_emu / EMU_PER_IN
+                    h_in = h_emu / EMU_PER_IN
+                    est_h_in = estimate_textbox_height_in(
+                        paras_txt, w_in, eff_sz_pt, line_spacing=line_spc, space_after_pt=spc_aft_pt, pad_tb_in=0.02
+                    )
+                    est_y2_in = y1_in + max(h_in * 0.85, est_h_in)
+                    is_footer = sp_name in ("page_num", "page_mid", "page_folio") or (y1_in >= 6.50 and eff_sz_pt <= 9.5)
+                    if is_footer:
+                        footer_top_in = y1_in if footer_top_in is None else min(footer_top_in, y1_in)
+                    else:
+                        text_records_in.append({
+                            "name": sp_name,
+                            "x1": x1_in,
+                            "y1": y1_in,
+                            "x2": x1_in + w_in,
+                            "y2_declared": y1_in + h_in,
+                            "y2_est": est_y2_in,
+                            "text": txt[:40],
+                        })
+
+            # 原生表格可编辑性、无彩色表头/斑马条、正文防压表头、表格防撞页脚/截底与整列纯数值对齐校验
+            for gf in s_root.findall(".//p:graphicFrame", NS):
+                tbl = gf.find(".//a:tbl", NS)
+                if tbl is None:
+                    continue
                 table_count += 1
                 tbl_pr = tbl.find("a:tblPr", NS)
                 if tbl_pr is not None and (tbl_pr.get("bandRow") == "1" or tbl_pr.get("firstRow") == "1"):
                     errors.append(f"[V3_PPTX_TABLE_STYLE] 第 {s_idx} 页表格启用了禁用的彩色表头或斑马条")
+
+                txf = gf.find("p:xfrm", NS)
+                tx_in = ty_in = tw_in = th_in = 0.0
+                if txf is not None:
+                    toff = txf.find("a:off", NS)
+                    text_ext = txf.find("a:ext", NS)
+                    if toff is not None and text_ext is not None:
+                        tx_in = int(toff.get("x", "0")) / EMU_PER_IN
+                        ty_in = int(toff.get("y", "0")) / EMU_PER_IN
+                        tw_in = int(text_ext.get("cx", "0")) / EMU_PER_IN
+                        th_in = int(text_ext.get("cy", "0")) / EMU_PER_IN
+
+                # 1) 实算正文折行底边与表格 top 碰撞检查
+                for rec in text_records_in:
+                    horiz_overlap = rec["x1"] < (tx_in + tw_in - 0.05) and rec["x2"] > (tx_in + 0.05)
+                    if horiz_overlap and rec["y1"] < ty_in and rec["y2_est"] > (ty_in - 0.08):
+                        errors.append(
+                            f"[V3_PPTX_TEXT_COLLIDES_TABLE] 第 {s_idx} 页正文「{rec['text']}」实算底边({rec['y2_est']:.2f}in)压住或紧贴表格顶边({ty_in:.2f}in)"
+                        )
+
+                # 读取列宽与逐行真实高度
+                grid_cols_in = [
+                    int(gc.get("w", "0")) / EMU_PER_IN
+                    for gc in tbl.findall("a:tblGrid/a:gridCol", NS)
+                ]
                 trs = tbl.findall("a:tr", NS)
+                raw_rows: list[list[str]] = []
+                est_table_h_in = 0.0
                 for r_i, tr in enumerate(trs):
-                    for tc in tr.findall("a:tc", NS):
+                    decl_rh_in = int(tr.get("h", "0")) / EMU_PER_IN
+                    tcs = tr.findall("a:tc", NS)
+                    row_vals: list[str] = []
+                    row_est_h_in = 0.0
+                    for c_i, tc in enumerate(tcs):
                         c_txt = "".join(t.text or "" for t in tc.findall(".//a:t", NS)).strip()
+                        row_vals.append(c_txt)
                         if c_txt:
                             all_texts.append(c_txt)
-                        if r_i > 0 and re.match(r"^[¥￥$+−-]*\d", c_txt):
-                            ppr = tc.find(".//a:pPr", NS)
-                            if ppr is None or ppr.get("algn") != "r":
-                                errors.append(f"[V3_PPTX_TABLE_NUM_ALIGN] 第 {s_idx} 页表格数字未右对齐：{c_txt}")
+                        col_w_in = grid_cols_in[c_i] if c_i < len(grid_cols_in) and grid_cols_in[c_i] > 0 else (tw_in / max(1, len(tcs)))
+                        rpr_el = tc.find(".//a:rPr", NS)
+                        cell_sz_pt = (int(rpr_el.get("sz")) / 100.0) if (rpr_el is not None and rpr_el.get("sz")) else 8.8
+                        tc_pr = tc.find("a:tcPr", NS)
+                        mar_l_in = int(tc_pr.get("marL", "135000")) / EMU_PER_IN if tc_pr is not None else (10.6 / 72.0)
+                        mar_r_in = int(tc_pr.get("marR", "135000")) / EMU_PER_IN if tc_pr is not None else (10.6 / 72.0)
+                        mar_t_pt = int(tc_pr.get("marT", "115000")) / EMU_PER_PT if tc_pr is not None else 9.0
+                        mar_b_pt = int(tc_pr.get("marB", "115000")) / EMU_PER_PT if tc_pr is not None else 9.0
+                        n_lines = estimate_wrapped_lines(c_txt, col_w_in, cell_sz_pt, margin_lr_in=mar_l_in + mar_r_in)
+                        need_h_in = (n_lines * cell_sz_pt * 1.35 + mar_t_pt + mar_b_pt + 2.0) / 72.0
+                        if need_h_in > row_est_h_in:
+                            row_est_h_in = need_h_in
+                    raw_rows.append(row_vals)
+                    est_table_h_in += max(decl_rh_in, row_est_h_in)
+
+                # 2) 实算表格总底边与页脚/页底越界检查
+                real_tbl_bottom_in = ty_in + max(th_in, est_table_h_in)
+                safe_bottom_in = (footer_top_in - 0.30) if footer_top_in is not None else 6.65
+                if real_tbl_bottom_in > safe_bottom_in or real_tbl_bottom_in > 7.40:
+                    errors.append(
+                        f"[V3_PPTX_TABLE_OVERFLOW_FOOTER] 第 {s_idx} 页表格实算底边({real_tbl_bottom_in:.2f}in)超出页脚安全区({safe_bottom_in:.2f}in)，请精简行文或拆页"
+                    )
+
+                # 3) 整列纯数值右对齐与禁止中文描述格误右对齐检查
+                data_rows = raw_rows[1:] if len(raw_rows) > 1 else raw_rows
+                n_cols = max((len(r) for r in raw_rows), default=1)
+                numeric_cols = detect_numeric_table_columns(data_rows, n_cols)
+                for r_i, tr in enumerate(trs):
+                    for c_i, tc in enumerate(tr.findall("a:tc", NS)):
+                        c_txt = raw_rows[r_i][c_i] if (r_i < len(raw_rows) and c_i < len(raw_rows[r_i])) else ""
+                        if not c_txt:
+                            continue
+                        ppr = tc.find(".//a:pPr", NS)
+                        algn = ppr.get("algn") if ppr is not None else "l"
+                        if c_i in numeric_cols:
+                            if algn != "r":
+                                errors.append(f"[V3_PPTX_TABLE_NUM_ALIGN] 第 {s_idx} 页纯数值列单元格未右对齐：{c_txt}")
+                        else:
+                            if algn == "r" and (CJK_CHAR_RE.search(c_txt) or not is_pure_numeric_cell(c_txt)):
+                                errors.append(f"[V3_PPTX_TABLE_TEXT_MISALIGNED_RIGHT] 第 {s_idx} 页含中文/非纯数值单元格禁止右对齐：{c_txt}")
 
         # 扫描所有备注页（防泄露）
         for n_name in sorted(n for n in names if n.startswith("ppt/notesSlides/notesSlide") and n.endswith(".xml")):
@@ -1785,6 +1915,7 @@ def main() -> int:
             plan_obj,
             expected_skus,
             project_root=args.project_root.expanduser().resolve() if args.project_root else None,
+            pptx_path=args.pptx.expanduser().resolve() if args.pptx else None,
         )
         pptx_check = None
         if args.pptx:

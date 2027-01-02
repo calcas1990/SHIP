@@ -218,7 +218,7 @@ LEADERSHIP_DECK_RULES = {
     "suggestedSlideRange": (8, 12),
     "flexiblePagination": True,
     "audience": "leadership",
-    "style": "结论优先、大图为主、文字精简，避免大量数据和冗长分析",
+    "style": "全套纯白瑞士极简高奢画册（#FFFFFF 零装饰、65%–75% 留白、顶部 4 点极细眉标、左大金句右短事实、巨数三栏与极细规格表、底部 3 栏微脚标）",
     "chapter04Focus": ("系列全貌", "主推款", "设计亮点", "代表性结构图"),
     "workflowOrder": "design-before-planning",
     "requirePerSkuDrawingInFolder": True,
@@ -253,6 +253,22 @@ def check_v3_leadership_deck(spec):
         leak_errs = audit_external_disclosure(texts, audience, forbidden_values=spec.get("forbiddenValues"))
         need(not leak_errs, "; ".join(leak_errs))
 
+    # 可选真实 PPTX 硬拦截复核（当调用方传入真实存在的 pptxPath 或显式 inspectPptx 时）
+    pptx_inspection = None
+    pptx_file = spec.get("pptxPath")
+    if pptx_file:
+        from pathlib import Path as _Path
+        from jewelry_deck_qa import inspect_v3_pptx_file
+        p_obj = _Path(str(pptx_file)).expanduser()
+        if p_obj.is_file() or spec.get("inspectPptx"):
+            pptx_inspection = inspect_v3_pptx_file(
+                p_obj,
+                spec,
+                audience=audience,
+                forbidden_values=spec.get("forbiddenValues"),
+            )
+            need(pptx_inspection.get("passed"), "; ".join(pptx_inspection.get("errors") or ["PPTX 校验未通过"]))
+
     if scope == "cooperation":
         target_pptx = spec.get("proposalPptx") or spec.get("stagePptx") or ""
         need(str(target_pptx).endswith(".pptx"), "合作方案须输出有效 .pptx 路径")
@@ -263,6 +279,7 @@ def check_v3_leadership_deck(spec):
             requireSameSourcePdf=False,
             fullProposalTriggered=False,
             forbidExtraEditions=True,
+            pptxInspection=pptx_inspection,
             rules=LEADERSHIP_DECK_RULES,
         )
     if scope == "full":

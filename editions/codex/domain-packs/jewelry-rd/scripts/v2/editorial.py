@@ -549,63 +549,302 @@ def palette(name):
         bg=c["base"],
         textPrimary=c["ink"],
         textBody=c.get("body",c["ink"]),
+        textTable=c.get("tableText",c.get("body",c["ink"])),
+        textTableFirst=c.get("tableFirstCol",c["ink"]),
+        tableHighlightBg=c.get("tableHighlightBg","#F4F4F4"),
         textSecondary=c["muted"],
+        textEyebrow=c.get("eyebrow",c["muted"]),
+        textFooter=c.get("footer",c["muted"]),
+        textFolio=c.get("folio",c["muted"]),
         hairline=c["rule"],
+        headerRule=c.get("headerRule",c["rule"]),
+        footerRule=c.get("footerRule","#BFBFBF"),
         accent=c["accent"],
     )
 
 
 BW_MASTERS = (
     "text_cover",
+    "kpi_metrics",
+    "toc",
     "single_hero",
     "dual_compare",
     "series_selection",
+    "process",
+    "timeline",
     "channel_economics",
     "cooperation_proposal",
     "decision_page",
 )
 
+# 仅匹配整格纯数值（允许金额/正负/范围/百分比/纯数值单位，严禁含中文描述词组）
+PURE_NUMERIC_CELL_RE = re.compile(
+    r"^(?:约\s*)?"
+    r"(?:[><≤≥≈~±+\-−]\s*)?"
+    r"(?:[¥￥$€£]\s*)?"
+    r"\d[\d,]*(?:\.\d+)?"
+    r"(?:\s*(?:[-–—~]|至)\s*(?:[¥￥$€£]\s*)?\d[\d,]*(?:\.\d+)?)?"
+    r"(?:\s*(?:%|‰|g|kg|mg|ct|mm|cm|元/件|元/克|元/g|万元|亿元|元|万|亿|件|款|倍|x|X))?"
+    r"$"
+)
+NUMERIC_PLACEHOLDER_RE = re.compile(r"^(?:—|--|-|N/A|n/a|/|空)$")
+CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+
+
+def is_pure_numeric_cell(text: str) -> bool:
+    """判定单个表格单元格是否为「整格纯数值」（金额、数字、百分比、数值区间等），含中文描述短语一律返回 False。"""
+    s = str(text or "").strip()
+    if not s:
+        return False
+    return bool(PURE_NUMERIC_CELL_RE.fullmatch(s))
+
+
+def detect_numeric_table_columns(rows: list[list], n_cols: int) -> set[int]:
+    """按整列判定纯数值列：仅当该列所有非空非占位数据行均为纯数值（且至少有 1 个真实数值）时，整列右对齐。"""
+    numeric_cols: set[int] = set()
+    for c_idx in range(n_cols):
+        vals = [str(r[c_idx]).strip() for r in rows if c_idx < len(r) and str(r[c_idx]).strip()]
+        non_placeholder = [v for v in vals if not NUMERIC_PLACEHOLDER_RE.fullmatch(v)]
+        if non_placeholder and all(is_pure_numeric_cell(v) for v in non_placeholder):
+            numeric_cols.add(c_idx)
+    return numeric_cols
+
+
+def text_visual_em_width(text: str) -> float:
+    """按 CJK 全角 / ASCII 半角宽比例估算单行字符串视觉 em 宽度（略留安全余量防渲染器提前折行）。"""
+    total = 0.0
+    for ch in unicodedata.normalize("NFC", str(text or "")):
+        if ch in ("\n", "\r"):
+            continue
+        if ch.isspace():
+            total += 0.34
+            continue
+        eaw = unicodedata.east_asian_width(ch)
+        if eaw in ("W", "F"):
+            total += 1.04
+        elif "A" <= ch <= "Z":
+            total += 0.66
+        elif "a" <= ch <= "z" or "0" <= ch <= "9":
+            total += 0.56
+        elif ch in ".,;:|!iIl'`\"()[]{}":
+            total += 0.38
+        else:
+            total += 0.72
+    return total
+
+
+def estimate_wrapped_lines(
+    text: str,
+    box_width_in: float,
+    font_size_pt: float,
+    margin_lr_in: float = 0.0,
+) -> int:
+    """按实际文本框宽度、字号、左右边距与 CJK/ASCII 宽度比精确估算折行行数。"""
+    s = str(text or "")
+    if not s.strip():
+        return 1
+    avail_pt = max(12.0, (float(box_width_in) - float(margin_lr_in)) * 72.0)
+    cap_em = max(1.0, avail_pt / max(1.0, float(font_size_pt)))
+    total_lines = 0
+    for seg in s.splitlines():
+        if not seg.strip():
+            total_lines += 1
+            continue
+        em_w = text_visual_em_width(seg)
+        total_lines += max(1, math.ceil(em_w / cap_em))
+    return max(1, total_lines)
+
+
+def estimate_textbox_height_in(
+    paragraphs: list[str],
+    box_width_in: float,
+    font_size_pt: float,
+    line_spacing: float = 1.55,
+    space_after_pt: float = 0.0,
+    pad_tb_in: float = 0.04,
+) -> float:
+    """精确估算多段文本框在给定宽度下的真实渲染总高（英寸）。"""
+    clean = [str(p) for p in paragraphs if str(p).strip()]
+    if not clean:
+        return 0.0
+    total_pt = 0.0
+    for idx, para in enumerate(clean):
+        n_lines = estimate_wrapped_lines(para, box_width_in, font_size_pt)
+        total_pt += n_lines * float(font_size_pt) * float(line_spacing)
+        if idx < len(clean) - 1:
+            total_pt += float(space_after_pt)
+    return round(total_pt / 72.0 + float(pad_tb_in), 4)
+
+
+def compute_table_col_widths_in(
+    headers: list[str],
+    rows: list[list],
+    total_width_in: float,
+    min_col_in: float = 1.05,
+    max_share: float = 0.42,
+) -> list[float]:
+    """按每列实际最大视觉文本宽度精确加权分配非均等列宽（消除短列过宽造成的列间空洞）。"""
+    n_cols = max(1, len(headers) or (len(rows[0]) if rows else 1))
+    if n_cols == 1:
+        return [round(float(total_width_in), 4)]
+    weights: list[float] = []
+    for c in range(n_cols):
+        lens = []
+        if c < len(headers):
+            lens.append(max(2.0, text_visual_em_width(str(headers[c]))))
+        for r in rows:
+            if c < len(r):
+                lens.append(max(1.5, text_visual_em_width(str(r[c]))))
+        max_l = max(lens) if lens else 4.0
+        avg_l = (sum(lens) / len(lens)) if lens else 4.0
+        score = 0.80 * max_l + 0.20 * avg_l
+        weights.append(max(2.2, score ** 0.95))
+
+    eff_min = min(float(min_col_in), float(total_width_in) / n_cols * 0.72)
+    eff_max = float(total_width_in) * (float(max_share) if n_cols >= 3 else 0.68)
+    sum_w = sum(weights) or 1.0
+    widths = [float(total_width_in) * (w / sum_w) for w in weights]
+
+    for _ in range(8):
+        clamped = [min(eff_max, max(eff_min, w)) for w in widths]
+        diff = float(total_width_in) - sum(clamped)
+        if abs(diff) < 1e-4:
+            widths = clamped
+            break
+        adjustable = [
+            i for i, w in enumerate(clamped)
+            if (diff > 0 and w < eff_max - 1e-4) or (diff < 0 and w > eff_min + 1e-4)
+        ]
+        if not adjustable:
+            widths = clamped
+            break
+        adj_sum = sum(weights[i] for i in adjustable) or 1.0
+        for i in adjustable:
+            clamped[i] += diff * (weights[i] / adj_sum)
+        widths = clamped
+
+    rounded = [round(w, 4) for w in widths]
+    rounded[-1] = round(float(total_width_in) - sum(rounded[:-1]), 4)
+    return rounded
+
+
+def estimate_table_layout(
+    headers: list[str],
+    rows: list[list],
+    total_width_in: float,
+    max_height_in: float,
+    font_size_pt: float = 9.0,
+    header_font_size_pt: float = 8.8,
+    line_spacing: float = 1.32,
+) -> dict:
+    """精确计算紧致利落的瑞士规格表非均等列宽、阶梯字号（9.0 -> 8.5 -> 8.2 pt）、逐行真实行高与总高。
+    表头行高 ~0.38 in，单行数据行高 ~0.42–0.44 in，凝聚成块不松散；若超安全区返回 overflows=True 供 QA 硬拦截。
+    """
+    n_cols = max(1, len(headers) or (len(rows[0]) if rows else 1))
+    col_widths = compute_table_col_widths_in(headers, rows, total_width_in)
+    all_rows = ([list(headers)] if headers else []) + [list(r) for r in rows]
+
+    base_pt = min(9.5, max(8.2, float(font_size_pt)))
+    tiers = []
+    if base_pt >= 8.9:
+        tiers.append((base_pt, min(9.0, float(header_font_size_pt)), 8.5, 10.0))
+    if base_pt >= 8.4:
+        tiers.append((8.5, 8.5, 7.8, 9.5))
+    tiers.append((8.2, 8.2, 7.2, 9.0))
+
+    best = None
+    for body_pt, hdr_pt, mar_tb_pt, mar_lr_pt in tiers:
+        row_heights: list[float] = []
+        margin_lr_in = (2.0 * mar_lr_pt) / 72.0
+        for r_idx, row_vals in enumerate(all_rows):
+            is_hdr = bool(headers) and r_idx == 0
+            cur_pt = hdr_pt if is_hdr else body_pt
+            max_lines = 1
+            for c_idx in range(n_cols):
+                cell_s = str(row_vals[c_idx]) if c_idx < len(row_vals) else ""
+                n_lines = estimate_wrapped_lines(cell_s, col_widths[c_idx], cur_pt, margin_lr_in=margin_lr_in)
+                if n_lines > max_lines:
+                    max_lines = n_lines
+            min_row_in = 0.38 if is_hdr else 0.42
+            rh_in = max(min_row_in, (max_lines * cur_pt * float(line_spacing) + 2.0 * mar_tb_pt + 2.0) / 72.0)
+            row_heights.append(round(rh_in, 4))
+        total_h = round(sum(row_heights), 4)
+        cand = {
+            "colWidthsIn": col_widths,
+            "rowHeightsIn": row_heights,
+            "totalHeightIn": total_h,
+            "bodyFontPt": body_pt,
+            "headerFontPt": hdr_pt,
+            "lineSpacing": float(line_spacing),
+            "marLrPt": mar_lr_pt,
+            "marTbPt": mar_tb_pt,
+            "marLrEmu": max(114300, int(round(mar_lr_pt * 12700))),
+            "marTbEmu": max(88900, int(round(mar_tb_pt * 12700))),
+            "overflows": total_h > float(max_height_in) + 1e-4,
+        }
+        best = cand
+        if not cand["overflows"]:
+            return cand
+    return best
+
 
 def bw_minimal_theme():
-    """黑白极简画册统一主题真源（16:9 13.333×7.5 in、12栏、白底黑字细灰线、无装饰噪音）。"""
+    """纯白瑞士极简高奢画册统一主题真源（全套纯白 #FFFFFF、65%–75% 留白、顶部 4 点极细眉标、左右分栏大标与短事实、巨数三栏、底部 3 栏微脚标）。"""
     pal = palette("mono")
     return {
         "skin": "mono",
         "canvasIn": {"width": 13.3333, "height": 7.5},
         "grid": {
             "columns": 12,
-            "marginLeftIn": 0.8,
-            "marginRightIn": 0.8,
-            "marginTopIn": 0.525,
-            "marginBottomIn": 0.525,
-            "gutterIn": 0.16,
+            "marginLeftIn": 0.72,
+            "marginRightIn": 0.72,
+            "marginTopIn": 0.42,       # 顶部 4 点式极细眉标 y=0.42 in
+            "marginBottomIn": 0.55,    # 底部 3 栏微脚标 y=6.95 in
+            "gutterIn": 0.30,
         },
         "palette": {
-            "bg": pal["bg"],               # #FFFFFF
-            "title": pal["textPrimary"],   # #101010
-            "textPrimary": pal["textPrimary"],
-            "body": pal["textBody"],       # #222222
-            "textSecondary": pal["textSecondary"],  # #666666
-            "hairline": pal["hairline"],   # #D8D8D8
-            "accent": pal["accent"],       # #222222
+            "bg": pal["bg"],                          # #FFFFFF 全套纯白无装饰
+            "title": pal["textPrimary"],              # #111111 纯黑主标与巨数
+            "textPrimary": pal["textPrimary"],        # #111111
+            "body": pal["textBody"],                  # #333333 右侧短事实/正文
+            "tableFirstCol": pal["textTableFirst"],   # #111111 表格首列纯黑加粗
+            "tableText": pal["textTable"],            # #4A4A4A 表格中间说明列
+            "tableHighlightBg": pal["tableHighlightBg"],  # #F4F4F4 重点行极浅灰底
+            "textSecondary": pal["textSecondary"],    # #767676 浅灰短解读
+            "eyebrow": pal["textEyebrow"],            # #8C8C8C 顶部中左/右侧微标
+            "tableHeader": pal["textPrimary"],        # #111111 表头纯黑加粗
+            "footer": pal["textFooter"],              # #8C8C8C 底部左/中右微脚标
+            "folio": pal["textFolio"],                # #555555 底部最右双位页码
+            "hairline": pal["hairline"],              # #E3E3E3 0.5pt 行间细横线
+            "headerRule": pal["headerRule"],          # #111111 1.25pt 表头纯黑锚线
+            "footerRule": pal["footerRule"],          # #BFBFBF 0.75pt 表底收口线
+            "accent": pal["accent"],                  # #222222
         },
         "fonts": {
-            "zh": ["PingFang SC", "Source Han Sans SC"],
-            "en": ["Helvetica Neue", "Arial"],
+            "zh": ["PingFang SC", "Hiragino Sans GB", "STHeiti"],
+            "en": ["Helvetica Neue", "Avenir Next", "Arial"],
             "zhPrimary": "PingFang SC",
             "enPrimary": "Helvetica Neue",
         },
         "fontSizesPt": {
-            "cover": 54,      # 48–64 pt
-            "subtitle": 18,   # 16–20 pt
-            "title": 30,      # 28–36 pt
-            "body": 17,       # 16–20 pt
-            "table": 14,      # 14–16 pt
-            "footer": 10.5,   # 10–12 pt
-            "kpi": 42,
+            "running": 8.5,        # 8.5 pt 顶部 4 点眉标与底部 3 栏微脚标
+            "kicker": 8.5,
+            "cover": 46.0,         # 44–48 pt 纯白封面主标
+            "subtitle": 12.5,      # 12–13 pt 右侧极简短事实/副标
+            "title": 40.0,         # 38–42 pt 内页超大中文金句主标
+            "tableTitle": 38.0,    # 38 pt 规格表页左侧主标
+            "body": 12.5,          # 12–13 pt 短事实/要点
+            "kpi": 68.0,           # 66–72 pt 巨型核心数字
+            "kpiLabel": 11.5,      # 11.5 pt 加粗纯黑短标签
+            "kpiSub": 10.0,        # 10.0 pt 浅灰短解读
+            "challengeNum": 48.0,  # 44–52 pt 纯白决策页大编号 01/02/03
+            "tableHeader": 8.8,    # 8.5–9 pt 表头纯黑加粗
+            "table": 9.0,          # 9.0 pt 表体（溢出阶梯降至 8.5 / 8.2 pt）
+            "footer": 8.5,         # 8.5 pt 底部 3 栏微脚标
         },
-        "imageHeroRatioRange": [0.50, 0.70],
+        "imageHeroRatioRange": [0.48, 0.56],
         "forbid": [
+            "dark_grain_bg",
             "colored_table_header",
             "zebra_stripes",
             "rounded_cards",
@@ -613,20 +852,29 @@ def bw_minimal_theme():
             "shadows",
             "gradients",
             "decorative_icons",
-            "huge_serial_numbers",
+            "decorative_title_rules",
+            "footer_rules",
             "repeated_header_logo",
         ],
     }
 
 
 def select_bw_master(slide: dict) -> str:
-    """按页面内容自动选择 7 类黑白极简母版之一。"""
+    """按页面内容自动选择纯白瑞士极简画册母版。"""
     lt = str(slide.get("bwMaster") or slide.get("layoutType") or "").strip()
     if lt in BW_MASTERS:
         return lt
     if lt in ("cover", "text_cover", "title"):
         return "text_cover"
-    if lt in ("decision", "decision_page", "closing"):
+    if lt in ("kpi", "kpi_metrics", "metrics") or slide.get("kpis"):
+        return "kpi_metrics"
+    if lt in ("toc", "contents", "table_of_contents"):
+        return "toc"
+    if lt in ("process", "design_process"):
+        return "process"
+    if lt in ("timeline", "estimated_timeline"):
+        return "timeline"
+    if lt in ("decision", "decision_page", "closing", "challenge", "scope"):
         return "decision_page"
     if lt in ("cooperation", "cooperation_proposal", "quote"):
         return "cooperation_proposal"
@@ -647,44 +895,50 @@ def select_bw_master(slide: dict) -> str:
     return "decision_page"
 
 
-def resolve_bw_overflow(slide: dict) -> tuple[dict, list[str]]:
-    """溢出按序处理：1) 删冗余说明 -> 2) 减展示行列（保留底表引用） -> 3) 调图文比例 -> 4) 次要内容入底表 -> 5) 标明需拆页。
+def resolve_bw_overflow(slide: dict, *, trim_table: bool = False) -> tuple[dict, list[str]]:
+    """溢出按序处理：1) 删冗余说明 -> 2) 标记超长表（默认保留全部行由渲染器阶梯降字号与 QA 硬拦截，不静默丢数据） -> 3) 调图文比例 -> 4) 标明需拆页。
     绝不切关键数字、不拉伸产品图、不把正文缩成脚注。
     """
     out = dict(slide)
     actions: list[str] = []
-    # 1. 删冗余说明：正文最多 3 个重点，单条精简冗余前缀
+    # 1. 删冗余说明：普通页最多 3 个重点；编号列/流程/时间轴/目录母版允许 5–9 条
     bullets = [str(b).strip() for b in (out.get("bullets") or []) if str(b).strip()]
-    if len(bullets) > 3:
-        overflow_bullets = bullets[3:]
-        bullets = bullets[:3]
+    master_hint = str(out.get("bwMaster") or out.get("layoutType") or "").strip()
+    max_bullets = 9 if master_hint == "toc" else (5 if master_hint in ("decision_page", "process", "timeline") else 3)
+    if len(bullets) > max_bullets:
+        overflow_bullets = bullets[max_bullets:]
+        bullets = bullets[:max_bullets]
         actions.append(f"trimmed_redundant_bullets:{len(overflow_bullets)}")
         out["appendixOverflow"] = list(out.get("appendixOverflow") or []) + overflow_bullets
     out["bullets"] = bullets
 
-    # 2. 减少展示行列：正文表格优先 <=6 行、<=5 列，超量提炼并标记入底表
+    # 2. 表格规模检查：默认不静默裁行，交由真实高度测算与 QA 硬拦截
     tbl = out.get("table")
     if isinstance(tbl, dict):
         headers = list(tbl.get("headers") or [])
         rows = [list(r) for r in (tbl.get("rows") or [])]
-        if len(headers) > 5:
+        if trim_table and len(headers) > 5:
             headers = headers[:5]
             rows = [r[:5] for r in rows]
             actions.append("trimmed_table_cols_to_5_full_in_workbook")
         if len(rows) > 6:
             extra_n = len(rows) - 6
-            rows = rows[:6]
-            actions.append(f"trimmed_table_rows_to_6_extra_{extra_n}_in_workbook")
-            out["tableTruncatedNote"] = f"完整明细（另含 {extra_n} 行）见配套工作簿"
+            if trim_table:
+                rows = rows[:6]
+                actions.append(f"trimmed_table_rows_to_6_extra_{extra_n}_in_workbook")
+                out["tableTruncatedNote"] = f"完整明细（另含 {extra_n} 行）见配套工作簿"
+            else:
+                out["overflowSplitAdvisory"] = True
+                actions.append(f"table_rows_exceed_recommended_6_actual_{len(rows)}")
         out["table"] = {"headers": headers, "rows": rows}
 
-    # 3. 调整图文比例（在 50%-70% 区间内）
+    # 3. 调整图文比例（60%-68% 大图优先区间）
     total_chars = sum(len(b) for b in bullets) + len(str(out.get("title") or ""))
     if total_chars > 95 and out.get("imageRefs"):
-        out["heroImageShare"] = 0.52
-        actions.append("adjusted_image_ratio_to_0.52")
+        out["heroImageShare"] = 0.60
+        actions.append("adjusted_image_ratio_to_0.60")
     elif out.get("imageRefs"):
-        out.setdefault("heroImageShare", 0.60)
+        out.setdefault("heroImageShare", 0.64)
 
     # 4 & 5. 若仍超过 120 汉字，标记需入底表或拆页
     if total_chars > 120:
@@ -760,11 +1014,18 @@ def inspect_slide(z,sl):
         elif kind=="table":
             t=sl["table"]
             need([e.text for e in shape.iter(A+"t")]==[v for row in [t["headers"],*t["rows"]] for v in row],"LAY-16 非原生或改表")
-            for cell in shape.iter(A+"tc"):
-                runs=list(cell.iter(A+"rPr"))
-                need(len(runs)==1 and runs[0].get("sz")=="1800","LAY-16 表格字号")
-                if re.match(r"^[¥￥$+−-]*\d","".join(e.text or "" for e in cell.iter(A+"t")).strip()):
-                    need([p.get("algn") for p in cell.iter(A+"pPr")]==["r"],"LAY-17 数字未靠右")
+            t_headers = t.get("headers") or []
+            t_rows = t.get("rows") or []
+            num_cols = detect_numeric_table_columns(t_rows, max(1, len(t_headers) or (len(t_rows[0]) if t_rows else 1)))
+            for r_i, tr in enumerate(shape.findall(".//" + A + "tr")):
+                for c_i, cell in enumerate(tr.findall(A + "tc")):
+                    runs=list(cell.iter(A+"rPr"))
+                    need(len(runs)==1 and runs[0].get("sz")=="1800","LAY-16 表格字号")
+                    c_txt="".join(e.text or "" for e in cell.iter(A+"t")).strip()
+                    if c_i in num_cols and c_txt:
+                        need([p.get("algn") for p in cell.iter(A+"pPr")]==["r"],"LAY-17 数字未靠右")
+                    elif r_i > 0 and c_txt and not is_pure_numeric_cell(c_txt) and CJK_CHAR_RE.search(c_txt):
+                        need([p.get("algn") for p in cell.iter(A+"pPr")]!=["r"],"LAY-17 中文描述不得右对齐")
             need(all(e.get("w")=="6350" for e in shape.iter(A+"lnB")),"LAY-23 表线")
     need(len(tiers)<=3 and len(fonts)<=2,"LAY-06/07 字阶或字体家族")
     need(all(len(f)==1 and f[0].tag==A+"srgbClr" and not len(f[0]) for f in page.iter(A+"solidFill")),"LAY-19 主题色或颜色变换")

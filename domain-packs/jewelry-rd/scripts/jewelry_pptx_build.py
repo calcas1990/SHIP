@@ -85,156 +85,424 @@ def validate_v3_leadership_build_policy(plan: dict) -> list[str]:
     return errs
 
 
-def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None) -> dict:
-    """黑白极简画册统一版面计算器（16:9 13.333×7.5 in、12栏、6%左右留白、7%上下留白、7类母版自动选择）。"""
-    from v2.editorial import bw_minimal_theme, resolve_bw_overflow, select_bw_master
+def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None, *, total_slides: int | None = None) -> dict:
+    """纯白瑞士极简高奢画册统一版面计算器：全套纯白 #FFFFFF、65%–75% 留白、顶部 4 点极细眉标、左右分栏大标与短事实、巨数三栏、底部 3 栏微脚标。"""
+    from v2.editorial import (
+        bw_minimal_theme,
+        estimate_table_layout,
+        estimate_textbox_height_in,
+        resolve_bw_overflow,
+        select_bw_master,
+    )
 
     th = theme or bw_minimal_theme()
-    sl_clean, _ = resolve_bw_overflow(sl)
+    sl_clean, _ = resolve_bw_overflow(sl, trim_table=False)
     master = select_bw_master(sl_clean)
+
+    # 全套纯白画布 #FFFFFF，零暗黑颗粒底、零卡片框、零背景色块
+    bg_hex = str(th["palette"]["bg"]).lstrip("#").upper()
 
     cw = float(th["canvasIn"]["width"])        # 13.3333
     ch = float(th["canvasIn"]["height"])       # 7.5
-    ml = float(th["grid"]["marginLeftIn"])     # 0.8
-    mr = float(th["grid"]["marginRightIn"])    # 0.8
-    mt = float(th["grid"]["marginTopIn"])      # 0.525
-    mb = float(th["grid"]["marginBottomIn"])   # 0.525
-    usable_w = round(cw - ml - mr, 4)          # 11.7333
-    footer_y = round(ch - mb - 0.24, 4)        # 6.735
-    content_bottom = round(footer_y - 0.22, 4) # 6.515
+    ml = float(th["grid"]["marginLeftIn"])     # 0.72
+    mr = float(th["grid"]["marginRightIn"])    # 0.72
+    mt = float(th["grid"]["marginTopIn"])      # 0.42
+    usable_w = round(cw - ml - mr, 4)          # 11.8933
+    footer_h = 0.20
+    footer_y = 6.95                            # 底部极细 3 栏微脚标
+    content_bottom = 6.48                      # 距脚标留足安全白边
 
     fs = th["fontSizesPt"]
+    run_pt = float(fs.get("running", 8.5))
+    cover_pt = float(fs.get("cover", 46.0))
+    subtitle_pt = float(fs.get("subtitle", 12.5))
+    title_pt = float(fs.get("title", 40.0))
+    tbl_title_pt = float(fs.get("tableTitle", 38.0))
+    body_pt = float(fs.get("body", 12.5))
+    kpi_pt = float(fs.get("kpi", 68.0))
+    kpi_lbl_pt = float(fs.get("kpiLabel", 11.5))
+    kpi_sub_pt = float(fs.get("kpiSub", 10.0))
+    num_pt = float(fs.get("challengeNum", 48.0))
+    tbl_hdr_pt = float(fs.get("tableHeader", 8.8))
+    tbl_pt = float(fs.get("table", 9.5))
+
     title_txt = str(sl_clean.get("title") or "").strip()
     subtitle_txt = str(sl_clean.get("subtitle") or "").strip()
     bullets = [str(b).strip() for b in (sl_clean.get("bullets") or []) if str(b).strip()]
     imgs = [r for r in (sl_clean.get("imageRefs") or []) if isinstance(r, dict) and r.get("path")]
     table_obj = sl_clean.get("table") if isinstance(sl_clean.get("table"), dict) else None
-    footer_txt = str(sl_clean.get("footer") or f"{sl_clean.get('slideNo', 1):02d}").strip()
-    kicker_txt = str(sl_clean.get("kicker") or "").strip()
+    slide_no = int(sl_clean.get("slideNo", 1))
+    slide_no_str = f"{slide_no:02d}"
+    total_str = f"{int(total_slides):02d}" if total_slides else ""
+    default_folio = f"{slide_no_str} / {total_str}" if total_str else slide_no_str
+
+    # 顶部 4 点式极细眉标：左全大写英文模块名（粗黑）、中左中文子模块名（浅灰）、右侧章节编号与名（浅灰）、最右上可选 brandLogoPath
+    raw_kicker = str(sl_clean.get("kicker") or "").strip()
+    kicker_parts = [p.strip() for p in re.split(r"\s*[·|]\s*", raw_kicker) if p.strip()] if raw_kicker else []
+    hdr_en = str(sl_clean.get("headerEn") or (kicker_parts[0] if len(kicker_parts) >= 1 else "COLLECTION PROPOSAL")).strip()
+    hdr_zh = str(sl_clean.get("headerZh") or (kicker_parts[1] if len(kicker_parts) >= 2 else "")).strip()
+    hdr_ch = str(sl_clean.get("headerChapter") or (kicker_parts[2] if len(kicker_parts) >= 3 else "")).strip()
+    brand_logo_path = str(sl_clean.get("brandLogoPath") or "").strip()
+    has_logo = bool(brand_logo_path and Path(brand_logo_path).is_file())
+
+    # 底部极细 3 栏微脚标：左（系列名 · 提案主题）、中右（核心工艺 · 材质锚点）、最右（02 / 07）
+    raw_footer = str(sl_clean.get("footer") or "").strip()
+    foot_parts = [p.strip() for p in re.split(r"\s*\|\s*", raw_footer) if p.strip()] if "|" in raw_footer else []
+    if not foot_parts and raw_footer:
+        foot_parts = [raw_footer]
+    footer_left = str(sl_clean.get("footerLeft") or (foot_parts[0] if len(foot_parts) >= 1 else "系列提案")).strip()
+    footer_mid = str(sl_clean.get("footerMid") or (foot_parts[1] if len(foot_parts) >= 2 else "")).strip()
+    footer_folio = str(sl_clean.get("footerFolio") or (foot_parts[2] if len(foot_parts) >= 3 else default_folio)).strip()
 
     prims: list[dict] = []
 
+    def _add_running_header():
+        # 左对齐：8.5pt 加粗 #111111 全大写英文模块名
+        prims.append(_textbox(
+            "header_run_left", ml, mt, 2.35, 0.20, hdr_en,
+            run_pt, "title", bold=True, align="left", line_spacing=1.15, tracking_spc=80,
+        ))
+        # 中左 x=3.20 in：8.5pt 浅灰 #8C8C8C 中文子模块名
+        if hdr_zh:
+            prims.append(_textbox(
+                "header_run_mid", 3.20, mt, 2.60, 0.20, hdr_zh,
+                run_pt, "eyebrow", bold=False, align="left", line_spacing=1.15, tracking_spc=20,
+            ))
+        # 右侧：8.5pt 浅灰 #8C8C8C 章节编号与名（有 logo 时留出右上角 0.42 in 槽位）
+        if hdr_ch:
+            ch_x = 9.95 if has_logo else 10.50
+            ch_w = 2.05 if has_logo else round(ml + usable_w - ch_x, 4)
+            prims.append(_textbox(
+                "header_run_right", ch_x, mt, ch_w, 0.20, hdr_ch,
+                run_pt, "eyebrow", bold=False, align="right", line_spacing=1.15, tracking_spc=20,
+            ))
+        # 可选通用品牌标槽位（未传入时不画任何占位框）
+        if has_logo:
+            prims.append(_image_slot("brand_logo", {"path": brand_logo_path, "mode": "contain"}, 12.19, 0.28, 0.42, 0.42, mode="contain"))
+
     def _add_footer():
+        # 底部极细 3 栏微脚标 y=6.95 in
+        prims.append(_textbox(
+            "page_num", ml, footer_y, 4.40, footer_h, footer_left,
+            run_pt, "footer", bold=False, align="left", line_spacing=1.15, tracking_spc=30,
+        ))
+        if footer_mid:
+            prims.append(_textbox(
+                "page_mid", 8.20, footer_y, 3.00, footer_h, footer_mid,
+                run_pt, "footer", bold=False, align="right", line_spacing=1.15, tracking_spc=20,
+            ))
+        prims.append(_textbox(
+            "page_folio", 11.40, footer_y, round(ml + usable_w - 11.40, 4), footer_h, footer_folio,
+            run_pt, "folio", bold=False, align="right", line_spacing=1.15, tracking_spc=40,
+        ))
+
+    def _add_split_header(t_pt: float, lead_override: str | None = None) -> float:
+        """上部左右分栏标题区（y=1.25 in）：左 38–42pt 中文大金句 + 右 12.5pt 1–2 行极简短事实。返回下缘 y。"""
+        y_top = 1.25
+        left_w = 6.45
+        right_x = 7.55
+        right_w = round(ml + usable_w - right_x, 4)   # 5.0633 in
+        th_in = max(0.68, estimate_textbox_height_in([title_txt], left_w, t_pt, line_spacing=1.16, pad_tb_in=0.05))
+        prims.append(_textbox(
+            "header_title", ml, y_top, left_w, th_in, title_txt,
+            t_pt, "title", bold=False, align="left", is_title=True, line_spacing=1.16, tracking_spc=0,
+        ))
+        lead_txt = lead_override if lead_override is not None else (subtitle_txt or (bullets[0] if bullets else ""))
+        rh_in = 0.0
+        if lead_txt:
+            rh_in = max(0.32, estimate_textbox_height_in(lead_txt.splitlines(), right_w, subtitle_pt, line_spacing=1.60, pad_tb_in=0.04))
+            prims.append(_textbox(
+                "summary_bullets", right_x, round(y_top + 0.14, 4), right_w, rh_in, lead_txt,
+                subtitle_pt, "body", bold=False, align="left", line_spacing=1.60, tracking_spc=10,
+            ))
+        return round(y_top + max(th_in, rh_in + 0.14), 4)
+
+    def _append_table_prim(tx: float, ty: float, tw: float, max_h: float, tbl: dict):
+        headers = list(tbl.get("headers") or [])
+        rows = list(tbl.get("rows") or [])
+        t_layout = estimate_table_layout(
+            headers, rows, tw, max_h,
+            font_size_pt=tbl_pt,
+            header_font_size_pt=tbl_hdr_pt,
+            line_spacing=1.35,
+        )
         prims.append({
-            "kind": "rule",
-            "role": "footer_rule",
-            "left": ml,
-            "top": round(footer_y - 0.08, 4),
-            "width": usable_w,
-            "height": 0.01,
-            "colorKey": "hairline",
-            "linePt": 0.5,
+            "kind": "table",
+            "role": "data_table",
+            "left": round(tx, 4),
+            "top": round(ty, 4),
+            "width": round(tw, 4),
+            "height": round(t_layout["totalHeightIn"], 4),
+            "table": tbl,
+            "fontSizePt": t_layout["bodyFontPt"],
+            "headerFontSizePt": t_layout["headerFontPt"],
+            "tableLayout": t_layout,
         })
-        prims.append(_textbox("page_num", ml, footer_y, usable_w, 0.24, footer_txt, float(fs["footer"]), "textSecondary", bold=False, align="left", line_spacing=1.15))
+
+    _add_running_header()
 
     if master == "text_cover":
-        title_w = round(usable_w * 0.72, 4)
-        prims.append(_textbox("cover_title", ml, 2.05, title_w, 1.95, title_txt, float(fs["cover"]), "title", bold=True, align="left", is_title=True, line_spacing=1.12))
-        if subtitle_txt:
-            prims.append(_textbox("cover_subtitle", ml, 4.18, title_w, 0.65, subtitle_txt, float(fs["subtitle"]), "body", bold=False, align="left", line_spacing=1.35))
-        elif bullets:
-            prims.append(_textbox("cover_subtitle", ml, 4.18, title_w, 0.90, "\n".join(bullets[:2]), float(fs["subtitle"]), "body", bold=False, align="left", line_spacing=1.35))
+        # 纯白极简高奢封面：纯白画布 + 顶部 4 点极细眉标 + 居中偏左 46pt 纯黑主标 + 极简副标 + 底部 3 栏微脚标
+        title_w = 7.40
+        top_y = 2.40
+        th_in = max(0.85, estimate_textbox_height_in([title_txt], title_w, cover_pt, line_spacing=1.18, pad_tb_in=0.06))
+        prims.append(_textbox(
+            "cover_title", ml, top_y, title_w, th_in, title_txt,
+            cover_pt, "title", bold=False, align="left", is_title=True, line_spacing=1.18, tracking_spc=10,
+        ))
+        sub_text = subtitle_txt or ("\n".join(bullets[:2]) if bullets else "")
+        if sub_text:
+            sh_in = max(0.36, estimate_textbox_height_in(sub_text.splitlines(), 6.80, subtitle_pt, line_spacing=1.65, pad_tb_in=0.04))
+            prims.append(_textbox(
+                "cover_subtitle", ml, round(top_y + th_in + 0.42, 4), 6.80, sh_in, sub_text,
+                subtitle_pt, "textSecondary", bold=False, align="left", line_spacing=1.65, tracking_spc=20,
+            ))
+        _add_footer()
+
+    elif master == "kpi_metrics":
+        # 1:1 复刻标准样张巨数三栏：统一顶底栏 + 上部左右分栏标题区 + 中部 3 列 68pt 巨数 + 11.5pt 加粗黑短标签 + 10pt 浅灰短解读
+        hdr_bottom = _add_split_header(title_pt, lead_override=subtitle_txt or "\n".join(bullets[:2]) if not sl_clean.get("kpis") else subtitle_txt)
+        kpis = list(sl_clean.get("kpis") or [])
+        if not kpis and bullets:
+            for b in bullets[:3]:
+                parts_k = [x.strip() for x in re.split(r"[｜|]", b)]
+                kpis.append({
+                    "value": parts_k[0] if len(parts_k) >= 1 else "",
+                    "label": parts_k[1] if len(parts_k) >= 2 else "",
+                    "sub": parts_k[2] if len(parts_k) >= 3 else "",
+                })
+        shown_k = kpis[:3]
+        n = max(1, len(shown_k))
+        gap = 0.45
+        col_w = round((usable_w - gap * (n - 1)) / n, 4)
+        y_num = round(max(3.35, hdr_bottom + 0.85), 4)
+        for i, item in enumerate(shown_k):
+            cx = round(ml + i * (col_w + gap), 4)
+            val_s = str(item.get("value") or "").strip()
+            lbl_s = str(item.get("label") or "").strip()
+            sub_s = str(item.get("sub") or item.get("detail") or "").strip()
+            prims.append(_textbox(
+                f"kpi_val_{i+1}", cx, y_num, col_w, 1.18, val_s,
+                kpi_pt, "title", bold=False, align="left", line_spacing=1.05, tracking_spc=-20,
+            ))
+            if lbl_s:
+                prims.append(_textbox(
+                    f"kpi_lbl_{i+1}", cx, round(y_num + 1.43, 4), col_w, 0.28, lbl_s,
+                    kpi_lbl_pt, "title", bold=True, align="left", line_spacing=1.25, tracking_spc=10,
+                ))
+            if sub_s:
+                prims.append(_textbox(
+                    f"kpi_sub_{i+1}", cx, round(y_num + 1.80, 4), col_w, 0.34, sub_s,
+                    kpi_sub_pt, "textSecondary", bold=False, align="left", line_spacing=1.45, tracking_spc=10,
+                ))
         _add_footer()
 
     elif master == "single_hero" and imgs:
-        share = float(sl_clean.get("heroImageShare") or 0.58)
-        share = min(0.68, max(0.50, share))
-        img_side = str(sl_clean.get("imageSide") or "left")
-        img_w = round(cw * share, 4)
-        gap = 0.48
-        if img_side == "right":
-            txt_x = ml
-            txt_w = round(cw - img_w - ml - gap, 4)
-            img_x = round(cw - img_w, 4)
-        else:
-            img_x = 0.0
-            txt_x = round(img_w + gap, 4)
-            txt_w = round(cw - txt_x - mr, 4)
-        prims.append(_image_slot("hero_image", imgs[0], img_x, 0.0, img_w, ch, mode=str(imgs[0].get("mode") or "contain")))
-        y_cur = 1.15
-        if kicker_txt:
-            prims.append(_textbox("header_kicker", txt_x, y_cur, txt_w, 0.28, kicker_txt, float(fs["footer"]), "textSecondary", bold=False, align="left", line_spacing=1.15))
-            y_cur += 0.36
-        prims.append(_textbox("header_title", txt_x, y_cur, txt_w, 1.35, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.18))
-        y_cur += 1.50
-        prims.append({"kind": "rule", "role": "section_rule", "left": txt_x, "top": y_cur, "width": round(txt_w * 0.45, 4), "height": 0.01, "colorKey": "hairline", "linePt": 0.5})
-        y_cur += 0.24
-        if bullets:
-            prims.append(_bullets_box("hero_body", txt_x, y_cur, txt_w, round(content_bottom - y_cur, 4), bullets, size_pt=float(fs["body"]), color_key="body"))
-        elif subtitle_txt:
-            prims.append(_textbox("hero_body", txt_x, y_cur, txt_w, round(content_bottom - y_cur, 4), subtitle_txt, float(fs["body"]), "body", bold=False, align="left", line_spacing=1.42))
-        prims.append(_textbox("page_num", txt_x, footer_y, txt_w, 0.24, footer_txt, float(fs["footer"]), "textSecondary", bold=False, align="left", line_spacing=1.15))
+        # 纯白大图图文页：统一顶底栏 + 左侧大主标与极简短要点 + 右侧大面积无框高质感产品图
+        left_w = 5.15
+        img_x = 6.50
+        img_w = round(ml + usable_w - img_x, 4)   # 6.11 in
+        img_top = 1.25
+        img_h = round(content_bottom - img_top, 4)  # 5.23 in
+        prims.append(_image_slot("hero_image", imgs[0], img_x, img_top, img_w, img_h, mode=str(imgs[0].get("mode") or "cover")))
 
-    elif master == "dual_compare" and len(imgs) >= 2:
-        prims.append(_textbox("header_title", ml, mt, usable_w, 0.72, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.15))
-        gap = 0.36
-        col_w = round((usable_w - gap) / 2.0, 4)
-        img_top = round(mt + 0.92, 4)
-        img_h = 4.10
-        for i in range(2):
-            cx = round(ml + i * (col_w + gap), 4)
-            prims.append(_image_slot(f"compare_img_{i+1}", imgs[i], cx, img_top, col_w, img_h, mode="contain"))
-            cap = str(imgs[i].get("caption") or (bullets[i] if i < len(bullets) else "")).strip()
-            if cap:
-                prims.append(_textbox(f"compare_cap_{i+1}", cx, round(img_top + img_h + 0.14, 4), col_w, 0.72, cap, float(fs["body"]), "body", bold=False, align="left", line_spacing=1.32))
+        th_in = max(0.75, estimate_textbox_height_in([title_txt], left_w, tbl_title_pt, line_spacing=1.16, pad_tb_in=0.05))
+        prims.append(_textbox(
+            "header_title", ml, 1.25, left_w, th_in, title_txt,
+            tbl_title_pt, "title", bold=False, align="left", is_title=True, line_spacing=1.16, tracking_spc=0,
+        ))
+        body_list = bullets[:2] if bullets else ([subtitle_txt] if subtitle_txt else [])
+        if body_list:
+            bh_in = estimate_textbox_height_in(body_list, left_w, body_pt, line_spacing=1.62, space_after_pt=10.0, pad_tb_in=0.05)
+            body_y = round(max(1.25 + th_in + 0.55, 3.25), 4)
+            if bullets:
+                prims.append(_bullets_box(
+                    "hero_body", ml, body_y, left_w, round(min(content_bottom - body_y, max(0.45, bh_in)), 4),
+                    bullets[:2], size_pt=body_pt, color_key="body", line_spacing=1.62, space_after_pt=10.0, tracking_spc=10,
+                ))
+            else:
+                prims.append(_textbox(
+                    "hero_body", ml, body_y, left_w, round(min(content_bottom - body_y, max(0.40, bh_in)), 4),
+                    subtitle_txt, body_pt, "body", bold=False, align="left", line_spacing=1.62, tracking_spc=10,
+                ))
         _add_footer()
 
-    elif master == "series_selection" and imgs:
-        prims.append(_textbox("header_title", ml, mt, usable_w, 0.72, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.15))
-        shown = imgs[:4]
+    elif master in ("dual_compare", "series_selection") and imgs:
+        # 纯白多图画廊页：统一顶底栏 + 左大标右短句 + 中间 2–4 张无框大图水平陈列 + 图下极简两行微标
+        hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt or (bullets[0] if len(bullets) == 1 else ""))
+        shown = imgs[:2] if master == "dual_compare" else imgs[:4]
         n = len(shown)
-        gap = 0.28
+        gap = 0.45 if n == 3 else (0.55 if n == 2 else 0.34)
         col_w = round((usable_w - gap * (n - 1)) / n, 4)
-        img_top = round(mt + 0.96, 4)
-        img_h = 3.95
+        img_top = round(max(2.78, hdr_bottom + 0.48), 4)
+        img_h = round(min(2.75, content_bottom - img_top - 0.88), 4)
         for i, ref in enumerate(shown):
             cx = round(ml + i * (col_w + gap), 4)
-            prims.append(_image_slot(f"series_img_{i+1}", ref, cx, img_top, col_w, img_h, mode="contain"))
-            cap = str(ref.get("caption") or (bullets[i] if i < len(bullets) else "")).strip()
-            if cap:
-                prims.append(_textbox(f"series_cap_{i+1}", cx, round(img_top + img_h + 0.14, 4), col_w, 0.80, cap, float(fs["table"]), "body", bold=False, align="left", line_spacing=1.28))
+            prims.append(_image_slot(f"gallery_img_{i+1}", ref, cx, img_top, col_w, img_h, mode=str(ref.get("mode") or "cover")))
+            raw_cap = str(ref.get("caption") or (bullets[i] if (len(bullets) >= n and i < len(bullets)) else "")).strip()
+            cap_sub = str(ref.get("subcaption") or "").strip()
+            if not cap_sub and ("｜" in raw_cap or "|" in raw_cap):
+                parts_c = re.split(r"[｜|]", raw_cap, maxsplit=1)
+                raw_cap, cap_sub = parts_c[0].strip(), parts_c[1].strip()
+            if raw_cap:
+                prims.append(_textbox(
+                    f"gallery_cap_{i+1}", cx, round(img_top + img_h + 0.22, 4), col_w, 0.26, raw_cap,
+                    11.0, "title", bold=True, align="left", line_spacing=1.25, tracking_spc=10,
+                ))
+            if cap_sub:
+                sh = max(0.28, estimate_textbox_height_in([cap_sub], col_w, 9.5, line_spacing=1.45, pad_tb_in=0.02))
+                prims.append(_textbox(
+                    f"gallery_sub_{i+1}", cx, round(img_top + img_h + 0.52, 4), col_w, round(min(0.55, sh), 4), cap_sub,
+                    9.5, "textSecondary", bold=False, align="left", line_spacing=1.45, tracking_spc=10,
+                ))
+        _add_footer()
+
+    elif master == "toc":
+        # 纯白目录页：统一顶底栏 + 左上大标 + 右侧细底线目录表
+        hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt)
+        toc_items = list(sl_clean.get("tocItems") or bullets)
+        tx = ml
+        tw = usable_w
+        ty = round(max(2.85, hdr_bottom + 0.45), 4)
+        n_items = min(8, max(1, len(toc_items)))
+        step = min(0.46, round((content_bottom - ty) / n_items, 4))
+        for idx_t, raw_item in enumerate(toc_items[:8], 1):
+            label_s = str(raw_item).strip()
+            num_s = f"{idx_t:02d}"
+            if "｜" in label_s or "|" in label_s:
+                parts_t = re.split(r"[｜|]", label_s, maxsplit=1)
+                label_s, num_s = parts_t[0].strip(), parts_t[1].strip()
+            ry = round(ty + (idx_t - 1) * step, 4)
+            prims.append(_textbox(
+                f"toc_label_{idx_t}", tx, ry, round(tw * 0.80, 4), 0.24, label_s,
+                11.0, "title", bold=False, align="left", line_spacing=1.15, tracking_spc=15,
+            ))
+            prims.append(_textbox(
+                f"toc_num_{idx_t}", round(tx + tw * 0.82, 4), ry, round(tw * 0.18, 4), 0.24, num_s,
+                11.0, "textSecondary", bold=False, align="right", line_spacing=1.15, tracking_spc=20,
+            ))
+            prims.append({
+                "kind": "rule",
+                "role": f"toc_rule_{idx_t}",
+                "left": tx,
+                "top": round(ry + 0.30, 4),
+                "width": tw,
+                "height": 0.006,
+                "colorKey": "hairline",
+                "linePt": 0.4,
+            })
+        _add_footer()
+
+    elif master == "timeline":
+        # 纯白水平时间轴页：统一顶底栏 + 左大标右短句 + 极细水平线与实心黑圆点阶段轴
+        hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt)
+        milestones = list(sl_clean.get("milestones") or bullets)[:5]
+        n = max(1, len(milestones))
+        col_w = round(usable_w / n, 4)
+        line_y = round(max(4.05, hdr_bottom + 1.25), 4)
+        dot_d = 0.20
+        first_cx = round(ml + 0.10, 4)
+        last_cx = round(ml + (n - 1) * col_w + 0.10, 4)
+        if n >= 2:
+            prims.append({
+                "kind": "rule",
+                "role": "timeline_axis",
+                "left": first_cx,
+                "top": round(line_y + dot_d / 2.0 - 0.005, 4),
+                "width": round(last_cx - first_cx, 4),
+                "height": 0.010,
+                "colorKey": "headerRule",
+                "linePt": 0.6,
+            })
+        for idx_m, raw_m in enumerate(milestones):
+            mx = round(ml + idx_m * col_w, 4)
+            stage_lbl = f"STAGE {idx_m + 1}"
+            stage_desc = str(raw_m).strip()
+            if "｜" in stage_desc or "|" in stage_desc:
+                parts_m = re.split(r"[｜|]", stage_desc, maxsplit=1)
+                stage_lbl, stage_desc = parts_m[0].strip(), parts_m[1].strip()
+            prims.append(_textbox(
+                f"tl_label_{idx_m+1}", mx, round(line_y - 0.48, 4), round(col_w - 0.25, 4), 0.28, stage_lbl,
+                11.5, "title", bold=True, align="left", line_spacing=1.15, tracking_spc=20,
+            ))
+            prims.append({
+                "kind": "dot",
+                "role": f"tl_dot_{idx_m+1}",
+                "left": mx,
+                "top": line_y,
+                "width": dot_d,
+                "height": dot_d,
+                "colorKey": "title",
+            })
+            dh = max(0.45, estimate_textbox_height_in([stage_desc], round(col_w - 0.35, 4), 10.0, line_spacing=1.50, pad_tb_in=0.03))
+            prims.append(_textbox(
+                f"tl_desc_{idx_m+1}", mx, round(line_y + dot_d + 0.28, 4), round(col_w - 0.35, 4), round(min(1.65, dh), 4), stage_desc,
+                10.0, "textSecondary", bold=False, align="left", line_spacing=1.50, tracking_spc=10,
+            ))
         _add_footer()
 
     elif master in ("channel_economics", "cooperation_proposal"):
-        prims.append(_textbox("header_title", ml, mt, usable_w, 0.76, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.15))
-        y_cur = round(mt + 0.92, 4)
-        prims.append({"kind": "rule", "role": "top_rule", "left": ml, "top": y_cur, "width": usable_w, "height": 0.01, "colorKey": "hairline", "linePt": 0.5})
-        y_cur += 0.22
+        # 纯白极简规格表页：统一顶底栏 + 左大标右 1–2 行短事实 + 0.42 in 紧凑成组留白 + 强层级瑞士规格表
+        hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt or (bullets[0] if bullets else ""))
+        y_cur = round(hdr_bottom + 0.42, 4)
+
         if imgs and master == "cooperation_proposal":
-            img_w = round(usable_w * 0.44, 4)
-            gap = 0.40
-            right_x = round(ml + img_w + gap, 4)
-            right_w = round(usable_w - img_w - gap, 4)
-            prims.append(_image_slot("coop_image", imgs[0], ml, y_cur, img_w, round(content_bottom - y_cur, 4), mode="contain"))
-            ry = y_cur
-            if bullets:
-                bh = min(2.05, round(0.62 * len(bullets) + 0.15, 4))
-                prims.append(_bullets_box("coop_bullets", right_x, ry, right_w, bh, bullets, size_pt=float(fs["body"]), color_key="body"))
-                ry += bh + 0.20
+            img_w = round(usable_w * 0.38, 4)
+            gap = 0.48
+            tbl_x = round(ml + img_w + gap, 4)
+            tbl_w = round(usable_w - img_w - gap, 4)
+            prims.append(_image_slot("coop_image", imgs[0], ml, y_cur, img_w, round(content_bottom - y_cur, 4), mode="cover"))
             if table_obj and (table_obj.get("headers") or table_obj.get("rows")):
-                prims.append({"kind": "table", "role": "data_table", "left": right_x, "top": ry, "width": right_w, "height": round(max(1.5, content_bottom - ry), 4), "table": table_obj, "fontSizePt": float(fs["table"])})
+                _append_table_prim(tbl_x, y_cur, tbl_w, round(max(1.2, content_bottom - y_cur), 4), table_obj)
         else:
-            if bullets:
-                bh = min(1.85, round(0.56 * len(bullets) + 0.12, 4))
-                prims.append(_bullets_box("summary_bullets", ml, y_cur, usable_w, bh, bullets, size_pt=float(fs["body"]), color_key="body"))
-                y_cur += bh + 0.22
             if table_obj and (table_obj.get("headers") or table_obj.get("rows")):
-                prims.append({"kind": "table", "role": "data_table", "left": ml, "top": y_cur, "width": usable_w, "height": round(max(1.8, content_bottom - y_cur), 4), "table": table_obj, "fontSizePt": float(fs["table"])})
+                _append_table_prim(ml, y_cur, usable_w, round(max(1.2, content_bottom - y_cur), 4), table_obj)
         _add_footer()
 
-    else:  # decision_page
-        prims.append(_textbox("header_title", ml, 1.35, round(usable_w * 0.86, 4), 1.25, title_txt, float(fs["title"]), "title", bold=True, align="left", is_title=True, line_spacing=1.18))
-        prims.append({"kind": "rule", "role": "decision_rule", "left": ml, "top": 2.75, "width": round(usable_w * 0.30, 4), "height": 0.01, "colorKey": "hairline", "linePt": 0.5})
-        if bullets:
-            prims.append(_bullets_box("decision_conditions", ml, 3.05, round(usable_w * 0.82, 4), 3.10, bullets[:3], size_pt=float(fs["body"]), color_key="body"))
-        elif subtitle_txt:
-            prims.append(_textbox("decision_conditions", ml, 3.05, round(usable_w * 0.82, 4), 2.20, subtitle_txt, float(fs["body"]), "body", bold=False, align="left", line_spacing=1.45))
+    else:  # decision_page / process（纯白决策/编号要点页：呼应巨数三栏气质的 48pt 纯黑大编号 01/02/03）
+        hdr_bottom = _add_split_header(tbl_title_pt, lead_override=subtitle_txt)
+        items = bullets[:5]
+        if items and not table_obj:
+            n = len(items)
+            gap = 0.55 if n <= 3 else 0.36
+            col_w = round((usable_w - gap * (n - 1)) / n, 4)
+            y_cols = round(max(3.30, hdr_bottom + 0.80), 4)
+            for idx_b, raw_item in enumerate(items, 1):
+                cx = round(ml + (idx_b - 1) * (col_w + gap), 4)
+                prims.append(_textbox(
+                    f"decision_idx_{idx_b}", cx, y_cols, col_w, 0.92, f"{idx_b:02d}",
+                    num_pt, "title", bold=False, align="left", line_spacing=1.05, tracking_spc=-10,
+                ))
+                item_head, item_desc = "", raw_item
+                if "｜" in raw_item or "：" in raw_item:
+                    sep = "｜" if "｜" in raw_item else "："
+                    parts_i = raw_item.split(sep, 1)
+                    if len(parts_i[0].strip()) <= 16:
+                        item_head, item_desc = parts_i[0].strip(), parts_i[1].strip()
+                cy = round(y_cols + 1.15, 4)
+                if item_head:
+                    hh = max(0.28, estimate_textbox_height_in([item_head], col_w, kpi_lbl_pt, line_spacing=1.25, pad_tb_in=0.02))
+                    prims.append(_textbox(
+                        f"decision_head_{idx_b}", cx, cy, col_w, hh, item_head,
+                        kpi_lbl_pt, "title", bold=True, align="left", line_spacing=1.25, tracking_spc=10,
+                    ))
+                    cy = round(cy + hh + 0.10, 4)
+                dh = max(0.40, estimate_textbox_height_in([item_desc], col_w, kpi_sub_pt, line_spacing=1.48, pad_tb_in=0.03))
+                prims.append(_textbox(
+                    f"decision_item_{idx_b}", cx, cy, col_w, round(min(content_bottom - cy, dh), 4), item_desc,
+                    kpi_sub_pt, "textSecondary", bold=False, align="left", line_spacing=1.48, tracking_spc=10,
+                ))
+        elif table_obj and (table_obj.get("headers") or table_obj.get("rows")):
+            y_tbl = round(hdr_bottom + 0.48, 4)
+            _append_table_prim(ml, y_tbl, usable_w, round(max(1.2, content_bottom - y_tbl), 4), table_obj)
         _add_footer()
 
     fp = compute_pure_geometry_topology_hash(prims)
     return {
         "slideNo": sl_clean.get("slideNo", 1),
         "layoutType": master,
+        "surface": "light",
+        "bgHex": bg_hex,
         "rendererBranch": f"bw_minimal_{master}",
         "primitiveCount": len(prims),
         "geometryTopologyHash": fp,
@@ -245,12 +513,13 @@ def compute_bw_minimal_layout_spec(sl: dict, theme: dict | None = None) -> dict:
 
 
 def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
-    """纯标准库构建 3.0 黑白极简可编辑 OOXML .pptx：
-    与 compute_slide_layout_spec 共用同一套版面计算与黑白主题，真实嵌入图片并写关系、绘制原生可编辑表格（金额数字右对齐、细灰横线、无彩色表头/斑马条）、写入中西双字体属性。
+    """纯标准库构建 3.0 黑白极简可编辑 OOXML .pptx（香奈儿官网级小字大留白版式）：
+    与 compute_bw_minimal_layout_spec 共用同一套实算版面引擎，真实嵌入图片并写关系、绘制原生可编辑表格
+    （非均等列宽、宽松内边距、wrap="square"、整列纯数值右对齐、0.5pt #E5E5E5 极细行底线、无彩色表头/斑马条）。
     """
     import zipfile
     from xml.sax.saxutils import escape
-    from v2.editorial import bw_minimal_theme
+    from v2.editorial import bw_minimal_theme, detect_numeric_table_columns, estimate_table_layout
 
     slides = plan.get("slides") or []
     if not slides:
@@ -260,7 +529,10 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
     theme = bw_minimal_theme()
     pal = dict(theme["palette"])
     if isinstance((plan.get("style") or {}).get("palette"), dict):
-        pal.update(plan["style"]["palette"])
+        # 仅吸收合法色值，同时保证新增的 4 级灰阶键完整
+        for k, v in plan["style"]["palette"].items():
+            if isinstance(v, str) and v.startswith("#"):
+                pal[k] = v
     zh_font = str((theme["fonts"] or {}).get("zhPrimary") or "PingFang SC")
     en_font = str((theme["fonts"] or {}).get("enPrimary") or "Helvetica Neue")
 
@@ -274,14 +546,15 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
     def _emu(val: float) -> int:
         return int(round(float(val) * EMU))
 
-    def _hex(key: str, default: str = "222222") -> str:
+    def _hex(key: str, default: str = "333333") -> str:
         raw = str(pal.get(key) or default).lstrip("#").upper()
         return raw if len(raw) == 6 else default
 
-    def _rpr(sz_pt: float, color_hex: str, bold: bool = False) -> str:
+    def _rpr(sz_pt: float, color_hex: str, bold: bool = False, spc: int = 0) -> str:
         b_attr = ' b="1"' if bold else ' b="0"'
+        spc_attr = f' spc="{int(spc)}"' if spc else ""
         return (
-            f'<a:rPr lang="zh-CN" sz="{int(round(sz_pt * 100))}"{b_attr}>'
+            f'<a:rPr lang="zh-CN" sz="{int(round(sz_pt * 100))}"{b_attr}{spc_attr}>'
             f'<a:solidFill><a:srgbClr val="{color_hex}"/></a:solidFill>'
             f'<a:latin typeface="{escape(en_font)}"/><a:ea typeface="{escape(zh_font)}"/>'
             '</a:rPr>'
@@ -318,7 +591,7 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
         pres_rels.append(("slide", f"slides/slide{idx}.xml"))
         sld_ids.append(f'<p:sldId id="{255 + idx}" r:id="rId{idx + 1}"/>')
 
-        spec = compute_bw_minimal_layout_spec(sl, theme)
+        spec = compute_bw_minimal_layout_spec(sl, theme, total_slides=len(slides))
         slide_masters_used.append(spec["layoutType"])
         s_rels: list[tuple[str, str]] = [("slideLayout", "../slideLayouts/slideLayout1.xml")]
         shapes_xml: list[str] = []
@@ -329,7 +602,7 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
             x, y, w, h = _emu(prim["left"]), _emu(prim["top"]), _emu(prim["width"]), _emu(prim["height"])
 
             if kind == "rule":
-                c_hex = _hex(prim.get("colorKey", "hairline"), "D8D8D8")
+                c_hex = _hex(prim.get("colorKey", "hairline"), "E6E6E6")
                 shapes_xml.append(
                     f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Rule_{shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
                     f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{max(6350, h)}"/></a:xfrm>'
@@ -338,17 +611,28 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
                 )
                 shape_id += 1
 
+            elif kind == "dot":
+                c_hex = _hex(prim.get("colorKey", "title"), "0A0A0A")
+                shapes_xml.append(
+                    f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Dot_{shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+                    f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>'
+                    f'<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>'
+                    f'<a:solidFill><a:srgbClr val="{c_hex}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>'
+                )
+                shape_id += 1
+
             elif kind == "textbox":
-                c_hex = _hex(prim.get("colorKey", "body"), "222222")
+                c_hex = _hex(prim.get("colorKey", "body"), "333333")
                 algn = {"left": "l", "center": "ctr", "right": "r"}.get(str(prim.get("align", "left")), "l")
-                sz_pt = float(prim.get("sizePt", 17))
+                sz_pt = float(prim.get("sizePt", 11.5))
                 bold = bool(prim.get("bold", False))
-                ls_pct = int(round(float(prim.get("lineSpacing", 1.32)) * 100000))
+                spc = int(prim.get("trackingSpc", 0) or 0)
+                ls_pct = int(round(float(prim.get("lineSpacing", 1.55)) * 100000))
                 paras = []
                 for line in str(prim.get("text") or "").splitlines() or [" "]:
                     paras.append(
                         f'<a:p><a:pPr algn="{algn}"><a:lnSpc><a:spcPct val="{ls_pct}"/></a:lnSpc></a:pPr>'
-                        f'<a:r>{_rpr(sz_pt, c_hex, bold)}<a:t>{escape(line)}</a:t></a:r></a:p>'
+                        f'<a:r>{_rpr(sz_pt, c_hex, bold, spc)}<a:t>{escape(line)}</a:t></a:r></a:p>'
                     )
                 shapes_xml.append(
                     f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="{escape(str(prim.get("role", "Text")))}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
@@ -359,16 +643,21 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
                 shape_id += 1
 
             elif kind == "bullets":
-                c_hex = _hex(prim.get("colorKey", "body"), "222222")
-                sz_pt = float(prim.get("sizePt", 17))
+                c_hex = _hex(prim.get("colorKey", "body"), "555555")
+                sz_pt = float(prim.get("sizePt", 9.0))
+                spc = int(prim.get("trackingSpc", 0) or 0)
+                ls_pct = int(round(float(prim.get("lineSpacing", 1.65)) * 100000))
+                spc_aft = int(round(float(prim.get("spaceAfterPt", 6.0)) * 100))
                 paras = []
-                for b in prim.get("bullets") or []:
+                bullets_list = list(prim.get("bullets") or [])
+                for b_idx, b in enumerate(bullets_list):
+                    aft_xml = f'<a:spcAft><a:spcPts val="{spc_aft}"/></a:spcAft>' if b_idx < len(bullets_list) - 1 else ""
                     paras.append(
-                        '<a:p><a:pPr algn="l"><a:lnSpc><a:spcPct val="138000"/></a:lnSpc><a:spcAft><a:spcPts val="800"/></a:spcAft></a:pPr>'
-                        f'<a:r>{_rpr(sz_pt, c_hex, False)}<a:t>{escape(str(b))}</a:t></a:r></a:p>'
+                        f'<a:p><a:pPr algn="l"><a:lnSpc><a:spcPct val="{ls_pct}"/></a:lnSpc>{aft_xml}</a:pPr>'
+                        f'<a:r>{_rpr(sz_pt, c_hex, False, spc)}<a:t>{escape(str(b))}</a:t></a:r></a:p>'
                     )
                 if not paras:
-                    paras.append(f'<a:p><a:r>{_rpr(sz_pt, c_hex, False)}<a:t> </a:t></a:r></a:p>')
+                    paras.append(f'<a:p><a:r>{_rpr(sz_pt, c_hex, False, spc)}<a:t> </a:t></a:r></a:p>')
                 shapes_xml.append(
                     f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="{escape(str(prim.get("role", "Bullets")))}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
                     f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>'
@@ -409,17 +698,17 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
                     embedded_images += 1
                     shape_id += 1
                 else:
-                    # 缺图时以克制细线留白框占位，注明待补，绝不静默丢弃
+                    # 缺图时以极细灰线留白框占位，注明待补，绝不静默丢弃
                     lbl = escape(str(pl.get("label") or "待补实拍或设计图"))
-                    line_hex = _hex("hairline", "D8D8D8")
-                    sec_hex = _hex("textSecondary", "666666")
+                    line_hex = _hex("hairline", "E5E5E5")
+                    sec_hex = _hex("textSecondary", "767676")
                     shapes_xml.append(
                         f'<p:sp><p:nvSpPr><p:cNvPr id="{shape_id}" name="Placeholder_{shape_id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
                         f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>'
                         f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>'
                         f'<a:ln w="6350"><a:solidFill><a:srgbClr val="{line_hex}"/></a:solidFill></a:ln></p:spPr>'
-                        f'<p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/>'
-                        f'<a:r>{_rpr(12, sec_hex, False)}<a:t>{lbl}</a:t></a:r></a:p></p:txBody></p:sp>'
+                        f'<p:txBody><a:bodyPr wrap="square" anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/>'
+                        f'<a:r>{_rpr(9.5, sec_hex, False)}<a:t>{lbl}</a:t></a:r></a:p></p:txBody></p:sp>'
                     )
                     shape_id += 1
 
@@ -428,44 +717,101 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
                 headers = list(tbl.get("headers") or [])
                 rows = list(tbl.get("rows") or [])
                 n_cols = max(1, len(headers) or (len(rows[0]) if rows else 1))
-                col_w = w // n_cols
                 all_rows = ([headers] if headers else []) + rows
-                row_h = max(360000, h // max(1, len(all_rows)))
-                line_hex = _hex("hairline", "D8D8D8")
-                hdr_hex = _hex("title", "101010")
-                cell_hex = _hex("body", "222222")
-                sz_pt = float(prim.get("fontSizePt", 14))
-                grid_xml = "".join(f'<a:gridCol w="{col_w}"/>' for _ in range(n_cols))
-                numeric_cols = set()
-                for c_idx in range(n_cols):
-                    col_vals = [str(r[c_idx]).strip() for r in rows if c_idx < len(r) and str(r[c_idx]).strip()]
-                    if col_vals and all(re.match(r"^[¥￥$+−-]*\d", v) for v in col_vals):
-                        numeric_cols.add(c_idx)
+
+                t_layout = prim.get("tableLayout") or estimate_table_layout(
+                    headers, rows, float(prim["width"]), float(prim["height"]),
+                    font_size_pt=float(prim.get("fontSizePt", 9.0)),
+                    header_font_size_pt=float(prim.get("headerFontSizePt", 8.8)),
+                    line_spacing=1.32,
+                )
+                col_widths_emu = [_emu(cw_in) for cw_in in t_layout["colWidthsIn"]]
+                if len(col_widths_emu) == n_cols:
+                    col_widths_emu[-1] = max(1, w - sum(col_widths_emu[:-1]))
+                else:
+                    col_widths_emu = [w // n_cols] * n_cols
+                    col_widths_emu[-1] = w - sum(col_widths_emu[:-1])
+
+                row_heights_emu = [max(329184, _emu(rh_in)) for rh_in in t_layout["rowHeightsIn"]]
+                if len(row_heights_emu) != len(all_rows):
+                    row_heights_emu = [max(365760, h // max(1, len(all_rows)))] * len(all_rows)
+                total_tbl_h_emu = sum(row_heights_emu)
+
+                mar_lr = max(114300, int(t_layout.get("marLrEmu", 127000)))
+                mar_tb = max(88900, int(t_layout.get("marTbEmu", 107950)))
+                body_sz = float(t_layout.get("bodyFontPt", 9.0))
+                hdr_sz = float(t_layout.get("headerFontPt", 8.8))
+                tbl_ls_pct = int(round(float(t_layout.get("lineSpacing", 1.32)) * 100000))
+
+                hdr_line_hex = _hex("headerRule", "111111")
+                row_line_hex = _hex("hairline", "E3E3E3")
+                foot_line_hex = _hex("footerRule", "BFBFBF")
+                hl_bg_hex = _hex("tableHighlightBg", "F4F4F4")
+                hdr_hex = _hex("tableHeader", "111111")
+                first_col_hex = _hex("tableFirstCol", "111111")
+                num_col_hex = _hex("title", "111111")
+                cell_hex = _hex("tableText", "4A4A4A")
+                grid_xml = "".join(f'<a:gridCol w="{cw_e}"/>' for cw_e in col_widths_emu)
+
+                # 按整列判定纯数值列：仅整列数据行均为纯数值型时整列（含表头）右对齐，含中文描述一律整列左对齐
+                numeric_cols = detect_numeric_table_columns(rows, n_cols)
+                explicit_hl = set(int(i) for i in (tbl.get("highlightRows") or []))
+                hl_keywords = ("本系列", "合计", "总计", "推荐")
                 tr_xml_list = []
+                last_r_idx = len(all_rows) - 1
                 for r_idx, row_vals in enumerate(all_rows):
                     is_hdr = bool(headers) and r_idx == 0
+                    data_idx = (r_idx - 1) if headers else r_idx
+                    first_cell = str(row_vals[0]).strip() if row_vals else ""
+                    is_hl = (not is_hdr) and (
+                        (data_idx in explicit_hl)
+                        or any(kw in first_cell for kw in hl_keywords)
+                    )
+                    cur_sz = hdr_sz if is_hdr else body_sz
+                    cur_spc = 40 if is_hdr else 10
+                    # 表头下方 1.25pt 纯黑实线 #111111；表底行 0.75pt 深灰收口线 #BFBFBF；行间 0.5pt #E3E3E3
+                    if is_hdr:
+                        b_w, b_hex = "15875", hdr_line_hex
+                    elif r_idx == last_r_idx:
+                        b_w, b_hex = "9525", foot_line_hex
+                    else:
+                        b_w, b_hex = "6350", row_line_hex
+                    fill_xml = f'<a:solidFill><a:srgbClr val="{hl_bg_hex}"/></a:solidFill>' if is_hl else '<a:noFill/>'
                     tcs = []
                     for c_idx in range(n_cols):
                         val_s = str(row_vals[c_idx]) if c_idx < len(row_vals) else ""
-                        is_num = (c_idx in numeric_cols) or ((not is_hdr) and bool(re.match(r"^[¥￥$+−-]*\d", val_s.strip())))
-                        algn = "r" if is_num else "l"
-                        b_w = "12700" if is_hdr else "6350"
+                        algn = "r" if c_idx in numeric_cols else "l"
+                        # 三级视觉权重：表头纯黑粗 / 重点行纯黑粗 / 首列纯黑粗 / 纯数值列纯黑常规 / 中间说明列深灰常规
+                        if is_hdr:
+                            cur_hex, cur_bold = hdr_hex, True
+                        elif is_hl:
+                            cur_hex, cur_bold = "000000", True
+                        elif c_idx == 0:
+                            cur_hex, cur_bold = first_col_hex, True
+                        elif c_idx in numeric_cols:
+                            cur_hex, cur_bold = num_col_hex, False
+                        else:
+                            cur_hex, cur_bold = cell_hex, False
+                        # 首列贴齐左网格轴、末列贴齐右网格轴（高亮行保留微量左右留白使灰底舒展）
+                        c_mar_l = (63500 if is_hl else 0) if c_idx == 0 else mar_lr
+                        c_mar_r = (63500 if is_hl else 0) if c_idx == n_cols - 1 else mar_lr
                         tc_pr = (
-                            '<a:tcPr marL="72000" marR="72000" marT="48000" marB="48000" anchor="ctr">'
+                            f'<a:tcPr marL="{c_mar_l}" marR="{c_mar_r}" marT="{mar_tb}" marB="{mar_tb}" anchor="ctr">'
                             '<a:lnL><a:noFill/></a:lnL><a:lnR><a:noFill/></a:lnR><a:lnT><a:noFill/></a:lnT>'
-                            f'<a:lnB w="{b_w}"><a:solidFill><a:srgbClr val="{line_hex}"/></a:solidFill></a:lnB>'
-                            '<a:noFill/></a:tcPr>'
+                            f'<a:lnB w="{b_w}"><a:solidFill><a:srgbClr val="{b_hex}"/></a:solidFill></a:lnB>'
+                            f'{fill_xml}</a:tcPr>'
                         )
                         tcs.append(
-                            f'<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr algn="{algn}"/>'
-                            f'<a:r>{_rpr(sz_pt, hdr_hex if is_hdr else cell_hex, is_hdr)}<a:t>{escape(val_s)}</a:t></a:r>'
+                            f'<a:tc><a:txBody><a:bodyPr wrap="square"/><a:lstStyle/>'
+                            f'<a:p><a:pPr algn="{algn}"><a:lnSpc><a:spcPct val="{tbl_ls_pct}"/></a:lnSpc></a:pPr>'
+                            f'<a:r>{_rpr(cur_sz, cur_hex, cur_bold, cur_spc)}<a:t>{escape(val_s)}</a:t></a:r>'
                             f'</a:p></a:txBody>{tc_pr}</a:tc>'
                         )
-                    tr_xml_list.append(f'<a:tr h="{row_h}">{"".join(tcs)}</a:tr>')
+                    tr_xml_list.append(f'<a:tr h="{row_heights_emu[r_idx]}">{"".join(tcs)}</a:tr>')
                 shapes_xml.append(
                     f'<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{shape_id}" name="Table_{shape_id}"/>'
                     '<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>'
-                    f'<p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{row_h * len(all_rows)}"/></p:xfrm>'
+                    f'<p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{total_tbl_h_emu}"/></p:xfrm>'
                     '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">'
                     f'<a:tbl><a:tblPr firstRow="0" bandRow="0" bandCol="0"/><a:tblGrid>{grid_xml}</a:tblGrid>{"".join(tr_xml_list)}</a:tbl>'
                     '</a:graphicData></a:graphic></p:graphicFrame>'
@@ -473,7 +819,7 @@ def build_v3_stdlib_pptx(plan: dict, out_path: Path) -> dict:
                 native_tables += 1
                 shape_id += 1
 
-        bg_hex = _hex("bg", "FFFFFF")
+        bg_hex = str(spec.get("bgHex") or _hex("bg", "FFFFFF")).lstrip("#").upper()
         slide_xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<p:sld {ns_attr}><p:cSld>'
@@ -1054,6 +1400,7 @@ def _textbox(
     align: str = "left",
     is_title: bool = False,
     line_spacing: float = 1.38,
+    tracking_spc: int = 0,
 ) -> dict:
     return {
         "kind": "textbox",
@@ -1069,10 +1416,23 @@ def _textbox(
         "align": align,
         "isTitle": is_title,
         "lineSpacing": line_spacing,
+        "trackingSpc": int(tracking_spc),
     }
 
 
-def _bullets_box(role: str, left: float, top: float, width: float, height: float, bullets: list[str], size_pt: float = 13.0, color_key: str = "textSecondary") -> dict:
+def _bullets_box(
+    role: str,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    bullets: list[str],
+    size_pt: float = 9.0,
+    color_key: str = "body",
+    line_spacing: float = 1.65,
+    space_after_pt: float = 6.0,
+    tracking_spc: int = 0,
+) -> dict:
     return {
         "kind": "bullets",
         "role": role,
@@ -1083,6 +1443,9 @@ def _bullets_box(role: str, left: float, top: float, width: float, height: float
         "bullets": bullets,
         "sizePt": size_pt,
         "colorKey": color_key,
+        "lineSpacing": line_spacing,
+        "spaceAfterPt": space_after_pt,
+        "trackingSpc": int(tracking_spc),
     }
 
 
@@ -1109,7 +1472,7 @@ def compute_pure_geometry_topology_hash(primitives: list[dict]) -> str:
             round(float(p["height"]), 2),
         )
         for p in primitives
-        if p.get("role") not in ("header_kicker", "header_title", "page_num")
+        if p.get("role") not in ("header_kicker", "header_title", "header_run_left", "header_run_mid", "header_run_right", "brand_logo", "page_num", "page_mid", "page_folio")
     )
     payload = json.dumps(geom_tuples, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
@@ -1803,25 +2166,29 @@ def build_native_pptx(plan: dict, out_path: Path, presets_cfg: dict, chart_plan=
                 else:
                     line.append(OxmlElement("a:noFill"))
                 props.insert(0,line)
+        from v2.editorial import detect_numeric_table_columns
+        numeric_cols = detect_numeric_table_columns(rows, n_cols)
         for c_idx, h_txt in enumerate(headers):
             cell = tbl.cell(0, c_idx)
             p = cell.text_frame.paragraphs[0]
+            if c_idx in numeric_cols:
+                p.alignment = PP_ALIGN.RIGHT
             r = p.add_run()
             r.text = str(h_txt)
-            r.font.size = Pt(18 if "edition" in plan else 11.0)
-            r.font.bold = True
-            r.font.color.rgb = rgb("textPrimary")
+            r.font.size = Pt(18 if "edition" in plan else 9.5)
+            r.font.bold = bool("edition" in plan)
+            r.font.color.rgb = rgb("textPrimary" if "edition" in plan else "textSecondary")
             set_run_dual_font(r, zh_body, en_body)
         for r_idx, row in enumerate(rows, 1):
             for c_idx, val in enumerate(row[:n_cols]):
                 cell = tbl.cell(r_idx, c_idx)
                 p = cell.text_frame.paragraphs[0]
                 val_s = str(val)
-                if re.match(r"^[¥￥$+−-]*\d", val_s.strip()):
+                if c_idx in numeric_cols:
                     p.alignment = PP_ALIGN.RIGHT
                 r = p.add_run()
                 r.text = val_s
-                r.font.size = Pt(18 if "edition" in plan else 11)
+                r.font.size = Pt(18 if "edition" in plan else 10.0)
                 r.font.color.rgb = rgb("textSecondary")
                 set_run_dual_font(r, zh_body, en_body)
 
